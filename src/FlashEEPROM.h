@@ -42,13 +42,26 @@ public:
     //Manufacturer Code : Atmel
     eepromManufacturerCode = 0x1F;
     Reset();
+#ifndef NUANCE_MAC_STANDALONE
     LoadFromFile("FlashEEPROM.bin");
+#endif
   }
 
   ~FlashEEPROM()
   {
-    SaveToFile("FlashEEPROM.bin");
+#ifdef NUANCE_MAC_STANDALONE
+    if (macPersistenceEnabled)
+#endif
+      SaveToFile("FlashEEPROM.bin");
   }
+
+#ifdef NUANCE_MAC_STANDALONE
+  void EnableMacPersistence()
+  {
+    LoadFromFile("FlashEEPROM.bin");
+    macPersistenceEnabled = true;
+  }
+#endif
 
   uint8 *GetBasePointer()
   {
@@ -83,6 +96,9 @@ public:
   void SaveToFile(const char * const fileName);
 
 private:
+#ifdef NUANCE_MAC_STANDALONE
+  bool macPersistenceEnabled = false;
+#endif
   uint32 eepromSize;
   uint8 eeprom[DEFAULT_EEPROM_SIZE];
   uint32 state;

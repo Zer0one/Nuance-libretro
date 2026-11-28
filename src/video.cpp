@@ -910,7 +910,7 @@ render_main_buffer:
     }
     else
     {
-#if 1
+#ifndef NUANCE_MAC_STANDALONE
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, videoTexInfo.mainTexPBO);
 
       glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -930,6 +930,8 @@ render_main_buffer:
 
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 #else
+      // The Apple OpenGL 2.1 context cannot map the pixel unpack buffer.
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
       glTexSubImage2D(TEXTURE_TARGET,0,0,0,structMainChannel.src_width,structMainChannel.src_height,mainExternalTextureFormat,mainPixelType, mainPixels);
 #endif
     }
@@ -958,7 +960,7 @@ render_main_buffer:
     }
     else
     {
-#if 1
+#ifndef NUANCE_MAC_STANDALONE
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, videoTexInfo.osdTexPBO);
 
       glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -978,6 +980,8 @@ render_main_buffer:
 
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 #else
+      // The Apple OpenGL 2.1 context cannot map the pixel unpack buffer.
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
       glTexSubImage2D(TEXTURE_TARGET,0,0,0,structOverlayChannel.src_width,structOverlayChannel.src_height,osdExternalTextureFormat,osdPixelType, osdPixels);
 #endif
     }

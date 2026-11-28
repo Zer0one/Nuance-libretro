@@ -13,6 +13,9 @@
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 #include "iso9660.h"
+#ifdef NUANCE_MAC_STANDALONE
+#include "NuanceMac.h"
+#endif
 
 // MEDIA_ASYNC_CALLBACKS makes MediaRead/MediaWrite defer the callback dispatch
 // roughly the way the vmlabs_bios2.dis would - read the disc into an emulator-side
@@ -256,7 +259,11 @@ void MediaInitMPE(const uint32 i)
   //Load the minibios code
   if(i == 0)
   {
+#ifdef NUANCE_MAC_STANDALONE
+    loadStatus = nuonEnv.mpe[i].LoadCoffFile(MacResourceFile("minibios.cof").c_str(),false);
+#else
     loadStatus = nuonEnv.mpe[i].LoadCoffFile("minibios.cof",false);
+#endif
 
     if(!loadStatus)
     {
@@ -276,7 +283,11 @@ void MediaInitMPE(const uint32 i)
   }
   else
   {
+#ifdef NUANCE_MAC_STANDALONE
+    loadStatus = nuonEnv.mpe[i].LoadCoffFile(MacResourceFile("minibiosX.cof").c_str(),false);
+#else
     loadStatus = nuonEnv.mpe[i].LoadCoffFile("minibiosX.cof",false);
+#endif
 
     if(!loadStatus)
     {

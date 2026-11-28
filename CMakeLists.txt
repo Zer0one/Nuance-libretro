@@ -4,6 +4,13 @@ project(Nuance CXX C)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_C_STANDARD 11)
 
+option(BUILD_LIBRETRO "Build libretro core instead of standalone" OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT BUILD_LIBRETRO)
+    set(NUANCE_MAC_STANDALONE ON)
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 20)
+endif()
+
 # Find SDL2 and OpenGL. SDL2 is a standalone-only dependency (windowing +
 # audio); the libretro core uses neither, so don't require it for that build
 # (the libretro Windows/MinGW CI has no SDL2 in its sysroot).
@@ -86,7 +93,26 @@ message(STATUS "NUANCE_X86_64 (asmjit JIT enabled) = ${NUANCE_X86_64} (processor
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag(-mssse3 NUANCE_HAS_MSSSE3)
 
-# asmjit (only used by the 64-bit JIT path; 32-bit keeps the legacy x86 emitter)
+# The Arm64 JIT backend (src/nativecodecache_a64.cpp) implements the emitters'
+# x86-shaped primitives in AArch64 code. Ask the compiler what it targets rather
+# than reading CMAKE_SYSTEM_PROCESSOR, which names the build machine when
+# cross-compiling one macOS slice on the other. iOS and tvOS allow no JIT at all.
+# The backend is compiled in but off at runtime until it is complete: see
+# CompilerOptions::bArm64NativeCode and docs/arm64-jit-plan.md.
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#if !defined(__aarch64__)
+#error not aarch64
+#endif
+int main() { return 0; }" NUANCE_TARGET_AARCH64)
+if(NUANCE_TARGET_AARCH64 AND NOT NUANCE_APPLE_MOBILE)
+    option(NUANCE_ARM64_JIT "Build the Arm64 JIT backend" ON)
+else()
+    set(NUANCE_ARM64_JIT OFF)
+endif()
+message(STATUS "NUANCE_ARM64_JIT (Arm64 JIT backend built) = ${NUANCE_ARM64_JIT}")
+
+# asmjit (used by the 64-bit JIT paths; 32-bit x86 keeps the legacy raw-byte emitter)
 if(NUANCE_X86_64)
     file(GLOB_RECURSE ASMJIT_SRC
         external/asmjit/asmjit/core/*.cpp
@@ -98,6 +124,16 @@ if(NUANCE_X86_64)
     target_include_directories(asmjit_static PUBLIC external/asmjit)
     target_compile_definitions(asmjit_static PUBLIC ASMJIT_STATIC ASMJIT_NO_AARCH64)
     set_property(TARGET asmjit_static PROPERTY POSITION_INDEPENDENT_CODE ON)
+elseif(NUANCE_ARM64_JIT)
+    file(GLOB_RECURSE ASMJIT_SRC
+        external/asmjit/asmjit/core/*.cpp
+        external/asmjit/asmjit/arm/*.cpp
+        external/asmjit/asmjit/support/*.cpp
+    )
+    add_library(asmjit_static STATIC ${ASMJIT_SRC})
+    target_include_directories(asmjit_static PUBLIC external/asmjit)
+    target_compile_definitions(asmjit_static PUBLIC ASMJIT_STATIC ASMJIT_NO_X86)
+    set_property(TARGET asmjit_static PROPERTY POSITION_INDEPENDENT_CODE ON)
 endif()
 
 # MurmurHash3 - currently unused (the codebase uses xxHash instead). Kept on disk
@@ -107,7 +143,7 @@ endif()
 #set_property(TARGET murmurhash PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 # Dear ImGui (vendored, Linux standalone uses it for the live status overlay)
-if(NOT WIN32 AND NOT BUILD_LIBRETRO)
+if(NOT WIN32 AND NOT BUILD_LIBRETRO AND NOT NUANCE_MAC_STANDALONE)
     add_library(imgui_static STATIC
         external/imgui/imgui.cpp
         external/imgui/imgui_draw.cpp
@@ -155,8 +191,8 @@ set(NUANCE_SOURCES
     src/ExecuteRCU.cpp
     src/file.cpp
     src/FlashEEPROM.cpp
-    $<IF:$<PLATFORM_ID:Windows>,src/GLWindow.cpp,src/GLWindow_x11.cpp>
-    $<$<NOT:$<PLATFORM_ID:Windows>>:src/imgui_impl_x11.cpp>
+    $<IF:$<PLATFORM_ID:Windows>,src/GLWindow.cpp,$<IF:$<BOOL:${NUANCE_MAC_STANDALONE}>,src/GLWindow_macos.cpp,src/GLWindow_x11.cpp>>
+    $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<BOOL:${NUANCE_MAC_STANDALONE}>>>:src/imgui_impl_x11.cpp>
     $<IF:$<PLATFORM_ID:Windows>,src/InputManager.cpp,src/InputManager_x11.cpp>
     src/InstructionCache.cpp
     src/joystick.cpp
@@ -196,11 +232,10 @@ set(NUANCE_SOURCES
     src/timer.cpp
     src/Utility.cpp
     src/video.cpp
-    $<IF:$<PLATFORM_ID:Windows>,,src/NuanceUI.cpp>
+    $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<BOOL:${NUANCE_MAC_STANDALONE}>>>:src/NuanceUI.cpp>
     $<$<BOOL:${NUANCE_X86_64}>:src/asmjit_emit.cpp>
+    $<$<BOOL:${NUANCE_ARM64_JIT}>:src/nativecodecache_a64.cpp>
 )
-
-option(BUILD_LIBRETRO "Build libretro core instead of standalone" OFF)
 
 if(BUILD_LIBRETRO)
     # Libretro core - shared library
@@ -217,7 +252,16 @@ if(BUILD_LIBRETRO)
     target_compile_definitions(nuance_libretro PRIVATE LIBRETRO)
     set(NUANCE_TARGET nuance_libretro)
 else()
- if(NOT WIN32)
+ if(NUANCE_MAC_STANDALONE)
+    add_executable(nuance MACOSX_BUNDLE ${NUANCE_SOURCES} src/NuanceMenu_macos.mm)
+    set_target_properties(nuance PROPERTIES
+        OUTPUT_NAME Nuance
+        MACOSX_BUNDLE_GUI_IDENTIFIER org.nuance-emulator.standalone
+        MACOSX_BUNDLE_BUNDLE_NAME Nuance
+        MACOSX_BUNDLE_SHORT_VERSION_STRING 0.6.8
+        MACOSX_BUNDLE_BUNDLE_VERSION 0.6.8
+    )
+ elseif(NOT WIN32)
     add_executable(nuance ${NUANCE_SOURCES})
  else()
     add_executable(nuance WIN32 ${NUANCE_SOURCES})
@@ -260,6 +304,7 @@ target_compile_definitions(${NUANCE_TARGET} PRIVATE
     _CRT_SECURE_NO_WARNINGS
     _LARGEFILE64_SOURCE
     $<$<BOOL:${NUANCE_X86_64}>:USE_ASMJIT>
+    $<$<BOOL:${NUANCE_ARM64_JIT}>:USE_A64_JIT>
     # Tells the sources they are building against OpenGL ES: no loader, no
     # fixed-function matrix stack, and a GLES2 hardware context to ask for.
     $<$<BOOL:${NUANCE_GLES}>:NUANCE_GLES>
@@ -294,7 +339,7 @@ target_link_libraries(${NUANCE_TARGET} PRIVATE
     chdr-static
     miniz
     #murmurhash # unused - see add_library above
-    $<$<BOOL:${NUANCE_X86_64}>:asmjit_static>
+    $<$<OR:$<BOOL:${NUANCE_X86_64}>,$<BOOL:${NUANCE_ARM64_JIT}>>:asmjit_static>
     # Desktop GL through the loader, or GLES2 linked straight in - on Android
     # and iOS the library is part of the platform and there is nothing to load.
     $<$<NOT:$<BOOL:${NUANCE_GLES}>>:OpenGL::GL>
@@ -317,7 +362,12 @@ target_link_libraries(${NUANCE_TARGET} PRIVATE
 
 # Standalone build needs X11/GLX directly (NuanceUI uses Xlib, GLWindow uses GLX)
 # and Dear ImGui for the live status overlay panel.
-if(NOT BUILD_LIBRETRO AND NOT WIN32)
+if(NUANCE_MAC_STANDALONE)
+    find_library(COCOA_FRAMEWORK Cocoa REQUIRED)
+    target_compile_definitions(nuance PRIVATE NUANCE_MAC_STANDALONE SDL_MAIN_HANDLED GL_SILENCE_DEPRECATION)
+    set_source_files_properties(src/NuanceMenu_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(nuance PRIVATE ${COCOA_FRAMEWORK})
+elseif(NOT BUILD_LIBRETRO AND NOT WIN32)
     find_package(X11 REQUIRED)
     target_link_libraries(${NUANCE_TARGET} PRIVATE ${X11_LIBRARIES} -lGLX imgui_static)
 endif()
@@ -356,7 +406,12 @@ set(NUANCE_DATA_FILES
 )
 foreach(f ${NUANCE_DATA_FILES})
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${f})
-        configure_file(${CMAKE_CURRENT_SOURCE_DIR}/${f} ${CMAKE_CURRENT_BINARY_DIR}/${f} COPYONLY)
+        if(NUANCE_MAC_STANDALONE)
+            set_source_files_properties(${f} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+            target_sources(nuance PRIVATE ${f})
+        else()
+            configure_file(${CMAKE_CURRENT_SOURCE_DIR}/${f} ${CMAKE_CURRENT_BINARY_DIR}/${f} COPYONLY)
+        endif()
     endif()
 endforeach()
 

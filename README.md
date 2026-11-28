@@ -1,6 +1,6 @@
 # Nuance 0.6.8
 
-A NUON (VM Labs) emulator for Windows and Linux.
+A NUON (VM Labs) emulator for Windows, Linux and Apple Silicon Macs.
 
 Copyright 2002 - 2007 Mike Perry and 2020 - 2026 all the open source contributors (see separate license.txt)
 
@@ -63,6 +63,33 @@ make -j$(nproc)
 
 The bios.cof, minibios.cof, minibiosX.cof, nuance.cfg and GLSL shader files are
 automatically copied to the build directory by CMake.
+
+## Installation (macOS)
+
+The Apple Silicon standalone build requires CMake, the Xcode Command Line Tools,
+and SDL 2.24 or later (the SDL2 framework or SDL2 compatibility library). From a
+checkout of the `macos-standalone` branch:
+
+```sh
+git submodule update --init
+cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DBUILD_LIBRETRO=OFF
+cmake --build build-macos --parallel
+codesign --force --sign - build-macos/Nuance.app
+```
+
+Open `build-macos/Nuance.app` and choose **File → Open Game** (⌘O), or pass a
+game path to `build-macos/Nuance.app/Contents/MacOS/Nuance`. The default
+keyboard bindings use **A** for Start, **D** for the NUON A button, and the
+arrow keys for movement. **F1** toggles fullscreen.
+
+The app bundles the BIOS files and default settings. The flash EEPROM and
+optional `nuance.cfg` override live in `~/Library/Application Support/Nuance`.
+Set `NUANCE_DATA_DIR` when launching from a shell to use a separate data directory.
+
+The shared Arm64 JIT was backported from [jake74's macos-arm64 branch](https://github.com/jake74/NuanceResurrection/tree/796f1b5b26145613ae645b6e45805757eee6e142).
+It is enabled by default and falls back to the interpreter if its startup
+self-test fails. The macOS standalone app uses SDL and a macOS OpenGL context.
 
 ## Project structure
 

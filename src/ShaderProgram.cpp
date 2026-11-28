@@ -3,6 +3,9 @@
 #include <cstring>
 #include "ShaderProgram.h"
 #include "embedded_shaders.h"
+#ifdef NUANCE_MAC_STANDALONE
+#include "NuanceMac.h"
+#endif
 #ifdef LIBRETRO
 void libretro_log_message(const char* caption, const char* text); // libretro.cpp
 #endif
@@ -108,6 +111,9 @@ bool ShaderProgram::InstallShaderSourceFromFile(const char * const filename, GLe
   errno_t err = fopen_s(&inFile,filename,"rb");
   if(err != 0)
   {
+#ifdef NUANCE_MAC_STANDALONE
+    err = fopen_s(&inFile,MacResourceFile(filename).c_str(),"rb");
+#else
     char tmp[1024];
     GetModuleFileName(NULL, tmp, 1024);
     std::string tmps(tmp);
@@ -115,6 +121,7 @@ bool ShaderProgram::InstallShaderSourceFromFile(const char * const filename, GLe
     if (idx != std::string::npos)
       tmps = tmps.substr(0, idx+1);
     err = fopen_s(&inFile,(tmps + filename).c_str(),"rb");
+#endif
   }
 
   GLchar *buffer = nullptr;
@@ -130,6 +137,13 @@ bool ShaderProgram::InstallShaderSourceFromFile(const char * const filename, GLe
     fseek(inFile,0,SEEK_SET);
     fread(buffer,sizeof(char),length,inFile);
     fclose(inFile);
+
+#ifdef NUANCE_MAC_STANDALONE
+    // Apple GLSL also tokenizes the skipped C++ raw-string delimiters.
+    for (const char* delimiter : {"R\"NUONSHADER(", ")NUONSHADER\""})
+      for (char* p = strstr(buffer, delimiter); p; p = strstr(p, delimiter))
+        memset(p, ' ', strlen(delimiter));
+#endif
   }
   else
   {
