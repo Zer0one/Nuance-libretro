@@ -66,7 +66,7 @@ automatically copied to the build directory by CMake.
 
 ## Installation (macOS)
 
-The upstream Libretro port is [Libretro/NuanceResurrection](https://git.libretro.com/libretro/NuanceResurrection) at `f28138d`. The standalone engine reference is [andkrau/NuanceResurrection](https://github.com/andkrau/NuanceResurrection), at the same revision for this baseline. The macOS branch integrates the OpenGL fixes and ARM64 JIT through `90dcce4` from [jake74/macos-arm64](https://github.com/jake74/NuanceResurrection/tree/macos-arm64). The disc extraction handling for `TMPDIR` comes from `03c92e5`. AsmJit is pinned by the Git submodule.
+The upstream Libretro port is [Libretro/NuanceResurrection](https://git.libretro.com/libretro/NuanceResurrection) at `f28138d`. The standalone engine reference is [andkrau/NuanceResurrection](https://github.com/andkrau/NuanceResurrection), at the same revision for this baseline. The fork’s `main` branch integrates the macOS OpenGL and ARM64 JIT work from [jake74/macos-arm64](https://github.com/jake74/NuanceResurrection/tree/macos-arm64). It also includes selected backports for changing content, CHD CD-frame extraction, controller profiles, flash saves, and ARM64 delay slots. AsmJit is pinned by the Git submodule.
 
 The Apple Silicon build was tested with Tempest 3000 from CHD on macOS 26.5.1 in RetroArch 1.22.2 using the `gl` driver. The ARM64 JIT self-test passed and keyboard controls were checked in level 1.
 
@@ -112,6 +112,14 @@ Options that matter here:
 
 On other Arm64 hosts the compiler is built in but untested and off unless
 asked for.
+
+### Libretro Core Options and Save Files
+
+The Video options apply on the next running frame. **CRT Filter** selects the built-in shader. **Maximum Game Frame Rate** limits the game’s own drawing cadence, which affects the play speed of titles such as Tempest 3000. **Configuration File** uses the value loaded at game startup.
+
+The Input options select a D-pad, a native NUON analog stick, or a spinner driven by the left stick or mouse. In spinner mode, movement temporarily advertises a quadrature spinner to the game. D-pad input takes priority immediately. Sensitivity, inertia and direction apply to spinner mode. Changing the profile updates the emulated controller, which a game may report as a controller change.
+
+The core keeps the emulated flash in a `.nuonsave` file per game in the frontend’s save directory. It reads a legacy `FlashEEPROM.bin` from the BIOS directory when starting a game without its own save and keeps that file as the migration source. The core writes changes when content closes. With no save directory, it uses `FlashEEPROM.bin` in the BIOS directory.
 
 ## Project structure
 

@@ -48,6 +48,7 @@ extern uint32 mpeFlags[];
 extern NuonBiosHandler BiosJumpTable[];
 
 bool bCallingMediaCallback = false; // globally used
+bool g_mediaCbPending[4] = {}; // Kept in sync with the media callback FIFOs.
 
 uint32 media_mpe_allocated = 0;
 uint32 media_mpe = 0;
@@ -196,12 +197,14 @@ void TickMediaCallbacks(MPE &mpe)
       mpe.pcexec  = top.callback;
 
       q.pop_front();
+      g_mediaCbPending[mpe.mpeIndex] = !q.empty();
       return; // wait for the shim before processing the next entry
     }
 
     // Delivery-only entry (no callback to fire): pop and check the next one //!! unclear if this could/should be optimized (so far)
     q.pop_front();
   }
+  g_mediaCbPending[mpe.mpeIndex] = false;
 }
 
 #else // !MEDIA_ASYNC_CALLBACKS
@@ -233,6 +236,7 @@ void MediaShutdownMPE(MPE &mpe)
 #ifdef MEDIA_ASYNC_CALLBACKS
   // Discard any pending block deliveries / callbacks targeted for the now-shut-down media MPE - they would dispatch into a halted processor otherwise
   s_cbFifo[media_mpe].clear();
+  g_mediaCbPending[media_mpe] = false;
   s_asyncCbActive = false;
   s_cbReturnPending = false;
   s_tickCounter[media_mpe] = 0; // Reset monotonic clock so fresh MediaInitMPE starts from 0
@@ -550,6 +554,31 @@ struct ReadAhead
 } g_readAhead;
 }
 
+void MediaResetForReload()
+{
+  // The read-ahead task can still be using the previous game's disc image.
+  if(g_readAhead.task.valid())
+    g_readAhead.task.wait();
+  g_readAhead = {};
+
+  for(int handle = FIRST_DVD_FD; handle <= LAST_DVD_FD; ++handle)
+  {
+    fileNameArray[handle].clear();
+    fileModeArray[handle] = 0;
+  }
+  media_mpe_allocated = media_mpe = 0;
+  bCallingMediaCallback = s_cbReturnPending = false;
+#ifdef MEDIA_ASYNC_CALLBACKS
+  s_asyncCbActive = false;
+  for(unsigned mpe = 0; mpe < 4; ++mpe)
+  {
+    s_cbFifo[mpe].clear();
+    s_tickCounter[mpe] = 0;
+    g_mediaCbPending[mpe] = false;
+  }
+#endif
+}
+
 void MediaRead(MPE &mpe)
 {
   {
@@ -690,6 +719,7 @@ void MediaRead(MPE &mpe)
       e.cbR0        = (uint32)eMedia::MCB_ERROR;
       e.cbR1        = 0u;
       s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+      g_mediaCbPending[mpe.mpeIndex] = true;
       mpe.regs[0]   = (uint32)-1; // visible to caller immediately
 #else
       InvokeMediaCallback(mpe, callback,
@@ -743,6 +773,7 @@ void MediaRead(MPE &mpe)
           e.callback = 0; // delivery only
         }
         s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+        g_mediaCbPending[mpe.mpeIndex] = true;
       }
       if(wantsEnd)
       {
@@ -753,6 +784,7 @@ void MediaRead(MPE &mpe)
         e.cbR0        = (uint32)eMedia::MCB_END;
         e.cbR1        = blockcount;
         s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+        g_mediaCbPending[mpe.mpeIndex] = true;
       }
     }
     else
@@ -801,6 +833,7 @@ void MediaRead(MPE &mpe)
       e.cbR0        = (uint32)eMedia::MCB_ERROR;
       e.cbR1        = readCount;
       s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+      g_mediaCbPending[mpe.mpeIndex] = true;
       mpe.regs[0]   = (uint32)-1;
 #else
       InvokeMediaCallback(mpe, callback,

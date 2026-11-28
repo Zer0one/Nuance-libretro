@@ -6,6 +6,11 @@
 
 extern NuonEnvironment nuonEnv;
 ControllerData *controller;
+#ifdef LIBRETRO
+uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
+#else
+static constexpr uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
+#endif
 
 #define NUM_CONTROLLER_ENTRIES (9)
 
@@ -27,8 +32,7 @@ void ControllerInitialize(MPE &mpe)
     controller[i].d6.quadjoyY = 0;
   }
 
-  const uint32 properties = KEYBOARD_JOYSTICK_PROPERTIES;
-  controller[1].config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT | properties);
+  controller[1].config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT | nuonControllerProperties);
 }
 
 void DeviceDetect(MPE &mpe)
@@ -47,7 +51,7 @@ void DeviceDetect(MPE &mpe)
 
     if(controller)
     {
-      config = SwapBytes((uint32)CONTROLLER_STATUS_BIT | (uint32)KEYBOARD_JOYSTICK_PROPERTIES);
+      config = SwapBytes((uint32)CONTROLLER_STATUS_BIT | nuonControllerProperties);
 
       controller[1].config = config;
     }

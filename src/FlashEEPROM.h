@@ -2,6 +2,9 @@
 #define FLASHEEPROM_H
 
 #include "basetypes.h"
+#ifdef LIBRETRO
+#include <string>
+#endif
 
 //16 Mbit = 2 MByte
 #define DEFAULT_EEPROM_SIZE (2 * 1024 * 1024)
@@ -42,13 +45,21 @@ public:
     //Manufacturer Code : Atmel
     eepromManufacturerCode = 0x1F;
     Reset();
+#ifndef LIBRETRO
     LoadFromFile("FlashEEPROM.bin");
+#endif
   }
 
+#ifdef LIBRETRO
+  bool UseSaveFile(const std::string& path, const std::string& legacyPath);
+  bool SaveIfChanged();
+  void DiscardSaveFile();
+#else
   ~FlashEEPROM()
   {
     SaveToFile("FlashEEPROM.bin");
   }
+#endif
 
   uint8 *GetBasePointer()
   {
@@ -83,6 +94,10 @@ public:
   void SaveToFile(const char * const fileName);
 
 private:
+#ifdef LIBRETRO
+  std::string saveFilePath;
+  bool saveDirty = false;
+#endif
   uint32 eepromSize;
   uint8 eeprom[DEFAULT_EEPROM_SIZE];
   uint32 state;

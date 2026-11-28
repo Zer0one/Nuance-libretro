@@ -49,6 +49,7 @@ extern void NullBiosHandler(MPE& mpe);
 extern void WillNotImplement(MPE& mpe);
 extern void AssemblyBiosHandler(MPE& mpe);
 extern void TickMediaCallbacks(MPE& mpe); // media.cpp: drains the per-MPE delayed-callback FIFO for MediaRead
+extern bool g_mediaCbPending[4];
 extern void UnimplementedCacheHandler(MPE& mpe);
 extern void UnimplementedMediaHandler(MPE& mpe);
 extern bool bCallingMediaCallback;
@@ -773,6 +774,7 @@ void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8
   mpeIndex = index;
   InitMPELocalMemory();
   //nativeCodeCache = new NativeCodeCache(5U*1024U*1024U/*, numTLBEntries[mpeIndex]*/);
+  delete instructionCache;
   instructionCache = new InstructionCache(numCacheEntries[mpeIndex]);
   overlayManager.SetOverlayBufferAndLength((uint32*)(&dtrom[MPE_IRAM_OFFSET]), overlayLengths[mpeIndex]);
   bInvalidateInstructionCaches = false;
@@ -1986,13 +1988,19 @@ bool MPE::FetchDecodeExecute()
     const bool only_find_icache_entry = (ecuSkipCounter | interpretNextPacket) != 0;
     if(!only_find_icache_entry)
     {
-      pNativeCodeCacheEntry = nativeCodeCache.pageMap.FindEntry(pcexecLookupValue);
-      if(pNativeCodeCacheEntry && (pNativeCodeCacheEntry->virtualAddress == pcexecLookupValue))
+      // The native code cache is only ever populated when compilation is enabled.
+      // In interpreter-only mode (e.g. the ARM core) this hashmap lookup always
+      // misses, so skip it on the hottest path and go straight to the icache.
+      if(nuonEnv.compilerOptions.bAllowCompile)
       {
-        nativeCodeCacheEntryPoint = pNativeCodeCacheEntry->entryPoint;
-        skip_to_execute_block = true;
+        pNativeCodeCacheEntry = nativeCodeCache.pageMap.FindEntry(pcexecLookupValue);
+        if(pNativeCodeCacheEntry && (pNativeCodeCacheEntry->virtualAddress == pcexecLookupValue))
+        {
+          nativeCodeCacheEntryPoint = pNativeCodeCacheEntry->entryPoint;
+          skip_to_execute_block = true;
+        }
       }
-      else if(bInvalidateInterpreterCache)
+      if(!skip_to_execute_block && bInvalidateInterpreterCache)
       {
         numInterpreterCacheFlushes++;
         instructionCache->InvalidateRegion(interpreterInvalidateRegionStart, interpreterInvalidateRegionEnd);
@@ -2327,7 +2335,7 @@ bool MPE::FetchDecodeExecute()
     // and leave s_asyncCbActive stuck forever, hanging the app/game.
     // Skip while the MPE is halted or has an exception pending, as there's
     // no user code to interrupt in those states
-    if(!(excephalten & excepsrc) && (mpectl & MPECTRL_MPEGO))
+    if(g_mediaCbPending[mpeIndex] && !(excephalten & excepsrc) && (mpectl & MPECTRL_MPEGO))
       TickMediaCallbacks(*this);
 
     if (pcexec == breakpointAddress)

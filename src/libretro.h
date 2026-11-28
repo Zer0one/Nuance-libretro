@@ -20,6 +20,11 @@ extern "C" {
 #define RETRO_DEVICE_LIGHTGUN 4
 #define RETRO_DEVICE_ANALOG   5
 
+#define RETRO_DEVICE_INDEX_ANALOG_LEFT 0
+#define RETRO_DEVICE_ID_ANALOG_X 0
+#define RETRO_DEVICE_ID_ANALOG_Y 1
+#define RETRO_DEVICE_ID_MOUSE_X 0
+
 #define RETRO_DEVICE_ID_JOYPAD_B        0
 #define RETRO_DEVICE_ID_JOYPAD_Y        1
 #define RETRO_DEVICE_ID_JOYPAD_SELECT   2
@@ -90,6 +95,7 @@ enum retro_hw_context_type {
 #define RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY         31
 #define RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO         32
 #define RETRO_ENVIRONMENT_SET_GEOMETRY               37
+#define RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION    52
 #define RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2        67
 
 typedef bool (*retro_environment_t)(unsigned cmd, void *data);
@@ -153,6 +159,35 @@ struct retro_game_info {
    const void *data;
    size_t size;
    const char *meta;
+};
+
+#define RETRO_NUM_CORE_OPTION_VALUES_MAX 128
+
+struct retro_core_option_value {
+   const char *value;
+   const char *label;
+};
+
+struct retro_core_option_v2_category {
+   const char *key;
+   const char *desc;
+   const char *info;
+};
+
+struct retro_core_option_v2_definition {
+   const char *key;
+   const char *desc;
+   const char *desc_categorized;
+   const char *info;
+   const char *info_categorized;
+   const char *category_key;
+   struct retro_core_option_value values[RETRO_NUM_CORE_OPTION_VALUES_MAX];
+   const char *default_value;
+};
+
+struct retro_core_options_v2 {
+   struct retro_core_option_v2_category *categories;
+   struct retro_core_option_v2_definition *definitions;
 };
 
 struct retro_variable {

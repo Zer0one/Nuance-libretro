@@ -494,6 +494,7 @@ void NuonEnvironment::Init()
   init_nuon_mem(mainBusDRAM, MAIN_BUS_SIZE);
   init_nuon_mem(systemBusDRAM, SYSTEM_BUS_SIZE);
 
+  delete[] dvdBase;
   dvdBase = new char[1];
   dvdBase[0] = 0;
   bAudioInterruptsEnabled = true;
@@ -501,6 +502,7 @@ void NuonEnvironment::Init()
   bAutomaticLoadPopup = true;
 
   bUseCRTshader = true;
+  maxGameFps = 0;
 
   trigger_render_video = false;
 
@@ -588,7 +590,7 @@ void NuonEnvironment::Init()
   if(const char * const maxFps = getenv("NUANCE_MAX_FPS"))
   {
     const int fps = atoi(maxFps);
-    minFieldsPerFrame = (fps > 0 && fps < 60) ? (uint32)((60 + fps / 2) / fps) : 0;
+    maxGameFps = (fps > 0 && fps < 60) ? (uint32)fps : 0;
   }
 
   if (debugLogFile)
@@ -605,8 +607,11 @@ void NuonEnvironment::Init()
     }
   }
 
-  kprintRingBuffer = new char*[KPRINT_RING_SIZE];
-  kprintBuffer = new char[(KPRINT_LINE_LENGTH + 1) * KPRINT_RING_SIZE];
+  if(!kprintRingBuffer)
+  {
+    kprintRingBuffer = new char*[KPRINT_RING_SIZE];
+    kprintBuffer = new char[(KPRINT_LINE_LENGTH + 1) * KPRINT_RING_SIZE];
+  }
 
   for (size_t i = 0; i < KPRINT_RING_SIZE; i++)
   {
@@ -861,8 +866,8 @@ bool NuonEnvironment::SaveConfigFile(const char* const fileName)
   fprintf_s(configFile, "%s\n\n", compilerOptions.bConstantPropagation ? "Enabled" : "Disabled");
 
   fprintf_s(configFile, "[MaxFrameRate]\n");
-  if(minFieldsPerFrame)
-    fprintf_s(configFile, "%u\n\n", 60 / minFieldsPerFrame);
+  if(maxGameFps)
+    fprintf_s(configFile, "%u\n\n", maxGameFps);
   else
     fprintf_s(configFile, "Disabled\n\n");
 
@@ -1044,7 +1049,7 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
         {
           tokenType = ReadConfigLine(configFile,line);
           const int fps = atoi(line); // "Disabled" reads as 0
-          minFieldsPerFrame = (fps > 0 && fps < 60) ? (uint32)((60 + fps / 2) / fps) : 0;
+          maxGameFps = (fps > 0 && fps < 60) ? (uint32)fps : 0;
         }
         else if(_strnicmp(&line[1],"MPE3PacketHack]",sizeof("MPE3PacketHack]")) == 0)
         {

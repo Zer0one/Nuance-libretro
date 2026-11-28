@@ -108,6 +108,8 @@ void RenderVideo(int width, int height);
 #ifdef LIBRETRO
 void VideoDebugState(char *out, size_t size);
 #endif
+void VideoReinstallShaders();
+void VideoReset();
 void VideoCleanup();
 void IncrementVideoFieldCounter();
 

@@ -1,6 +1,16 @@
 #include "basetypes.h"
 #include <cstdio>
 #include "FlashEEPROM.h"
+#ifdef LIBRETRO
+#include <cerrno>
+#include <filesystem>
+#include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+#endif
 
 void FlashEEPROM::WriteData(uint32 address, uint32 data1)
 {
@@ -102,6 +112,9 @@ void FlashEEPROM::WriteData(uint32 address, uint32 data1)
       if(!IsSectorLocked(address))
       {
         //Cannot turn 0's to 1's, only 1's to 0's (0e op 0w: 0e, 0e op 1w: 0e, 1e op 0w: 0e, 1e op 1w: 1e)
+#ifdef LIBRETRO
+        saveDirty |= (eeprom[address] & data1) != eeprom[address];
+#endif
         eeprom[address] &= data1;
       }
       mode = eFlashMode::FlashMode_Read;
@@ -254,6 +267,9 @@ void FlashEEPROM::EraseSector(uint32 address)
     for(uint32 i = 0; i < sectorSize; i++)
     {
       //Erase turns 0's to 1's
+#ifdef LIBRETRO
+      saveDirty |= *pEEPROM != 0xFF;
+#endif
       *pEEPROM++ = 0xFF;
     }
   }
@@ -269,6 +285,85 @@ void FlashEEPROM::LockSector(uint32 address)
   
   sectorLockStatus[i] = true;
 }
+
+#ifdef LIBRETRO
+namespace {
+enum class FlashReadResult { Missing, Loaded, Failed };
+
+FlashReadResult ReadFlash(const std::string& path, uint8* destination)
+{
+  FILE* input = fopen(path.c_str(), "rb");
+  if(!input)
+    return errno == ENOENT ? FlashReadResult::Missing : FlashReadResult::Failed;
+
+  std::vector<uint8> data(DEFAULT_EEPROM_SIZE);
+  const bool complete = fread(data.data(), 1, data.size(), input) == data.size()
+                     && fgetc(input) == EOF && !ferror(input);
+  fclose(input);
+  if(!complete)
+    return FlashReadResult::Failed;
+
+  memcpy(destination, data.data(), data.size());
+  return FlashReadResult::Loaded;
+}
+}
+
+bool FlashEEPROM::UseSaveFile(const std::string& path, const std::string& legacyPath)
+{
+  DiscardSaveFile();
+  init_nuon_mem(eeprom, sizeof(eeprom));
+  Reset();
+  const FlashReadResult result = ReadFlash(path, eeprom);
+  if(result == FlashReadResult::Failed)
+    return false;
+
+  if(result == FlashReadResult::Missing && path != legacyPath)
+  {
+    const FlashReadResult legacy = ReadFlash(legacyPath, eeprom);
+    if(legacy == FlashReadResult::Failed)
+      return false;
+    saveDirty = legacy == FlashReadResult::Loaded;
+  }
+  saveFilePath = path;
+  return true;
+}
+
+bool FlashEEPROM::SaveIfChanged()
+{
+  if(!saveDirty || saveFilePath.empty())
+    return true;
+
+#ifdef _WIN32
+  const int pid = _getpid();
+#else
+  const auto pid = getpid();
+#endif
+  const std::string pending = saveFilePath + ".tmp-" + std::to_string(pid);
+  FILE* output = fopen(pending.c_str(), "wb");
+  if(!output)
+    return false;
+
+  const bool complete = fwrite(eeprom, 1, sizeof(eeprom), output) == sizeof(eeprom);
+  const bool closed = fclose(output) == 0;
+  std::error_code error;
+  if(complete && closed)
+    std::filesystem::rename(pending, saveFilePath, error);
+  if(!complete || !closed || error)
+  {
+    std::filesystem::remove(pending, error);
+    return false;
+  }
+
+  saveDirty = false;
+  return true;
+}
+
+void FlashEEPROM::DiscardSaveFile()
+{
+  saveFilePath.clear();
+  saveDirty = false;
+}
+#endif
 
 void FlashEEPROM::LoadFromFile(const char * const fileName)
 {

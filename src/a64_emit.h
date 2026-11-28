@@ -54,6 +54,8 @@ extern unsigned long long a64PerfNativeBlocks[4], a64PerfInterpreted[4], a64Perf
 // this overlay, [3] not yet run often enough to compile.
 extern unsigned long long a64PerfWhy[4][4];
 extern unsigned a64CompileSlotBranches; // compile a ",nop" branch in a conditional branch's second delay slot
+extern unsigned a64CompileSlotMemory;
+extern unsigned a64CompileNested;
 extern unsigned a64IramThreshold;  // runs before a packet in MPE local memory is compiled
 extern unsigned a64RecompileMarked; // compile a packet marked COMPILED that has no block
 

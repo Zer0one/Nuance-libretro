@@ -4,6 +4,7 @@
 #include "libretro.h"
 #include "basetypes.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -35,6 +36,7 @@
 #include "comm.h"
 #include "audio.h"
 #include "mpe.h"
+#include "media.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 #include "joystick.h"
@@ -53,6 +55,8 @@ static uint64 perf_packets[4] = {}; // packets executed per MPE since the last N
 static std::thread emuThread;
 static bool emuThreaded = false;
 static bool emuThreadWanted = false;
+// Only changed while the emulation thread is stopped.
+static unsigned emuClockEpoch = 0;
 static std::atomic<bool> emuThreadStop{false};
 static std::atomic<bool> emuMainWants{false};  // the main thread wants the emulation held
 static std::atomic<bool> emuParked{true};      // the emulation thread is not inside RunEmulation
@@ -294,6 +298,238 @@ static void context_destroy(void)
     VideoInvalidateGLState();
 }
 
+extern uint32 nuonControllerProperties; // joystick.cpp
+extern unsigned perfVidSyncTotal;       // video.cpp: game frames drawn
+enum { CONTROL_DPAD, CONTROL_STICK, CONTROL_NUON_ANALOG };
+static int controlMode = CONTROL_DPAD;
+static float spinnerSensitivity = 1.0f; // 1 = full stick is the fastest the game moves the claw
+static float spinnerInertia = 0.85f;    // 0 = stops with the stick, 1 = coasts for over a second, 2 = for nearly four; the option's 100% is 0.85
+static float spinnerDirection = 1.0f;
+static float flywheelSpeed = 0.0f;      // counts per game frame
+static double mouseOwed = 0.0;          // mouse movement since the last game frame, in counts
+static double turnOwed = 0.0;           // counts turned but not yet handed to the game
+static double spinnerCount = 0.0;       // the game sees the low 8 bits
+static unsigned turnGameFrame = 0;
+static int spinnerIdleFrames = 1000;    // 60 Hz frames since the stick, flywheel and mouse were last moving
+
+static void ResetAnalogControls()
+{
+    flywheelSpeed = 0.0f;
+    mouseOwed = turnOwed = spinnerCount = 0.0;
+    turnGameFrame = perfVidSyncTotal;
+    spinnerIdleFrames = 1000;
+}
+
+static void ApplyAnalogControls()
+{
+    if (!controller || controlMode == CONTROL_DPAD)
+        return;
+
+    float x = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) / 32767.0f;
+    float y = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y) / 32767.0f;
+    x = x < -1.0f ? -1.0f : (x > 1.0f ? 1.0f : x);
+    y = y < -1.0f ? -1.0f : (y > 1.0f ? 1.0f : y);
+
+    if (controlMode == CONTROL_NUON_ANALOG) {
+        controller[1].d1.xAxis = (int8)(x * 127.0f);
+        controller[1].d2.yAxis = (int8)(-y * 127.0f);
+        return;
+    }
+
+    // Dead zone, then a squared response: half stick is a quarter speed.
+    constexpr float deadZone = 0.12f;
+    float drive = 0.0f;
+    if (x > deadZone || x < -deadZone) {
+        const float mag = ((x < 0 ? -x : x) - deadZone) / (1.0f - deadZone);
+        drive = (x < 0 ? -1.0f : 1.0f) * mag * mag;
+    }
+
+    constexpr float kFullStickCountsPerGameFrame = 14.0f; // just past where the game's response tops out
+    constexpr double kMaxCountsPerRead = 100.0;
+    const float target = drive * kFullStickCountsPerGameFrame * spinnerSensitivity * spinnerDirection;
+    // The weight runs from 0 to 1.7 (the option's 0% to 200%), default 0.85. Past 1 both scales
+    // taper (t goes 0 to 1, eased so the last steps change least).
+    const float over = spinnerInertia > 1.0f ? (spinnerInertia > 2.0f ? 1.0f : spinnerInertia - 1.0f) : 0.0f;
+    const float taper = 1.0f - (1.0f - over) * (1.0f - over);
+    if (drive != 0.0f) {
+        // Driven: the flywheel is brought up to speed, slower when heavier:
+        // all of the gap each frame at 0, 15% of it at 1, 6% at 2.
+        const float grip = (spinnerInertia <= 1.0f) ? 1.0f - 0.85f * spinnerInertia : 0.15f - 0.09f * taper;
+        flywheelSpeed += (target - flywheelSpeed) * grip;
+    } else {
+        // Coasting: friction only. The share of its speed the flywheel keeps
+        // each frame: 60% to 87% up to 0.7, 94% at 1, and tapering to 97.5%
+        // at 2, where it rolls from full speed for nearly four seconds and
+        // then stops. A wheel that never stopped would be the truer model
+        // and no use for playing.
+        const float keep = (spinnerInertia <= 0.0f) ? 0.0f
+            : (spinnerInertia <= 0.7f) ? 0.60f + 0.39f * spinnerInertia
+            : (spinnerInertia <= 1.0f) ? 0.873f + (spinnerInertia - 0.7f) * (0.94f - 0.873f) / 0.3f
+            : 0.94f + 0.035f * taper;
+        flywheelSpeed *= keep;
+        if (flywheelSpeed > -0.05f && flywheelSpeed < 0.05f)
+            flywheelSpeed = 0.0f;
+    }
+
+    // The spinner is only "plugged in" while it is being turned. With a
+    // spinner present the game takes it and ignores the d-pad on some screens
+    // (choosing the starting level, entering a name for the high-score table),
+    // so a controller that always showed one made those screens unusable from
+    // the d-pad. The game looks at what the controller has every time it reads
+    // it, so the spinner can come and go without the game's "controller
+    // configuration has changed" screen. It stays for a quarter of a second
+    // after the flywheel stops, so that it does not flicker in and out.
+    const float mouseNow = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) * 0.25f * spinnerSensitivity * spinnerDirection;
+    // The d-pad wins: pressing left or right on it stops the flywheel dead and
+    // takes the spinner away at once, so the d-pad is in charge on every screen.
+    const bool bDpadHeld = (SwapBytes(controller[1].buttons) & (CTRLR_DPAD_LEFT | CTRLR_DPAD_RIGHT | CTRLR_DPAD_UP | CTRLR_DPAD_DOWN)) != 0;
+    if (bDpadHeld) {
+        flywheelSpeed = 0.0f;
+        turnOwed = 0.0;
+        mouseOwed = 0.0;
+        spinnerIdleFrames = 1000;
+    } else if (drive != 0.0f || flywheelSpeed != 0.0f || mouseNow != 0.0f)
+        spinnerIdleFrames = 0;
+    else if (spinnerIdleFrames < 1000)
+        spinnerIdleFrames++;
+    const bool bSpinnerPresent = spinnerIdleFrames < 15;
+    {
+        const uint32 config = SwapBytes(controller[1].config);
+        if (!(config & CONTROLLER_CHANGED_BIT)) { // not while the game has yet to notice the controller at all
+            const uint32 wanted = (uint32)CONTROLLER_STATUS_BIT | KEYBOARD_JOYSTICK_PROPERTIES | (bSpinnerPresent ? CTRLR_QUADSPINNER1 : 0);
+            if (config != wanted) controller[1].config = SwapBytes(wanted);
+        }
+    }
+
+    // Mouse or trackpad: straight onto the knob, no flywheel of ours.
+    if (!bDpadHeld) mouseOwed += mouseNow;
+
+    if (perfVidSyncTotal != turnGameFrame) {
+        turnGameFrame = perfVidSyncTotal;
+        turnOwed += flywheelSpeed + mouseOwed;
+        mouseOwed = 0.0;
+        // What the game cannot take in one read is not kept for later: a knob
+        // that carried on turning after the hand had stopped would feel wrong.
+        if (turnOwed > kMaxCountsPerRead) turnOwed = kMaxCountsPerRead;
+        if (turnOwed < -kMaxCountsPerRead) turnOwed = -kMaxCountsPerRead;
+        const double counts = (double)(long long)turnOwed; // whole counts; the fraction stays owed
+        turnOwed -= counts;
+        spinnerCount += counts;
+        controller[1].d5.spinner1 = (int8)(uint8)((long long)spinnerCount & 0xFF);
+    }
+}
+
+static bool configScanlines;
+static uint32 configMaxFps;
+
+static const char* CoreOption(const char* key, const char* fallback)
+{
+    retro_variable variable{ key, nullptr };
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) && variable.value)
+        return variable.value;
+    return fallback;
+}
+
+static void ApplyInputOptions()
+{
+    const char* value = CoreOption("nuance_controller", "d-pad only");
+    const int wanted = (!strcmp(value, "analog stick") || !strcmp(value, "spinner")) ? CONTROL_STICK
+        : (!strncmp(value, "NUON analog", 11) ? CONTROL_NUON_ANALOG : CONTROL_DPAD);
+    // The analog axes are part of the controller. The quadrature spinner is
+    // advertised only while moving so the game still accepts the D-pad.
+    const uint32 properties = KEYBOARD_JOYSTICK_PROPERTIES | (wanted == CONTROL_NUON_ANALOG ? CTRLR_ANALOG1 : 0);
+    if (wanted != controlMode || properties != nuonControllerProperties) {
+        controlMode = wanted;
+        nuonControllerProperties = properties;
+        ResetAnalogControls();
+        if (controller) {
+            controller[1].d1.xAxis = 0;
+            controller[1].d2.yAxis = 0;
+            controller[1].d5.spinner1 = 0;
+            controller[1].config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT | properties);
+        }
+    }
+    const int sensitivity = atoi(CoreOption("nuance_spinner_sensitivity", "100%"));
+    const int inertia = atoi(CoreOption("nuance_spinner_inertia", "100%"));
+    spinnerSensitivity = std::clamp(sensitivity, 10, 400) / 100.0f;
+    spinnerInertia = std::clamp(inertia, 0, 200) / 100.0f * 0.85f;
+    spinnerDirection = !strcmp(CoreOption("nuance_spinner_invert", "normal"), "reversed") ? -1.0f : 1.0f;
+}
+
+static void ApplyVideoOptions()
+{
+    const char* scanlines = CoreOption("nuance_scanlines", "config file");
+    const bool wanted = !strcmp(scanlines, "config file") ? configScanlines : !strcmp(scanlines, "enabled");
+    if (wanted != nuonEnv.bUseCRTshader) {
+        nuonEnv.bUseCRTshader = wanted;
+        VideoReinstallShaders();
+    }
+    const char* limit = CoreOption("nuance_max_fps", "config file");
+    const int fps = !strcmp(limit, "config file") ? (int)configMaxFps : atoi(limit);
+    nuonEnv.maxGameFps = fps > 0 && fps < 60 ? (uint32)fps : 0;
+}
+
+static void ApplyFrontendInput(uint16 buttons, bool optionsChanged)
+{
+    if (optionsChanged) {
+        ApplyInputOptions();
+        ApplyVideoOptions();
+    }
+    ApplyControllerState(1, buttons);
+    ApplyAnalogControls();
+}
+
+static void RegisterCoreOptions(retro_environment_t cb)
+{
+    static retro_core_option_v2_category categories[] = {
+        { "video", "Video", "Configure the frame rate and CRT filter." },
+        { "input", "Input", "Configure the NUON controller and spinner." },
+        {},
+    };
+    static retro_core_option_v2_definition options[] = {
+        { "nuance_max_fps", "Maximum Game Frame Rate", nullptr,
+          "Limit the rate at which a game can draw. Some games, including Tempest 3000, run faster when they draw faster.", nullptr, "video",
+          {{ "config file", "Configuration File" }, { "unlimited", "Unlimited" }, { "30", "30 FPS" }, { "24", "24 FPS" },
+           { "20", "20 FPS" }, { "15", "15 FPS" }}, "config file" },
+        { "nuance_scanlines", "CRT Filter", nullptr,
+          "Apply the Nuance CRT shader to the picture.", nullptr, "video",
+          {{ "config file", "Configuration File" }, { "enabled", "Enabled" }, { "disabled", "Disabled" }}, "config file" },
+        { "nuance_controller", "Controller Profile Type", nullptr,
+          "Use the D-pad, emulate a spinner with the left stick or mouse, or use the native NUON analog axes.", nullptr, "input",
+          {{ "d-pad only", "D-Pad" }, { "analog stick", "Spinner (Stick or Mouse)" },
+           { "NUON analog stick (not for Tempest 3000)", "NUON Analog Stick" }}, "d-pad only" },
+        { "nuance_spinner_sensitivity", "Spinner Sensitivity", nullptr,
+          "Adjust spinner movement from the analog stick and mouse.", nullptr, "input",
+          {{ "100%" }, { "10%" }, { "20%" }, { "30%" }, { "40%" }, { "50%" }, { "60%" }, { "70%" },
+           { "80%" }, { "90%" }, { "110%" }, { "120%" }, { "130%" }, { "150%" }, { "200%" }, { "300%" }, { "400%" }}, "100%" },
+        { "nuance_spinner_inertia", "Spinner Inertia", nullptr,
+          "Adjust how long the spinner coasts after releasing the analog stick.", nullptr, "input",
+          {{ "100%" }, { "0%" }, { "10%" }, { "20%" }, { "30%" }, { "40%" }, { "50%" }, { "60%" },
+           { "70%" }, { "80%" }, { "90%" }, { "110%" }, { "120%" }, { "130%" }, { "150%" }, { "175%" }, { "200%" }}, "100%" },
+        { "nuance_spinner_invert", "Spinner Direction", nullptr,
+          "Reverse the spinner direction for both the analog stick and mouse.", nullptr, "input",
+          {{ "normal", "Normal" }, { "reversed", "Reversed" }}, "normal" },
+        {},
+    };
+    unsigned version = 0;
+    if (cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) && version >= 2) {
+        retro_core_options_v2 registration{ categories, options };
+        cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &registration);
+        return;
+    }
+
+    static retro_variable legacy[] = {
+        { "nuance_max_fps", "Maximum Game Frame Rate; config file|unlimited|30|24|20|15" },
+        { "nuance_scanlines", "CRT Filter; config file|enabled|disabled" },
+        { "nuance_controller", "Controller Profile Type; d-pad only|analog stick|NUON analog stick (not for Tempest 3000)" },
+        { "nuance_spinner_sensitivity", "Spinner Sensitivity; 100%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|200%|300%|400%" },
+        { "nuance_spinner_inertia", "Spinner Inertia; 100%|0%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|175%|200%" },
+        { "nuance_spinner_invert", "Spinner Direction; normal|reversed" },
+        {},
+    };
+    cb(RETRO_ENVIRONMENT_SET_VARIABLES, legacy);
+}
+
 // --- Libretro API ---
 
 void retro_set_environment(retro_environment_t cb)
@@ -304,6 +540,7 @@ void retro_set_environment(retro_environment_t cb)
         log_cb = logging.log;
     bool no_game = false;
     cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &no_game);
+    RegisterCoreOptions(cb);
 
     static struct retro_input_descriptor desc[] = {
         { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "D-Pad Up" },
@@ -366,7 +603,10 @@ void retro_init(void)
 void retro_deinit(void)
 {
     StopEmuThread();
+    if (!nuonEnv.flashEEPROM.SaveIfChanged())
+        log_printf("libretro: could not write flash save\n");
     log_printf("libretro: retro_deinit\n");
+    MediaResetForReload();
     CleanupArchives();
 }
 
@@ -384,6 +624,10 @@ void retro_reset(void)
 bool retro_load_game(const struct retro_game_info *game)
 {
     if (!game || !game->path) return false;
+    if (!nuonEnv.flashEEPROM.SaveIfChanged()) {
+        log_printf("libretro: could not write previous flash save\n");
+        return false;
+    }
 
     log_printf("libretro: loading %s\n", game->path); fflush(stderr);
 
@@ -421,6 +665,7 @@ bool retro_load_game(const struct retro_game_info *game)
     log_printf("libretro: ResolveGameFile returned: '%s'\n", gamePath.c_str()); fflush(stderr);
     if (gamePath.empty()) {
         log_printf("libretro: cannot find NUON game in %s\n", game->path);
+        CleanupArchives();
         return false;
     }
 
@@ -479,12 +724,36 @@ bool retro_load_game(const struct retro_game_info *game)
             log_printf("libretro: %s\n", msg);
             struct retro_message rmsg = { msg, 600 };
             environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &rmsg);
+            CleanupArchives();
+            g_ISOPath.clear();
+            g_ISOPrefix.clear();
             return false;
         }
     }
 
     log_printf("libretro: nuonEnv.Init()...\n"); fflush(stderr);
+    ++emuClockEpoch;
+    nuonEnv.MPE3wait_fieldCounter = 0;
+    VideoReset();
+    controller = nullptr;
+    ResetAnalogControls();
+    ApplyInputOptions();
+    const char* saveDir = nullptr;
+    environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saveDir);
+    std::string contentName = game->path;
+    const size_t slash = contentName.find_last_of("/\\");
+    if (slash != std::string::npos) contentName.erase(0, slash + 1);
+    const size_t dot = contentName.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) contentName.resize(dot);
+    char workingDir[4096];
+    const std::string legacyFlash = std::string(getcwd(workingDir, sizeof(workingDir)) ? workingDir : ".") + "/FlashEEPROM.bin";
+    const std::string flashPath = saveDir && *saveDir ? std::string(saveDir) + "/" + contentName + ".nuonsave" : legacyFlash;
+    if (!nuonEnv.flashEEPROM.UseSaveFile(flashPath, legacyFlash))
+        log_printf("libretro: flash save could not be read; leaving it intact\n");
     nuonEnv.Init();
+    configScanlines = nuonEnv.bUseCRTshader;
+    configMaxFps = nuonEnv.maxGameFps;
+    ApplyVideoOptions();
     log_printf("libretro: nuonEnv.Init() done\n"); fflush(stderr);
 
 #ifdef USE_A64_JIT
@@ -497,6 +766,10 @@ bool retro_load_game(const struct retro_game_info *game)
         a64IramThreshold = (unsigned)atoi(v);
     if (const char* const v = getenv("NUANCE_A64_SLOT_BRANCHES"))
         a64CompileSlotBranches = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_NESTED_BRANCHES"))
+        a64CompileNested = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_SLOT_MEMORY"))
+        a64CompileSlotMemory = (unsigned)atoi(v);
     if (const char* const v = getenv("NUANCE_A64_RECOMPILE_MARKED"))
         a64RecompileMarked = (unsigned)atoi(v);
     if (nuonEnv.compilerOptions.bArm64NativeCode) {
@@ -522,6 +795,10 @@ bool retro_load_game(const struct retro_game_info *game)
     if (!ok) ok = nuonEnv.mpe[3].LoadCoffFile(gamePath.c_str());
     if (!ok) {
         log_printf("libretro: failed to load %s\n", gamePath.c_str());
+        nuonEnv.flashEEPROM.DiscardSaveFile();
+        CleanupArchives();
+        g_ISOPath.clear();
+        g_ISOPrefix.clear();
         return false;
     }
 
@@ -557,9 +834,17 @@ bool retro_load_game_special(unsigned, const struct retro_game_info*, size_t) { 
 void retro_unload_game(void)
 {
     StopEmuThread();
+    if (!nuonEnv.flashEEPROM.SaveIfChanged())
+        log_printf("libretro: could not write flash save\n");
     bRun = false;
     game_loaded = false;
-    VideoCleanup();
+    if (gl_initialized)
+        VideoCleanup();
+    nuonEnv.CloseAudio();
+    MediaResetForReload();
+    CleanupArchives();
+    g_ISOPath.clear();
+    g_ISOPrefix.clear();
 }
 
 // The emulation proper: the four MPEs in turn, the comm bus between them, and
@@ -571,14 +856,21 @@ static void RunEmulation(const bool bThreaded)
 {
     nuonEnv.trigger_render_video = false;
     uint32 cycles = 0;
-    static uint64 last_time0 = useconds_since_start();
-    static uint64 last_time1 = useconds_since_start();
-    static uint64 last_time2 = useconds_since_start();
-    static uint64 last_time3 = useconds_since_start();
+    static uint64 last_time0, last_time1, last_time2, last_time3;
+    static int64_t mpeCredit[4];
+    static uint64 mpeCreditTime;
+    static uint64 lastCheck;
+    static int init_frames;
+    static unsigned clockEpoch = ~0u;
     const uint64 frame_budget_start = useconds_since_start();
-    // During BIOS init (before video is configured), allow longer execution time
-    // Use 100ms budget for first 100 frames to allow BIOS init to complete
-    static int init_frames = 0;
+    if (clockEpoch != emuClockEpoch) {
+        clockEpoch = emuClockEpoch;
+        last_time0 = last_time1 = last_time2 = last_time3 = mpeCreditTime = frame_budget_start;
+        mpeCredit[0] = mpeCredit[1] = mpeCredit[2] = mpeCredit[3] = 1;
+        lastCheck = 0;
+        init_frames = 0;
+    }
+    // Give the BIOS more execution time during the first 100 frames.
     const uint64 frame_budget_us = (init_frames < 100) ? 50000 : 16000;
     init_frames++;
     // No MPE runs faster than the real one: an Aries MPE executes at most one
@@ -589,8 +881,6 @@ static void RunEmulation(const bool bThreaded)
     // to the MPEs that are behind. NUANCE_MPE_HZ=<packets per second>
     // changes the rate; 0 removes the limit.
     static const int64_t mpeHz = getenv("NUANCE_MPE_HZ") ? atoll(getenv("NUANCE_MPE_HZ")) : 54000000;
-    static int64_t mpeCredit[4] = { 1, 1, 1, 1 };
-    static uint64 mpeCreditTime = useconds_since_start();
     while (bRun && (bThreaded ? (!emuMainWants.load(std::memory_order_relaxed) && !emuThreadStop.load(std::memory_order_relaxed)) : !nuonEnv.trigger_render_video))
     {
         cycles++;
@@ -600,14 +890,17 @@ static void RunEmulation(const bool bThreaded)
         // which it would if it kept running while they sat out. It ends up
         // slower than without the limit; the game's frame rate does not notice.
         const bool bOthersRun = !mpeHz || (mpeCredit[0] > 0 && mpeCredit[1] > 0 && mpeCredit[2] > 0);
-        // Nothing to run until more time has passed: go and look at the clock.
-        const bool bIdleRound = mpeHz && mpeCredit[0] <= 0 && mpeCredit[1] <= 0 && mpeCredit[2] <= 0;
+        uint32 packetsThisRound = 0;
         for (int i = 3; i >= 0; --i)
             if ((i == 3) ? (bOthersRun && nuonEnv.MPE3wait_fieldCounter == 0) : (!mpeHz || mpeCredit[i] > 0)) {
                 nuonEnv.mpe[i].FetchDecodeExecute();
-                perf_packets[i] += nuonEnv.mpe[i].cycleCounter;
-                mpeCredit[i] -= nuonEnv.mpe[i].cycleCounter;
+                const uint32 packets = nuonEnv.mpe[i].cycleCounter;
+                perf_packets[i] += packets;
+                mpeCredit[i] -= packets;
+                packetsThisRound += packets;
             }
+        // Halted processors keep their credit. Only an executed packet makes a round busy.
+        const bool bIdleRound = mpeHz && packetsThisRound == 0;
 
         if (nuonEnv.pendingCommRequests)
             DoCommBusController();
@@ -620,7 +913,6 @@ static void RunEmulation(const bool bThreaded)
             {
                 // NUANCE_PERF: report any gap of more than 20 ms between two looks
                 // at the clock - the emulation stood still for that long.
-                static uint64 lastCheck = 0;
                 static const bool bStalls = getenv("NUANCE_PERF") != nullptr;
                 if (bStalls && lastCheck && new_time - lastCheck > 20000)
                     log_printf("libretro: perf: emulation stalled for %.0f ms (MPE pcs %08X %08X %08X %08X)\n", (new_time - lastCheck) / 1000.0,
@@ -764,7 +1056,14 @@ static void StopEmuThread()
 // that is still running, which aborts the process. This object is defined
 // after the emulation's own globals, so it is destroyed, and the thread
 // stopped, before they are.
-static struct EmuThreadAtExit { ~EmuThreadAtExit() { StopEmuThread(); } } emuThreadAtExit;
+static struct EmuThreadAtExit {
+    ~EmuThreadAtExit()
+    {
+        StopEmuThread();
+        if (!nuonEnv.flashEEPROM.SaveIfChanged())
+            fprintf(stderr, "libretro: could not write flash save\n");
+    }
+} emuThreadAtExit;
 
 static bool HoldEmuThread()
 {
@@ -803,8 +1102,12 @@ void retro_run(void)
 
     // Input
     input_poll_cb();
-    uint16 buttons = GetInputButtons();
-    ApplyControllerState(1, buttons);
+    const uint16 buttons = GetInputButtons();
+    bool optionsChanged = false;
+    environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &optionsChanged);
+    const bool wasThreaded = emuThreaded;
+    if (!wasThreaded)
+        ApplyFrontendInput(buttons, optionsChanged);
 
     // NUANCE_PERF=1 in the environment: every 300 frames, log how many packets
     // each MPE executed per second of wall time. The one number that says how
@@ -921,6 +1224,8 @@ void retro_run(void)
     // taken from its memory, and let go before the frame is handed over:
     // presenting waits for the display and is the slow part.
     EmuPause emuPause;
+    if (wasThreaded)
+        ApplyFrontendInput(buttons, optionsChanged);
 
     // Render video
     if (gl_initialized) {

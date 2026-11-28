@@ -395,7 +395,7 @@ public:
   // this one is used to pass data from GetBilinearAddress into the single 4bit case in _LoadPixelAbsolute, but never back to anything else
   uint32 ba_mipped_xoffset; // note that only the lowest or the highest bit is used in _LoadPixelAbsolute later-on
 
-  InstructionCache *instructionCache;
+  InstructionCache *instructionCache = nullptr;
   SuperBlock superBlock;
   NativeCodeCache nativeCodeCache;
   OverlayManager overlayManager;
