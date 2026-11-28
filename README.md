@@ -66,9 +66,9 @@ automatically copied to the build directory by CMake.
 
 ## Installation (macOS)
 
-There is no standalone macOS app: the non-Windows standalone build needs X11/GLX.
-On macOS, Nuance runs as a libretro core inside RetroArch. Tested on Apple Silicon
-(macOS 27, RetroArch 1.22.2).
+The upstream Libretro port is [Libretro/NuanceResurrection](https://git.libretro.com/libretro/NuanceResurrection) at `f28138d`. The standalone engine reference is [andkrau/NuanceResurrection](https://github.com/andkrau/NuanceResurrection), at the same revision for this baseline. The macOS branch integrates the OpenGL fixes and ARM64 JIT through `90dcce4` from [jake74/macos-arm64](https://github.com/jake74/NuanceResurrection/tree/macos-arm64). The disc extraction handling for `TMPDIR` comes from `03c92e5`. AsmJit is pinned by the Git submodule.
+
+The Apple Silicon build was tested with Tempest 3000 from CHD on macOS 26.5.1 in RetroArch 1.22.2 using the `gl` driver. The ARM64 JIT self-test passed and keyboard controls were checked in level 1.
 
 ```bash
 git submodule update --init --recursive
