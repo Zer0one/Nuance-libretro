@@ -121,6 +121,13 @@ The Input options select a D-pad, a native NUON analog stick, or a spinner drive
 
 The core keeps the emulated flash in a `.nuonsave` file per game in the frontend’s save directory. It reads a legacy `FlashEEPROM.bin` from the BIOS directory when starting a game without its own save and keeps that file as the migration source. The core writes changes when content closes. With no save directory, it uses `FlashEEPROM.bin` in the BIOS directory.
 
+## Roadmap
+
+- **RetroArch CRT shader preset (optional).** Evaluate a GLSL preset (`.glslp`)
+  that applies scanlines, a mask pattern, and ghosting after the core
+  composites the NUON main and overlay channels. Compare the preset with the
+  built-in effect in Tempest 3000 using RetroArch's `gl` driver.
+
 ## Project structure
 
 ```
