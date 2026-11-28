@@ -16,6 +16,12 @@
 // this file calls, whether that is GLEW on the desktop or the platform's own
 // GLES headers.
 #include <mutex>
+#include <thread>
+#include <atomic>
+#include <sched.h>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 #include <cstdarg>
 #ifdef _WIN32
 #include <direct.h>     // _mkdir
@@ -37,6 +43,24 @@
 #include "timer.h"
 #include "Bios.h"
 #include "archive.h"
+#include "NativeCodeCache.h"
+
+extern unsigned perfVidSyncCalls, perfVidChangeBaseCalls, perfVidSyncFields; // video.cpp
+static uint64_t perfAudioFrames = 0;
+static uint64 perf_packets[4] = {}; // packets executed per MPE since the last NUANCE_PERF report
+
+// Emulation thread state (see "Emulation thread" below).
+static std::thread emuThread;
+static bool emuThreaded = false;
+static bool emuThreadWanted = false;
+static std::atomic<bool> emuThreadStop{false};
+static std::atomic<bool> emuMainWants{false};  // the main thread wants the emulation held
+static std::atomic<bool> emuParked{true};      // the emulation thread is not inside RunEmulation
+static std::atomic<uint64_t> emuLastRunCallUs{0};
+static void StartEmuThread();
+static void StopEmuThread();
+static bool HoldEmuThread();    // true if there is a thread and it is now held
+static void ReleaseEmuThread();
 
 // GLWindow stubs for libretro (no windowing needed)
 #include "GLWindow.h"
@@ -102,6 +126,15 @@ static void log_printf(const char* fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
+    // NUANCE_LOG_FILE=<path>: also append to a file of the core's own. RetroArch
+    // closes its --log-file when it reloads its configuration for a core override,
+    // which is what happens when a game is started from the menu.
+    static FILE* const ownLog = getenv("NUANCE_LOG_FILE") ? fopen(getenv("NUANCE_LOG_FILE"), "a") : nullptr;
+    if (ownLog)
+    {
+        fputs(line, ownLog);
+        fflush(ownLog);
+    }
     if (log_cb)
         log_cb(RETRO_LOG_INFO, "%s", line);
     else
@@ -163,6 +196,39 @@ static uint16 GetInputButtons()
     if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y))     buttons |= CTRLR_BUTTON_C_LEFT;
     if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2))    buttons |= CTRLR_BUTTON_C_DOWN;
     if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2))    buttons |= CTRLR_BUTTON_C_RIGHT;
+
+    // NUANCE_AUTOPRESS=<frames>[,<buttons>]: hold the named buttons (START if
+    // none are named; any of start a b left right up down, separated by '+')
+    // for ten frames out of every <frames>, so an unattended run gets past
+    // title and prompt screens and into a game. For benchmarking and
+    // automated checks; nobody plays like this.
+    static int autoPress = -1;
+    static uint16 autoButtons = 0;
+    if (autoPress < 0) {
+        const char* const spec = getenv("NUANCE_AUTOPRESS");
+        autoPress = spec ? atoi(spec) : 0;
+        const char* const names = spec ? strchr(spec, ',') : nullptr;
+        if (!names) autoButtons = CTRLR_BUTTON_START;
+        else {
+            if (strstr(names, "start")) autoButtons |= CTRLR_BUTTON_START;
+            if (strstr(names, "left"))  autoButtons |= CTRLR_DPAD_LEFT;
+            if (strstr(names, "right")) autoButtons |= CTRLR_DPAD_RIGHT;
+            if (strstr(names, "up"))    autoButtons |= CTRLR_DPAD_UP;
+            if (strstr(names, "down"))  autoButtons |= CTRLR_DPAD_DOWN;
+            if (strstr(names, "+a") || strstr(names, ",a")) autoButtons |= CTRLR_BUTTON_A;
+            if (strstr(names, "+b") || strstr(names, ",b")) autoButtons |= CTRLR_BUTTON_B;
+        }
+    }
+    if (autoPress > 10) {
+        // NUANCE_AUTOPRESS_START_UNTIL=<frame>: leave START out after that many
+        // polls. START gets a run into a game, but in the game it is the pause
+        // button, and a run that keeps pressing it measures a game that is
+        // paused half the time.
+        static const int startUntil = getenv("NUANCE_AUTOPRESS_START_UNTIL") ? atoi(getenv("NUANCE_AUTOPRESS_START_UNTIL")) : 0;
+        static int autoPressFrame = 0;
+        if ((++autoPressFrame % autoPress) < 10)
+            buttons |= (startUntil && autoPressFrame > startUntil) ? (autoButtons & ~CTRLR_BUTTON_START) : autoButtons;
+    }
     return buttons;
 }
 
@@ -299,6 +365,7 @@ void retro_init(void)
 
 void retro_deinit(void)
 {
+    StopEmuThread();
     log_printf("libretro: retro_deinit\n");
     CleanupArchives();
 }
@@ -307,8 +374,11 @@ void retro_set_controller_port_device(unsigned, unsigned) {}
 
 void retro_reset(void)
 {
+    const bool bHeld = HoldEmuThread();
     for (int i = 0; i < 4; i++)
         nuonEnv.mpe[i].Reset();
+    if (bHeld)
+        ReleaseEmuThread();
 }
 
 bool retro_load_game(const struct retro_game_info *game)
@@ -417,6 +487,36 @@ bool retro_load_game(const struct retro_game_info *game)
     nuonEnv.Init();
     log_printf("libretro: nuonEnv.Init() done\n"); fflush(stderr);
 
+#ifdef USE_A64_JIT
+    // The Arm64 emitter is opt-in. When asked for, prove on this machine that
+    // generated code can be written, made executable and run before any game
+    // code depends on it; otherwise stay with the interpreter.
+    if (const char* const chain = getenv("NUANCE_A64_CHAIN"))
+        a64ChainPackets = (unsigned)atoi(chain);
+    if (const char* const v = getenv("NUANCE_A64_IRAM_THRESHOLD"))
+        a64IramThreshold = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_SLOT_BRANCHES"))
+        a64CompileSlotBranches = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_RECOMPILE_MARKED"))
+        a64RecompileMarked = (unsigned)atoi(v);
+    if (nuonEnv.compilerOptions.bArm64NativeCode) {
+        char selfTest[256];
+        const bool passed = A64_JitSelfTest(selfTest, sizeof(selfTest));
+        log_printf("libretro: Arm64 JIT self-test: %s\n", selfTest);
+        if (!passed) {
+            nuonEnv.compilerOptions.bArm64NativeCode = false;
+            log_printf("libretro: Arm64 JIT disabled, using the interpreter\n");
+        } else if (const char* const diffTest = getenv("NUANCE_A64_DIFFTEST")) {
+            // <trials>[,<seed>]: check the emitter against the interpreter on random code.
+            unsigned trials = 0, seed = 1;
+            sscanf(diffTest, "%u,%u", &trials, &seed);
+            A64_DiffTest(trials, seed);
+        }
+    } else {
+        log_printf("libretro: Arm64 JIT available but off (set NUANCE_ARM64_JIT=1 or [Arm64NativeCode] to try it)\n");
+    }
+#endif
+
     // Load game
     bool ok = nuonEnv.mpe[3].LoadNuonRomFile(gamePath.c_str());
     if (!ok) ok = nuonEnv.mpe[3].LoadCoffFile(gamePath.c_str());
@@ -436,6 +536,18 @@ bool retro_load_game(const struct retro_game_info *game)
     bRun = true;
     game_loaded = true;
 
+    {
+        bool bWantThread = false;
+#ifdef USE_A64_JIT
+        bWantThread = nuonEnv.compilerOptions.bArm64NativeCode;
+#endif
+        if (const char* const choice = getenv("NUANCE_EMU_THREAD"))
+            bWantThread = (atoi(choice) != 0);
+        // Started by the first retro_run, not here: a host that only loads a
+        // game (the differential test's) never needs it.
+        emuThreadWanted = bWantThread;
+    }
+
     log_printf("libretro: game loaded successfully\n");
     return true;
 }
@@ -444,21 +556,19 @@ bool retro_load_game_special(unsigned, const struct retro_game_info*, size_t) { 
 
 void retro_unload_game(void)
 {
+    StopEmuThread();
     bRun = false;
     game_loaded = false;
     VideoCleanup();
 }
 
-void retro_run(void)
+// The emulation proper: the four MPEs in turn, the comm bus between them, and
+// the events that happen on the clock (timers, the video field, audio). Called
+// from retro_run once per frame, or - with the emulation thread - run
+// continuously on that thread, where it returns only to let the main thread in
+// or because the frontend has stopped asking for frames.
+static void RunEmulation(const bool bThreaded)
 {
-    if (!game_loaded) return;
-
-    // Input
-    input_poll_cb();
-    uint16 buttons = GetInputButtons();
-    ApplyControllerState(1, buttons);
-
-    // Run emulation until video trigger or real-time budget (~16ms for 60fps)
     nuonEnv.trigger_render_video = false;
     uint32 cycles = 0;
     static uint64 last_time0 = useconds_since_start();
@@ -471,20 +581,67 @@ void retro_run(void)
     static int init_frames = 0;
     const uint64 frame_budget_us = (init_frames < 100) ? 50000 : 16000;
     init_frames++;
-    while (bRun && !nuonEnv.trigger_render_video)
+    // No MPE runs faster than the real one: an Aries MPE executes at most one
+    // packet per cycle of its 54 MHz clock. Games that do not wait for the
+    // display, Tempest 3000 among them, otherwise play too fast once the host
+    // can outrun the hardware. Each MPE earns packets with elapsed time and
+    // sits out its turns while it has none, which also leaves the host's time
+    // to the MPEs that are behind. NUANCE_MPE_HZ=<packets per second>
+    // changes the rate; 0 removes the limit.
+    static const int64_t mpeHz = getenv("NUANCE_MPE_HZ") ? atoll(getenv("NUANCE_MPE_HZ")) : 54000000;
+    static int64_t mpeCredit[4] = { 1, 1, 1, 1 };
+    static uint64 mpeCreditTime = useconds_since_start();
+    while (bRun && (bThreaded ? (!emuMainWants.load(std::memory_order_relaxed) && !emuThreadStop.load(std::memory_order_relaxed)) : !nuonEnv.trigger_render_video))
     {
         cycles++;
 
+        // MPE3 takes its turn only in a round where all the others take theirs.
+        // Tempest 3000 hangs if MPE3 gains on another MPE (see bMPE3PacketHack),
+        // which it would if it kept running while they sat out. It ends up
+        // slower than without the limit; the game's frame rate does not notice.
+        const bool bOthersRun = !mpeHz || (mpeCredit[0] > 0 && mpeCredit[1] > 0 && mpeCredit[2] > 0);
+        // Nothing to run until more time has passed: go and look at the clock.
+        const bool bIdleRound = mpeHz && mpeCredit[0] <= 0 && mpeCredit[1] <= 0 && mpeCredit[2] <= 0;
         for (int i = 3; i >= 0; --i)
-            if (i != 3 || nuonEnv.MPE3wait_fieldCounter == 0)
+            if ((i == 3) ? (bOthersRun && nuonEnv.MPE3wait_fieldCounter == 0) : (!mpeHz || mpeCredit[i] > 0)) {
                 nuonEnv.mpe[i].FetchDecodeExecute();
+                perf_packets[i] += nuonEnv.mpe[i].cycleCounter;
+                mpeCredit[i] -= nuonEnv.mpe[i].cycleCounter;
+            }
 
         if (nuonEnv.pendingCommRequests)
             DoCommBusController();
 
-        if ((cycles % 5000) == 0)
+        if ((cycles % 5000) == 0 || bIdleRound)
         {
+            if (bIdleRound && bThreaded)
+                usleep(50);
             const uint64 new_time = useconds_since_start();
+            {
+                // NUANCE_PERF: report any gap of more than 20 ms between two looks
+                // at the clock - the emulation stood still for that long.
+                static uint64 lastCheck = 0;
+                static const bool bStalls = getenv("NUANCE_PERF") != nullptr;
+                if (bStalls && lastCheck && new_time - lastCheck > 20000)
+                    log_printf("libretro: perf: emulation stalled for %.0f ms (MPE pcs %08X %08X %08X %08X)\n", (new_time - lastCheck) / 1000.0,
+                        nuonEnv.mpe[0].pcexec, nuonEnv.mpe[1].pcexec, nuonEnv.mpe[2].pcexec, nuonEnv.mpe[3].pcexec);
+                lastCheck = new_time;
+            }
+            if (mpeHz) {
+                // At most 4 ms of credit, so a stall is not followed by a burst.
+                const int64_t earned = (int64_t)((new_time - mpeCreditTime) * (uint64)mpeHz / 1000000);
+                const int64_t most = (int64_t)mpeHz / 250;
+                for (int i = 0; i < 4; i++)
+                    mpeCredit[i] = (mpeCredit[i] + earned > most) ? most : mpeCredit[i] + earned;
+                mpeCreditTime = new_time;
+            }
+            // On its own thread the emulation has no frame to return for; it only
+            // stops when the frontend has stopped asking for frames (paused, or
+            // in its menu), so that a paused game does not run on.
+            if (bThreaded) {
+                if (new_time - emuLastRunCallUs.load(std::memory_order_relaxed) > 300000)
+                    break;
+            } else
             // Time-based frame budget: break after ~16ms to return control to retroarch
             if ((new_time - frame_budget_start) >= frame_budget_us) {
                 static int flog = 0;
@@ -546,6 +703,224 @@ void retro_run(void)
 
         nuonEnv.TriggerScheduledInterrupts();
     }
+}
+
+// --- Emulation thread ---
+//
+// RetroArch calls retro_run once per display frame and then waits for the
+// display. Run from there, the emulation gets the time between two such waits
+// and no more; on its own thread it gets all of it. retro_run then only reads
+// input, takes the picture and hands over the audio. The picture is taken with
+// the thread held at a step boundary (EmuPause), so the video state it reads is
+// never half-written.
+//
+// On for Arm64 JIT builds when the native emitter is in use; NUANCE_EMU_THREAD=0
+// or =1 in the environment overrides that either way.
+
+static void EmuThreadMain()
+{
+#if defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); // keep it on a performance core
+#endif
+    while (!emuThreadStop.load()) {
+        const bool paused = (useconds_since_start() - emuLastRunCallUs.load()) > 300000;
+        if (emuMainWants.load() || paused || !bRun) {
+            emuParked.store(true);
+            usleep(paused ? 2000 : 20);
+            continue;
+        }
+        emuParked.store(false);
+        if (emuMainWants.load()) // asked for between the check above and here
+            continue;
+        RunEmulation(true);
+        emuParked.store(true);
+    }
+    emuParked.store(true);
+}
+
+static void StartEmuThread()
+{
+    if (emuThreaded)
+        return;
+    emuThreadStop.store(false);
+    emuMainWants.store(false);
+    emuParked.store(true);
+    emuLastRunCallUs.store(useconds_since_start());
+    emuThreaded = true;
+    emuThread = std::thread(EmuThreadMain);
+}
+
+static void StopEmuThread()
+{
+    if (!emuThreaded)
+        return;
+    emuThreadStop.store(true);
+    emuThread.join();
+    emuThreaded = false;
+}
+
+// A frontend that quits without unloading the game (RetroArch's Quit menu
+// item calls exit()) would otherwise reach the destructor of a std::thread
+// that is still running, which aborts the process. This object is defined
+// after the emulation's own globals, so it is destroyed, and the thread
+// stopped, before they are.
+static struct EmuThreadAtExit { ~EmuThreadAtExit() { StopEmuThread(); } } emuThreadAtExit;
+
+static bool HoldEmuThread()
+{
+    if (!emuThreaded)
+        return false;
+    emuMainWants.store(true);
+    while (!emuParked.load())
+        sched_yield();
+    return true;
+}
+
+static void ReleaseEmuThread()
+{
+    emuMainWants.store(false);
+}
+
+// Holds the emulation thread at a step boundary for as long as it lives (or
+// until Release). Does nothing when there is no such thread.
+struct EmuPause
+{
+    EmuPause() : bHeld(HoldEmuThread()) {}
+    void Release()
+    {
+        if (bHeld) {
+            ReleaseEmuThread();
+            bHeld = false;
+        }
+    }
+    ~EmuPause() { Release(); }
+    bool bHeld;
+};
+
+void retro_run(void)
+{
+    if (!game_loaded) return;
+
+    // Input
+    input_poll_cb();
+    uint16 buttons = GetInputButtons();
+    ApplyControllerState(1, buttons);
+
+    // NUANCE_PERF=1 in the environment: every 300 frames, log how many packets
+    // each MPE executed per second of wall time. The one number that says how
+    // fast the CPU emulation is, whatever the game happens to be drawing.
+    static const bool perf_enabled = getenv("NUANCE_PERF") != nullptr;
+#ifdef USE_A64_JIT
+    a64PerfSampleInterpreted = perf_enabled;
+#endif
+    static uint64 perf_last_time = useconds_since_start();
+    static unsigned perf_frames = 0;
+    if (perf_enabled && ++perf_frames == 300) {
+        const uint64 now = useconds_since_start();
+        const double secs = (double)(now - perf_last_time) / 1e6;
+        // VidSync: how often the game asks for the next frame, and how many
+        // 60 Hz fields it asks to wait each time. 60 divided by the second is
+        // the frame rate the game is aiming for; the first falls short of
+        // that when the emulation cannot keep up.
+        log_printf("libretro: perf: packets/s MPE0 %.0f MPE1 %.0f MPE2 %.0f MPE3 %.0f total %.0f; game VidSync %.1f/s waiting %.1f fields each, VidChangeBase %.1f/s\n",
+            perf_packets[0] / secs, perf_packets[1] / secs, perf_packets[2] / secs, perf_packets[3] / secs,
+            (perf_packets[0] + perf_packets[1] + perf_packets[2] + perf_packets[3]) / secs,
+            perfVidSyncCalls / secs, perfVidSyncCalls ? (double)perfVidSyncFields / perfVidSyncCalls : 0.0, perfVidChangeBaseCalls / secs);
+        perfVidSyncCalls = perfVidChangeBaseCalls = perfVidSyncFields = 0;
+        // Audio handed to the frontend against what continuous playback
+        // needs. Less than the nominal rate means the game did not refill its
+        // buffer in time and there are gaps in the sound.
+        {
+            log_printf("libretro: perf: audio %.0f frames/s delivered, %.0f needed for continuous sound\n", perfAudioFrames / secs, (double)nuonEnv.nuonAudioPlaybackRate);
+            perfAudioFrames = 0;
+        }
+#ifdef USE_A64_JIT
+        if (nuonEnv.compilerOptions.bArm64NativeCode) {
+            char stats[1024];
+            A64_FormatStats(stats, sizeof(stats));
+            log_printf("libretro: perf: Arm64 JIT %s\n", stats);
+            {
+                A64InterpretedPacket top[12];
+                const unsigned n = A64_TopInterpretedPackets(top, 12);
+                for (unsigned k = 0; k < n; k++) {
+                    char text[1024];
+                    nuonEnv.mpe[top[k].mpeIndex].PrintInstructionCachePacket(text, sizeof(text), top[k].address);
+                    for (char* c = text; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
+                    log_printf("libretro: perf: interpreted %.0f/s MPE%u %08X%s: %s\n", top[k].count * 16 / secs, top[k].mpeIndex, top[k].address,
+                        (top[k].packetInfo & PACKETINFO_NEVERCOMPILE) ? " (never compiled)" : "", text);
+                }
+            }
+            for (int i = 0; i < 4; i++) {
+                log_printf("libretro: perf: MPE%d per second: %.0f native blocks (%.1f packets each), %.0f packets interpreted, %.0f of them never compilable\n", i,
+                    a64PerfNativeBlocks[i] / secs,
+                    a64PerfNativeBlocks[i] ? (double)(perf_packets[i] - a64PerfInterpreted[i]) / a64PerfNativeBlocks[i] : 0.0,
+                    a64PerfInterpreted[i] / secs, a64PerfNeverCompile[i] / secs);
+                log_printf("libretro: perf: MPE%d compilable but interpreted, per second: %.0f in a delay slot, %.0f newly decoded, %.0f compiled for another overlay, %.0f below the threshold\n", i,
+                    a64PerfWhy[i][0] / secs, a64PerfWhy[i][1] / secs, a64PerfWhy[i][2] / secs, a64PerfWhy[i][3] / secs);
+                {
+                    static uint64 lastNative[4], lastInterp[4], lastFind[4];
+                    MPE& m = nuonEnv.mpe[i];
+                    log_printf("libretro: perf: MPE%d per second: %.0f overlay lookups, %.0f native cache flushes, %.0f interpreter cache flushes; %u overlays in use, %u KB of code\n", i,
+                        (m.a64OverlayLookups - lastFind[i]) / secs, (m.numNativeCodeCacheFlushes - lastNative[i]) / secs, (m.numInterpreterCacheFlushes - lastInterp[i]) / secs, m.overlayManager.GetOverlaysInUse(), m.nativeCodeCache.GetUsedCodeBufferSize() / 1024);
+                    lastFind[i] = m.a64OverlayLookups; lastNative[i] = m.numNativeCodeCacheFlushes; lastInterp[i] = m.numInterpreterCacheFlushes;
+                }
+                a64PerfWhy[i][0] = a64PerfWhy[i][1] = a64PerfWhy[i][2] = a64PerfWhy[i][3] = 0;
+                a64PerfNativeBlocks[i] = a64PerfInterpreted[i] = a64PerfNeverCompile[i] = 0;
+            }
+        }
+#endif
+        perf_packets[0] = perf_packets[1] = perf_packets[2] = perf_packets[3] = 0;
+        perf_last_time = now;
+        perf_frames = 0;
+    }
+
+#ifdef USE_A64_JIT
+    // NUANCE_A64_WATCHDOG=1: if retro_run stops being called for five seconds
+    // while the native emitter is on, say which block was running and stop.
+    // Generated code that never returns leaves no other trace.
+    static volatile unsigned watchdog_frames = 0;
+    static bool watchdog_started = false;
+    if (!watchdog_started && getenv("NUANCE_A64_WATCHDOG") && nuonEnv.compilerOptions.bArm64NativeCode) {
+        watchdog_started = true;
+        std::thread([]() {
+            unsigned last = watchdog_frames, stalled = 0;
+            for (;;) {
+                usleep(1000000);
+                const unsigned now = watchdog_frames;
+                stalled = (now == last) ? stalled + 1 : 0;
+                last = now;
+                if (stalled >= 5) {
+                    // Two looks, a moment apart: the same block still running
+                    // both times is a block that does not return.
+                    for (int look = 0; look < 2; look++) {
+                        log_printf("libretro: Arm64 JIT watchdog: no frame for 5 s; %s native block MPE%u at %08X; pcexec %08X %08X %08X %08X\n",
+                            a64DebugBlockRunning ? "inside" : "last",
+                            (unsigned)a64DebugBlockMpe, (unsigned)a64DebugBlockPc,
+                            nuonEnv.mpe[0].pcexec, nuonEnv.mpe[1].pcexec, nuonEnv.mpe[2].pcexec, nuonEnv.mpe[3].pcexec);
+                        usleep(200000);
+                    }
+                    abort();
+                }
+            }
+        }).detach();
+    }
+    watchdog_frames = watchdog_frames + 1;
+#endif
+
+    // Run emulation: here, until the next video field or the time budget is
+    // used up - or, with the emulation thread, not here at all.
+    emuLastRunCallUs.store(useconds_since_start());
+    if (emuThreadWanted && !emuThreaded) {
+        StartEmuThread();
+        log_printf("libretro: emulation runs on its own thread\n");
+    }
+    if (!emuThreaded)
+        RunEmulation(false);
+
+    // The emulation thread is held at a step boundary while the picture is
+    // taken from its memory, and let go before the frame is handed over:
+    // presenting waits for the display and is the slow part.
+    EmuPause emuPause;
 
     // Render video
     if (gl_initialized) {
@@ -581,10 +956,12 @@ void retro_run(void)
                     px[0][0], px[0][1], px[0][2], px[1][0], px[1][1], px[1][2], px[2][0], px[2][1], px[2][2]);
             }
         }
+        emuPause.Release();
         video_cb(RETRO_HW_FRAME_BUFFER_VALID, FB_WIDTH, FB_HEIGHT, 0);
     } else {
         // Software fallback - black frame
         memset(framebuffer, 0, sizeof(framebuffer));
+        emuPause.Release();
         video_cb(framebuffer, FB_WIDTH, FB_HEIGHT, FB_WIDTH * 4);
     }
 
@@ -592,6 +969,7 @@ void retro_run(void)
     // (the ring holds little-endian samples; swapped only on big-endian hosts),
     // so what audio_batch_cb expects
     uint32 frames = nuonEnv.DrainAudioRing(audio_buffer, AUDIO_BUFFER_SIZE / 2);
+    perfAudioFrames += frames;
     if (frames)
         audio_batch_cb(audio_buffer, frames);
 }

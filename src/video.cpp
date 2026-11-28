@@ -468,6 +468,10 @@ void VideoInvalidateGLState()
   // with dead handles and present a black screen.
   bTexturesInitialized = false;
   bShadersInstalled = false;
+  // The program and shader names died with the old context too. Left in place,
+  // Initialize() sees a non-zero program and creates nothing, and the install
+  // then fails against names the new context has never heard of.
+  shaderProgram.ContextLost();
   bSetupViewport = false;
   // The freshly generated mainTexName/osdTexName have no storage until
   // glTexImage2D runs. Force the glTexImage2D upload path (rather than
@@ -556,6 +560,43 @@ void VideoDebugState(char *out, size_t size)
     (unsigned)nonzero, (unsigned)sampled, (int)bOverlayChannelActive);
 }
 #endif
+
+// Streams one channel's pixels into the currently bound texture. The fast path
+// goes through a pixel unpack buffer mapped with glMapBufferRange, which is
+// OpenGL 3.0 / ES 3.0. A 2.1 context without ARB_map_buffer_range - which is
+// what macOS hands out for a compatibility context - fails the map with
+// GL_INVALID_OPERATION, so the first failure switches to a plain
+// glTexSubImage2D from client memory for the rest of the session.
+static void UploadChannelTexture(const GLuint pbo, const GLsizei width, const GLsizei height, const GLint bytesPerPixel,
+                                 const GLenum externalFormat, const GLenum pixelType, const void * const pixels)
+{
+  static bool bMapBufferRangeWorks = true;
+
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+  if(bMapBufferRangeWorks)
+  {
+    const size_t size = (size_t)width * height * bytesPerPixel;
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+    glBufferData(GL_PIXEL_UNPACK_BUFFER, size, nullptr, GL_STREAM_DRAW);
+    GLubyte* const ptr = (GLubyte*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, size, GL_MAP_WRITE_BIT);
+    if(ptr)
+    {
+      memcpy(ptr, pixels, size);
+      glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
+      glTexSubImage2D(TEXTURE_TARGET,0,0,0,width,height,externalFormat,pixelType, nullptr);
+      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+      return;
+    }
+
+    bMapBufferRangeWorks = false;
+    while(glGetError() != GL_NO_ERROR) {} // drop the error the failed map left behind
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+  }
+
+  glTexSubImage2D(TEXTURE_TARGET,0,0,0,width,height,externalFormat,pixelType, pixels);
+}
 
 void RenderVideo(const int winwidth, const int winheight)
 {
@@ -910,28 +951,7 @@ render_main_buffer:
     }
     else
     {
-#if 1
-      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, videoTexInfo.mainTexPBO);
-
-      glPixelStorei(GL_PACK_ALIGNMENT, 1);
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-      glBufferData(GL_PIXEL_UNPACK_BUFFER, structMainChannel.src_width * structMainChannel.src_height * mainInternalTextureBPC, nullptr, GL_STREAM_DRAW);
-      GLubyte* const ptr = (GLubyte*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, structMainChannel.src_width * structMainChannel.src_height * mainInternalTextureBPC, GL_MAP_WRITE_BIT);
-      if (ptr)
-      {
-        memcpy(ptr, mainPixels, structMainChannel.src_width * structMainChannel.src_height * mainInternalTextureBPC);
-        glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
-      }
-      else
-        MessageBox(NULL,"Failed to map main buffer","glMapBufferRange",MB_OK);
-
-      glTexSubImage2D(TEXTURE_TARGET,0,0,0,structMainChannel.src_width,structMainChannel.src_height,mainExternalTextureFormat,mainPixelType, nullptr);
-
-      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-#else
-      glTexSubImage2D(TEXTURE_TARGET,0,0,0,structMainChannel.src_width,structMainChannel.src_height,mainExternalTextureFormat,mainPixelType, mainPixels);
-#endif
+      UploadChannelTexture(videoTexInfo.mainTexPBO, structMainChannel.src_width, structMainChannel.src_height, mainInternalTextureBPC, mainExternalTextureFormat, mainPixelType, mainPixels);
     }
 
     if(bUseSeparateThread) gfx_lock.unlock();
@@ -958,28 +978,7 @@ render_main_buffer:
     }
     else
     {
-#if 1
-      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, videoTexInfo.osdTexPBO);
-
-      glPixelStorei(GL_PACK_ALIGNMENT, 1);
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-      glBufferData(GL_PIXEL_UNPACK_BUFFER, structOverlayChannel.src_width * structOverlayChannel.src_height * osdInternalTextureBPC, nullptr, GL_STREAM_DRAW);
-      GLubyte* const ptr = (GLubyte*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, structOverlayChannel.src_width * structOverlayChannel.src_height * osdInternalTextureBPC, GL_MAP_WRITE_BIT);
-      if (ptr)
-      {
-        memcpy(ptr, osdPixels, structOverlayChannel.src_width * structOverlayChannel.src_height * osdInternalTextureBPC);
-        glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
-      }
-      else
-        MessageBox(NULL,"Failed to map osd buffer","glMapBufferRange",MB_OK);
-
-      glTexSubImage2D(TEXTURE_TARGET,0,0,0,structOverlayChannel.src_width,structOverlayChannel.src_height,osdExternalTextureFormat,osdPixelType, nullptr);
-
-      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-#else
-      glTexSubImage2D(TEXTURE_TARGET,0,0,0,structOverlayChannel.src_width,structOverlayChannel.src_height,osdExternalTextureFormat,osdPixelType, osdPixels);
-#endif
+      UploadChannelTexture(videoTexInfo.osdTexPBO, structOverlayChannel.src_width, structOverlayChannel.src_height, osdInternalTextureBPC, osdExternalTextureFormat, osdPixelType, osdPixels);
     }
 
     if(bUseSeparateThread) gfx_lock.unlock();
@@ -1475,8 +1474,20 @@ void VidSetup(MPE &mpe)
   bCanDisplayVideo = true;
 }
 
+// How often the game asks for the next field and swaps its display buffer.
+// Read and reset by the NUANCE_PERF log in libretro.cpp: the nearest thing to
+// the game's own frame rate that the emulator can see.
+unsigned perfVidSyncCalls = 0;
+unsigned perfVidSyncTotal = 0; // never reset
+unsigned perfVidChangeBaseCalls = 0;
+unsigned perfVidSyncFields = 0; // fields the game asked to wait for, summed
+
 void VidSync(MPE& mpe) // should wait (as seen by the app) for mpe.regs[0] fields (= mpe.regs[0] * 1/60 or 1/50 second), if 0 or -1 just return internal field counter, -2 is internal only
 {
+  perfVidSyncCalls++;
+  perfVidSyncTotal++;
+  if((int)mpe.regs[0] > 0)
+    perfVidSyncFields += mpe.regs[0];
   uint32 fieldCounter = SwapBytes(*((uint32*)&nuonEnv.systemBusDRAM[VIDEO_FIELD_COUNTER_ADDRESS & SYSTEM_BUS_VALID_MEMORY_MASK]));
 
   if ((int)mpe.regs[0] > 0)
@@ -1484,12 +1495,28 @@ void VidSync(MPE& mpe) // should wait (as seen by the app) for mpe.regs[0] field
     fieldCounter += (int)mpe.regs[0];             // fast forward the passed vsyncs to be able to finish up this call here
     nuonEnv.MPE3wait_fieldCounter = fieldCounter; // but actually stall MPE3 emu in the main cycle loop
   }
+  else if(nuonEnv.minFieldsPerFrame && (mpe.mpeIndex == 3) && ((int)mpe.regs[0] != -2))
+  {
+    // [MaxFrameRate]: a game that only asks for the field counter once per
+    // frame and never waits (Tempest 3000) draws as fast as the MPEs allow,
+    // and plays faster when it draws faster. Make each frame last at least
+    // minFieldsPerFrame fields, the same way a requested wait is honoured.
+    static uint32 lastFrameField = 0;
+    const uint32 earliest = lastFrameField + nuonEnv.minFieldsPerFrame;
+    if(lastFrameField && (fieldCounter >= lastFrameField) && (fieldCounter < earliest))
+    {
+      fieldCounter = earliest;
+      nuonEnv.MPE3wait_fieldCounter = fieldCounter;
+    }
+    lastFrameField = fieldCounter;
+  }
 
   mpe.regs[0] = fieldCounter;
 }
 
 void VidChangeBase(MPE &mpe)
 {
+  perfVidChangeBaseCalls++;
   const int32 which = mpe.regs[0];
   const int32 dmaflags = mpe.regs[1] | (1U << 13); // always set read bit
   const int32 base = mpe.regs[2];

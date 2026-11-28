@@ -376,6 +376,8 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
 
 #ifdef USE_ASMJIT
     codeCache.AsmJit_BeginBlock();
+#elif defined(USE_A64_JIT)
+    codeCache.A64_BeginBlock();
 #endif
 
     if(numInstructions > 0)
@@ -401,6 +403,9 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
           numLiveInstructions++;
           codeCache.emitVars.scalarRegOutDep = pInstruction->scalarOutputDependencies;
           codeCache.emitVars.miscRegOutDep = pInstruction->miscOutputDependencies;
+#ifdef USE_A64_JIT
+          codeCache.emitVars.bCheckECUSkipCounter = a64GuardedPacketPc && (pInstruction->packet->pcexec == a64GuardedPacketPc);
+#endif
 
           ((NativeEmitHandler)(emitHandlers[pInstruction->instruction.fields[0]]))(&codeCache.emitVars,pInstruction->instruction);
         }
@@ -449,6 +454,16 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
 
 #ifdef USE_ASMJIT
     const uint32 emittedBytes = codeCache.AsmJit_EndBlock();
+#elif defined(USE_A64_JIT)
+    const uint32 emittedBytes = codeCache.A64_EndBlock();
+    A64_NoteBlock(codeCache.A64_Failure(), codeCache.A64_FailReason());
+    if(!emittedBytes)
+    {
+      // Nothing was written to the code buffer. CompileBlock turns this into
+      // "interpret this packet" or "flush and try again".
+      a64EmitFailure = codeCache.A64_Failure();
+      return false;
+    }
 #else
     const uint32 emittedBytes = (uint32)(codeCache.GetEmitPointer() - entryPoint);
 #endif
@@ -462,6 +477,8 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
 NativeCodeCacheEntryPoint SuperBlock::CompileBlock(const uint32 address, NativeCodeCache &codeCache, bool &bError)
 {
   const NativeCodeCacheEntryPoint entryPoint = (NativeCodeCacheEntryPoint)codeCache.GetEmitPointer();
+  // Both kinds of block are written straight into the code buffer.
+  const NativeCodeCache::WriteScope writeScope(codeCache);
   bCanEmitNativeCode = true;
   bool bContainsBranch = false;
 
@@ -498,6 +515,19 @@ NativeCodeCacheEntryPoint SuperBlock::CompileBlock(const uint32 address, NativeC
     return (NativeCodeCacheEntryPoint)0;
   }
 
+#ifdef USE_A64_JIT
+  // On Arm64 a block is native or it is not a block: one that cannot be emitted
+  // natively is left to the interpreter, packet by packet, rather than turned
+  // into an IL block (see CompilerOptions::CanCompile).
+  if(!bCanEmitNativeCode)
+  {
+    A64_NoteBlock(A64_EMIT_UNSUPPORTED, "packet not native-compilable");
+    bError = true;
+    return (NativeCodeCacheEntryPoint)-1;
+  }
+  a64EmitFailure = A64_EMIT_OK;
+#endif
+
   UpdateDependencyInfo();
 
   if(!COMPILE_SINGLE_PACKET)
@@ -521,6 +551,13 @@ NativeCodeCacheEntryPoint SuperBlock::CompileBlock(const uint32 address, NativeC
   //update code cache entry fields appropriately
   if(!EmitCodeBlock(codeCache, bContainsBranch))
   {
+#ifdef USE_A64_JIT
+    if(a64EmitFailure)
+    {
+      bError = true;
+      return (NativeCodeCacheEntryPoint)((a64EmitFailure == A64_EMIT_NO_ROOM) ? 0 : -1);
+    }
+#endif
     return entryPoint;
   }
   else
@@ -905,14 +942,31 @@ void SuperBlock::UpdateDependencyInfo()
   }
 }
 
+// What keeps a delayed branch out of a native block when it turns up in one of
+// the branch's two delay-slot packets: another branch, memory access through a
+// register (which may turn out to be a control register), or anything marked
+// never to be compiled. Control-register access by name used to be on this list
+// as well. The registers with side effects are already marked never-compile by
+// the decoder; what is left are plain loads and stores of machine state - the
+// index and counter registers, the texture bases - which behave in a delay slot
+// as they do anywhere else, and code like "bra le, ... / st_s #0, ru" in Tempest
+// 3000's drawing loops was being interpreted on their account.
+#define DELAY_SLOT_BLOCKERS (PACKETINFO_MEMORY_INDIRECT|PACKETINFO_ECU|PACKETINFO_NEVERCOMPILE)
+
 int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
 {
   uint32 decodeOptions = (DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST | DECOMPRESS_OPTIONS_SCHEDULE_MEM_FIRST);
   bCanEmitNativeCode = ALLOW_NATIVE_CODE_EMIT;
+#ifdef USE_A64_JIT
+  bCanEmitNativeCode = bCanEmitNativeCode && pMPE->nativeCodeCache.IsExecutable();
+#endif
   bool bFirstNonNOPReached = false;
   constexpr bool bForceILBlock = false; // forced to false for now, see disabled enablement/comments below
 
   bContainsBranch = false;
+#ifdef USE_A64_JIT
+  a64GuardedPacketPc = 0;
+#endif
 
   nextDelayCounter = 0;
   numPackets = 0;
@@ -1022,7 +1076,28 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
             packetDelaySlot1.packetInfo |= SUPERBLOCKINFO_CHECK_ECUSKIPCOUNTER;
             packetDelaySlot2.packetInfo |= SUPERBLOCKINFO_CHECK_ECUSKIPCOUNTER;
 
-            if(((packetDelaySlot1.packetInfo | packetDelaySlot2.packetInfo) & (PACKETINFO_MEMORY_IO|PACKETINFO_MEMORY_INDIRECT|PACKETINFO_ECU|PACKETINFO_NEVERCOMPILE)))
+            uint32 slotBlockers = (packetDelaySlot1.packetInfo | packetDelaySlot2.packetInfo) & DELAY_SLOT_BLOCKERS;
+#ifdef USE_A64_JIT
+            // A conditional branch whose second delay slot holds a ",nop"
+            // branch - "bra lt, A / ... / bra le, B, nop" is how Tempest 3000
+            // writes its three-way tests. If the first branch is taken the
+            // second is not evaluated; otherwise it is an ordinary branch at
+            // the end of the block. The emitters have a run-time check of
+            // ecuSkipCounter for exactly this (bCheckECUSkipCounter), so the
+            // three packets can be one native block. The second branch must be
+            // the ",nop" kind: a delayed one would need its own delay slots,
+            // which lie outside the block.
+            if(a64CompileSlotBranches && bCanEmitNativeCode
+              && ((packet.packetInfo & (PACKETINFO_BRANCH_CONDITIONAL | PACKETINFO_BRANCH_ALWAYS)) == PACKETINFO_BRANCH_CONDITIONAL)
+              && !(packetDelaySlot1.packetInfo & DELAY_SLOT_BLOCKERS)
+              && ((packetDelaySlot2.packetInfo & DELAY_SLOT_BLOCKERS) == PACKETINFO_ECU)
+              && (packetDelaySlot2.packetInfo & PACKETINFO_BRANCH_NOP))
+            {
+              slotBlockers = 0;
+              a64GuardedPacketPc = packetDelaySlot2.pcexec;
+            }
+#endif
+            if(slotBlockers)
             {
               if(bFirstNonNOPReached)
               {
@@ -1040,10 +1115,25 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
               // stays false and the 'else' branch below bails to the interpreter
               // (keeping the IL-downgrade wiring intact for potential future re-enablement)
               //bForceILBlock = true;
+#ifdef USE_A64_JIT
+              {
+                extern void libretro_log_info(const char* text);
+                static int shown = 0;
+                static const bool bShow = getenv("NUANCE_A64_SHOW_BLOCKERS") != nullptr;
+                if(bShow && shown < 400)
+                {
+                  shown++;
+                  char line[256];
+                  snprintf(line, sizeof(line), "blocker: MPE%u %08X slot1 %s%s%s%s slot2 %s%s%s%s", pMPE->mpeIndex, packet.pcexec,
+                    (packetDelaySlot1.packetInfo & PACKETINFO_ECU) ? "ecu " : "", (packetDelaySlot1.packetInfo & PACKETINFO_MEMORY_INDIRECT) ? "indirect " : "", (packetDelaySlot1.packetInfo & PACKETINFO_NEVERCOMPILE) ? "never " : "", (packetDelaySlot1.packetInfo & PACKETINFO_BRANCH_NOP) ? "(nop-branch) " : "",
+                    (packetDelaySlot2.packetInfo & PACKETINFO_ECU) ? "ecu " : "", (packetDelaySlot2.packetInfo & PACKETINFO_MEMORY_INDIRECT) ? "indirect " : "", (packetDelaySlot2.packetInfo & PACKETINFO_NEVERCOMPILE) ? "never " : "", (packetDelaySlot2.packetInfo & PACKETINFO_BRANCH_NOP) ? "(nop-branch) " : "");
+                  libretro_log_info(line);
+                }
+              }
+#endif
             }
  
-            if(!((packetDelaySlot1.packetInfo | packetDelaySlot2.packetInfo) & (PACKETINFO_MEMORY_IO|PACKETINFO_MEMORY_INDIRECT|PACKETINFO_ECU|PACKETINFO_NEVERCOMPILE)) 
-              || bForceILBlock)
+            if(!slotBlockers || bForceILBlock)
             {
               {
               AddPacketToList(packet,numPackets);
