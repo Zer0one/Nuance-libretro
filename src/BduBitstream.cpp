@@ -1,4 +1,6 @@
 #include "BduBitstream.h"
+#include "pe_loader.h"
+#include "player_rom.h"
 #include "BduMacroblock.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
@@ -69,6 +71,11 @@ uint32 peek(unsigned n)
 {
   return uint32(shifter.bits >> (shifter.count - n)) & ((1u << n) - 1);
 }
+}
+
+bool UseBiosBitstream()
+{
+  return !PE_IsLoaded() && !PlayerROM_IsPlayerRunning();
 }
 
 void BduReset()

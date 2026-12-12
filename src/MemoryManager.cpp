@@ -105,6 +105,8 @@ void MemoryManager::AddAllocatedBlock(const uint32 startAddress, const uint32 nu
       return;
     }
   }
+
+  // The list is empty or the new block lies above all others: append it, so Free() can find it
   allocatedBlockVector.push_back(newAllocatedBlock);
 }
 
@@ -158,13 +160,9 @@ uint32 MemoryManager::Allocate(uint32 requestedBytes, uint32 requestedAlignment)
 
   const uint32 vectorSize = (uint32)freeBlockVector.size();
 
+  //No free blocks left: the allocation fails
   if(vectorSize == 0)
-  {
-#ifdef ENABLE_EMULATION_MESSAGEBOXES
-    MessageBox(NULL,"vectorSize == 0","vectorSize == 0",MB_OK);
-#endif
     return 0;
-  }
 
   for(uint32 index = 0; index < vectorSize; index++)
   {

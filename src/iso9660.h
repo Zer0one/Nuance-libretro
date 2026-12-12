@@ -196,6 +196,11 @@ public:
 
     bool atEndOfImage() const { return eof; }
 
+    size_t readFileStart(const char* path, uint8_t* buf, size_t count) {
+        uint32_t lba, size;
+        return findFile(path, lba, size) ? readBytes(uint64_t(lba) * 2048, buf, std::min<size_t>(count, size)) : 0;
+    }
+
     size_t readBytes(uint64_t offset, void* dest, size_t count) {
         eof = false;
         return source && dest ? source->readAt(offset, dest, count, eof) : 0;

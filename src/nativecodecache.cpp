@@ -396,8 +396,10 @@ void NativeCodeCache::X86Emit_Group1IR(const intptr_t imm, const x86Reg regDest,
   if (asmjitAs) {
     auto& a = *asmjitAs;
     // If imm doesn't fit in 32 bits, load into R15 and use reg-reg op
-    // This handles host pointer values (e.g. dtrom addr) on 64-bit
-    if ((uintptr_t)imm > (uintptr_t)INT32_MAX) {
+    // This handles host pointer values (e.g. dtrom addr) on 64-bit.
+    // NUON immediates arrive zero-extended (e.g. $FFFFFFFE) or as negative ints (e.g. ~0x04),
+    // both of which are 32-bit operands: a 64-bit op on them gets C/Z/N/V wrong (addwc, #103)
+    if (imm < (intptr_t)INT32_MIN || imm > (intptr_t)UINT32_MAX) {
       auto d = NuanceJit::toGp64(regDest); // use 64-bit register for pointer arithmetic
       a.mov(asmjit::x86::r15, (uint64_t)(uintptr_t)imm);
       switch(groupIndex) {
@@ -1843,6 +1845,17 @@ void NativeCodeCache::X86Emit_CALLI(uintptr_t offset, uint16 seg)
   #ifdef USE_ASMJIT
   if (asmjitAs) {
     auto& a = *asmjitAs;
+#ifdef _WIN32
+    // Windows x64 calling convention: the __fastcall arguments (ECX, EDX) are already the first
+    // two arguments (RCX, RDX), and RSI/RDI are preserved by the callee. The caller provides 32
+    // bytes of shadow space and a 16 byte aligned stack: the block entry return address and the
+    // 8 pushes of X86Emit_PUSHAD leave RSP 8 bytes off alignment, so reserve 40 bytes.
+    a.sub(asmjit::x86::rsp, 40);
+    a.mov(asmjit::x86::r15, (uint64_t)offset);
+    a.call(asmjit::x86::r15);
+    a.add(asmjit::x86::rsp, 40);
+    return;
+#endif
     // Save RSI/RDI (used as MPE register base pointers by the JIT)
     a.push(asmjit::x86::rsi);
     a.push(asmjit::x86::rdi);

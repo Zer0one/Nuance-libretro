@@ -17,8 +17,21 @@
 #include "media.h"
 #include "mpe_alloc.h"
 #include "NuonEnvironment.h"
+#include "pe_loader.h"
+#include "player_rom.h"
 #include "NuonMemoryMap.h"
 #include "iso9660.h"
+
+// The NUANCE_PERF reports below go to the frontend's log in the libretro core, and to stderr elsewhere
+static void PerfLog(const char* text)
+{
+#ifdef LIBRETRO
+  extern void libretro_log_info(const char* text);
+  libretro_log_info(text);
+#else
+  fprintf(stderr, "%s\n", text);
+#endif
+}
 
 // MEDIA_ASYNC_CALLBACKS makes MediaRead/MediaWrite defer the callback dispatch
 // roughly the way the vmlabs_bios2.dis would - read the disc into an emulator-side
@@ -53,7 +66,6 @@ extern uint32 mpeFlags[];
 extern NuonBiosHandler BiosJumpTable[];
 
 bool bCallingMediaCallback = false; // globally used
-bool g_mediaCbPending[4] = {}; // Kept in sync with the media callback FIFOs.
 
 uint32 media_mpe_allocated = 0;
 uint32 media_mpe = 0;
@@ -69,6 +81,10 @@ uint32 media_mpe = 0;
 // lands in a designated BIOS slot
 #define MEDIA_CB_SHIM_INDEX   (151U)
 #define MEDIA_CB_SHIM_ADDRESS (ROM_BIOS_BASE + (MEDIA_CB_SHIM_INDEX << 1))
+
+// BIOS interrupt stack (bios_istack_low/high in bios.s), used to run async media callbacks
+#define MEDIA_CB_ISTACK_LOW  BIOS_ISR_STACK_LOW
+#define MEDIA_CB_ISTACK_HIGH BIOS_ISR_STACK_TOP
 
 // Synchronous (legacy) shim state
 static uint32 s_cbSavedRz = 0;
@@ -179,6 +195,16 @@ void TickMediaCallbacks(MPE &mpe)
 
     if(top.callback != 0)
     {
+      // On hardware a level 1 ISR calls the callback, so it waits while the MPE would not take one: during a
+      // level 1 or level 2 ISR (imaskHw1, imaskHw2), or while the program masks level 1 interrupts (imaskSw1).
+      // Otherwise the callback could interrupt an ISR running on the interrupt stack, and overwrite its frames
+      if(mpe.intctl & ((1U << 5) | (1U << 3) | (1U << 1)))
+      {
+        top.destAddr = 0; // the data is in place: not again on the next tick
+        top.data.clear();
+        return;
+      }
+
       // Interrupt user code for the callback. Snapshot the entire register file (incl. rz) plus pcexec and sp
       // so the shim can restore the user state untouched after the callback rts's
       memcpy(s_asyncSavedRegUnion, mpe.reg_union, sizeof(s_asyncSavedRegUnion));
@@ -191,20 +217,37 @@ void TickMediaCallbacks(MPE &mpe)
       mpe.rz      = MEDIA_CB_SHIM_ADDRESS;
       mpe.pcexec  = top.callback;
 
+      // Run the callback on the BIOS interrupt stack, like the BIOS ISR that dispatches it on hardware:
+      // compiled code may keep saved registers below r31, which a callback frame on the
+      // interrupted stack would overwrite. No ISR is running (see above), so r31 is on that stack only
+      // if the program itself put it there: then go below it with a margin
+      if(mpe.regs[31] > MEDIA_CB_ISTACK_LOW && mpe.regs[31] <= MEDIA_CB_ISTACK_HIGH)
+        mpe.regs[31] = (mpe.regs[31] - 512U) & ~15U;
+      else
+        mpe.regs[31] = MEDIA_CB_ISTACK_HIGH;
+
       q.pop_front();
-      g_mediaCbPending[mpe.mpeIndex] = !q.empty();
       return; // wait for the shim before processing the next entry
     }
 
     // Delivery-only entry (no callback to fire): pop and check the next one //!! unclear if this could/should be optimized (so far)
     q.pop_front();
   }
-  g_mediaCbPending[mpe.mpeIndex] = false;
+}
+
+// A program waiting in VidSync sleeps for whole fields and runs no code, so the tick counter
+// above doesn't advance although the drive keeps reading. Credit the MPE with the blocks a DVD
+// delivers in that time, so reads that the program waits for in a VidSync loop still complete
+void MediaAdvanceFields(MPE &mpe, const uint32 fields)
+{
+  constexpr uint64 blocksPerField = (DATA_RATE_DVD / BLOCK_SIZE_DVD) / 60 + 1;
+  s_tickCounter[mpe.mpeIndex] += (uint64)fields * blocksPerField * MEDIA_CYCLES_PER_BLOCK;
 }
 
 #else // !MEDIA_ASYNC_CALLBACKS
 
 void TickMediaCallbacks(MPE& /*mpe*/) {} // provide, so mpe.cpp links
+void MediaAdvanceFields(MPE& /*mpe*/, const uint32 /*fields*/) {}
 
 #endif // MEDIA_ASYNC_CALLBACKS
 
@@ -231,7 +274,6 @@ void MediaShutdownMPE(MPE &mpe)
 #ifdef MEDIA_ASYNC_CALLBACKS
   // Discard any pending block deliveries / callbacks targeted for the now-shut-down media MPE - they would dispatch into a halted processor otherwise
   s_cbFifo[media_mpe].clear();
-  g_mediaCbPending[media_mpe] = false;
   s_asyncCbActive = false;
   s_cbReturnPending = false;
   s_tickCounter[media_mpe] = 0; // Reset monotonic clock so fresh MediaInitMPE starts from 0
@@ -475,8 +517,11 @@ void MediaGetInfo(MPE &mpe)
 }
 
 // The host-side read behind MediaRead: from the file itself where there is
-// one, otherwise from inside the disc image. Returns the blocks read.
-static uint32 ReadDiscBlocks(const std::string &fileName, const uint32 startblock, const uint32 blockcount, uint8_t * const dst, bool &ioAttempted)
+// one, otherwise from inside the disc image (isoImage, with the game's files
+// under isoPrefix). Returns the blocks read. The read-ahead runs this on
+// another thread, so it takes the image by value rather than reading
+// g_ISOPath, which loading the next game changes.
+static uint32 ReadDiscBlocks(const std::string &fileName, const std::string &isoImage, const std::string &isoPrefix, const uint32 startblock, const uint32 blockcount, uint8_t * const dst, bool &ioAttempted)
 {
   uint32 readCount = 0;
   ioAttempted = false;
@@ -495,18 +540,16 @@ static uint32 ReadDiscBlocks(const std::string &fileName, const uint32 startbloc
   else
   {
     // Fall back to reading directly from the ISO image
-    extern std::string g_ISOPath;
-    extern std::string g_ISOPrefix;
-    if(!g_ISOPath.empty())
+    if(!isoImage.empty())
     {
       std::string fname = fileName;
       const size_t lastSlash = fname.find_last_of("/\\");
       if(lastSlash != std::string::npos) fname = fname.substr(lastSlash + 1);
 
       ISO9660Reader isoReader;
-      if(isoReader.open(g_ISOPath.c_str()))
+      if(isoReader.open(isoImage.c_str()))
       {
-        const std::string isoPath = g_ISOPrefix + '/' + fname;
+        const std::string isoPath = isoPrefix.empty() ? fname : isoPrefix + '/' + fname;
         uint32_t lba, fsize;
         if(isoReader.findFile(isoPath.c_str(), lba, fsize))
         {
@@ -535,7 +578,7 @@ static uint32 ReadDiscBlocks(const std::string &fileName, const uint32 startbloc
 namespace {
 struct ReadAhead
 {
-  std::string fileName;
+  std::string fileName, isoImage, isoPrefix;
   uint32 start = 0, count = 0, readCount = 0;
   bool ioAttempted = false;
   std::vector<uint8_t> data;
@@ -550,7 +593,7 @@ void MediaAdvanceVideoWait(const uint64 fieldUs)
   // MPE3 executes no packets while VidSync waits. The disc still transfers
   // data at its advertised rate. Leave callback dispatch to the next safe
   // instruction boundary, just as for a read issued by a running MPE.
-  if(g_mediaCbPending[3])
+  if(!s_cbFifo[3].empty())
     s_tickCounter[3] += fieldUs * DATA_RATE_DVD * MEDIA_CYCLES_PER_BLOCK /
                         (1000000ULL * BLOCK_SIZE_DVD);
 #endif
@@ -652,7 +695,7 @@ void InstallPreparedMediaState(LibretroMediaState &&s)
 #ifdef MEDIA_ASYNC_CALLBACKS
   for (unsigned i = 0; i < 4; ++i) {
     s_cbFifo[i].swap(s.requests[i]);
-    g_mediaCbPending[i] = !s_cbFifo[i].empty();
+
   }
   std::copy(s.ticks.begin(), s.ticks.end(), s_tickCounter);
   std::copy(s.interruptedRegs.begin(), s.interruptedRegs.end(), s_asyncSavedRegUnion);
@@ -693,7 +736,7 @@ void MediaResetForReload()
   {
     s_cbFifo[mpe].clear();
     s_tickCounter[mpe] = 0;
-    g_mediaCbPending[mpe] = false;
+
   }
 #endif
 }
@@ -705,7 +748,6 @@ void MediaRead(MPE &mpe)
     // frames the game has drawn - landmarks for telling whether a game paces
     // itself by frames or by the clock.
     extern unsigned perfVidSyncTotal;
-    extern void libretro_log_info(const char* text);
     static const bool bEvents = getenv("NUANCE_PERF_EVENTS") != nullptr;
     if(bEvents)
     {
@@ -713,7 +755,7 @@ void MediaRead(MPE &mpe)
       char line[160];
       snprintf(line, sizeof(line), "event: MediaRead block %u count %u at %.2f s, frame %u",
         (unsigned)mpe.regs[2], (unsigned)mpe.regs[3], std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), perfVidSyncTotal);
-      libretro_log_info(line);
+      PerfLog(line);
     }
   }
   const int32 handle = mpe.regs[0];
@@ -781,10 +823,9 @@ void MediaRead(MPE &mpe)
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
       if(bReport && ms > 5.0)
       {
-        extern void libretro_log_info(const char* text);
         char line[128];
         snprintf(line, sizeof(line), "perf: disc read of %u blocks at %u took %.0f ms", count, block, ms);
-        libretro_log_info(line);
+        PerfLog(line);
       }
     }
   } readTimer;
@@ -800,7 +841,9 @@ void MediaRead(MPE &mpe)
     ReadAhead &ra = g_readAhead;
     if(ra.task.valid())
       ra.task.wait(); // normally long finished
-    if(ra.task.valid() && ra.fileName == fileNameArray[handle] && startblock >= ra.start && (startblock + blockcount) <= (ra.start + ra.count)
+    extern std::string g_ISOPath;
+    extern std::string g_ISOPrefix;
+    if(ra.task.valid() && ra.fileName == fileNameArray[handle] && ra.isoImage == g_ISOPath && startblock >= ra.start && (startblock + blockcount) <= (ra.start + ra.count)
       && ra.ioAttempted && ra.readCount == ra.count)
     {
       memcpy(intermediate.data(), ra.data.data() + (size_t)(startblock - ra.start) * BLOCK_SIZE_DVD, (size_t)blockcount * BLOCK_SIZE_DVD);
@@ -808,15 +851,17 @@ void MediaRead(MPE &mpe)
       ioAttempted = true;
     }
     else
-      readCount = ReadDiscBlocks(fileNameArray[handle], startblock, blockcount, intermediate.data(), ioAttempted);
+      readCount = ReadDiscBlocks(fileNameArray[handle], g_ISOPath, g_ISOPrefix, startblock, blockcount, intermediate.data(), ioAttempted);
 
     if(ioAttempted && readCount == blockcount)
     {
       ra.fileName = fileNameArray[handle];
+      ra.isoImage = g_ISOPath;
+      ra.isoPrefix = g_ISOPrefix;
       ra.start = startblock + blockcount;
       ra.count = blockcount;
       ra.data.resize((size_t)ra.count * BLOCK_SIZE_DVD);
-      ra.task = std::async(std::launch::async, [&ra]() { ra.readCount = ReadDiscBlocks(ra.fileName, ra.start, ra.count, ra.data.data(), ra.ioAttempted); });
+      ra.task = std::async(std::launch::async, [&ra]() { ra.readCount = ReadDiscBlocks(ra.fileName, ra.isoImage, ra.isoPrefix, ra.start, ra.count, ra.data.data(), ra.ioAttempted); });
     }
   }
 
@@ -838,7 +883,6 @@ void MediaRead(MPE &mpe)
       e.cbR0        = (uint32)eMedia::MCB_ERROR;
       e.cbR1        = 0u;
       s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
-      g_mediaCbPending[mpe.mpeIndex] = true;
       mpe.regs[0]   = (uint32)-1; // visible to caller immediately
 #else
       InvokeMediaCallback(mpe, callback,
@@ -892,7 +936,6 @@ void MediaRead(MPE &mpe)
           e.callback = 0; // delivery only
         }
         s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
-        g_mediaCbPending[mpe.mpeIndex] = true;
       }
       if(wantsEnd)
       {
@@ -903,7 +946,6 @@ void MediaRead(MPE &mpe)
         e.cbR0        = (uint32)eMedia::MCB_END;
         e.cbR1        = blockcount;
         s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
-        g_mediaCbPending[mpe.mpeIndex] = true;
       }
     }
     else
@@ -952,7 +994,6 @@ void MediaRead(MPE &mpe)
       e.cbR0        = (uint32)eMedia::MCB_ERROR;
       e.cbR1        = readCount;
       s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
-      g_mediaCbPending[mpe.mpeIndex] = true;
       mpe.regs[0]   = (uint32)-1;
 #else
       InvokeMediaCallback(mpe, callback,
@@ -1092,36 +1133,39 @@ void MediaIoctl(MPE &mpe)
           break;
         case eMedia::MEDIA_IOCTL_SET_END:
           break;
-        case eMedia::MEDIA_IOCTL_GET_PHYSICAL:
+        case eMedia::MEDIA_IOCTL_GET_PHYSICAL: //!! Ballistic and Tetris trigger this
+          //a program that plays a clip with the presentation engine passes this sector to it
+#ifdef NUANCE_DVD_PLAYBACK
+          // The host DVD decoder reads the mounted image. A player running its
+          // own presentation engine uses the drive's physical sector namespace.
+          extern std::string g_ISOPath, g_ISOPrefix;
+          if (!g_ISOPath.empty() && !PlayerROM_IsPlayerRunning() &&
+              !PE_IsLoaded() && nuonEnv.presentationEngineFile.empty())
+          {
+            mpe.regs[0] = 0;
+            if (!value) break;
+            auto *word = static_cast<uint32*>(nuonEnv.GetPointerToMemory(mpe.mpeIndex, value));
+            const uint32 relative = SwapBytes(*word);
+            const auto &file = fileNameArray[handle];
+            const auto name = file.substr(file.find_last_of("/\\") + 1);
+            const auto path = g_ISOPrefix.empty() ? name : g_ISOPrefix + '/' + name;
+            ISO9660Reader reader;
+            uint32 first, bytes;
+            if (!reader.open(g_ISOPath.c_str()) || !reader.findFile(path.c_str(), first, bytes) ||
+                uint64(relative) * BLOCK_SIZE_DVD >= bytes || uint64(first) + relative > UINT32_MAX)
+              mpe.regs[0] = uint32(-1);
+            else
+              *word = SwapBytes(first + relative);
+            break;
+          }
+#endif
+          PE_SetDiscFile(fileNameArray[handle]);
           if(value)
           {
-            void* const ptr = nuonEnv.GetPointerToMemory(mpe.mpeIndex, value);
-            uint32 physical = 0;
-#ifdef LIBRETRO
-            // The same guest word supplies a file-relative block and receives
-            // its address on the mounted disc. The return register is the layer.
-            extern std::string g_ISOPath, g_ISOPrefix;
-            if(!g_ISOPath.empty())
-            {
-              const auto& file = fileNameArray[handle];
-              const auto name = file.substr(file.find_last_of("/\\") + 1);
-              ISO9660Reader reader;
-              uint32 relative, first, bytes;
-              memcpy(&relative, ptr, sizeof(relative));
-              relative = SwapBytes(relative);
-              if(!reader.open(g_ISOPath.c_str()) ||
-                 !reader.findFile((g_ISOPrefix + '/' + name).c_str(), first, bytes) ||
-                 uint64(relative) * BLOCK_SIZE_DVD >= bytes ||
-                 uint64(first) + relative > UINT32_MAX)
-              {
-                mpe.regs[0] = uint32(-1);
-                break;
-              }
-              physical = first + relative;
-            }
-#endif
-            physical = SwapBytes(physical);
-            memcpy(ptr, &physical, sizeof(physical));
+            uint32* const ptr = (uint32 *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, value);
+            //in: a block of the file, out: its disc sector (libmovie passes a clip's first block and
+            //presents from the sector returned)
+            *ptr = SwapBytes(PE_DISC_FILE_SECTOR + SwapBytes(*ptr));
           }
           mpe.regs[0] = 0; // single-layer image
           break;

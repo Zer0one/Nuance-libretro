@@ -228,6 +228,10 @@
 				>
 			</File>
 			<File
+				RelativePath=".\src\bdma_type6.cpp"
+				>
+			</File>
+			<File
 				RelativePath=".\src\bdma_type5.cpp"
 				>
 				<FileConfiguration
@@ -602,7 +606,6 @@
 					/>
 				</FileConfiguration>
 			</File>
-			<File RelativePath=".\src\BduBitstream.cpp"/>
 			<File
 				RelativePath=".\src\MPEControlRegisters.cpp"
 				>
@@ -886,6 +889,10 @@
 			</File>
 			<File
 				RelativePath=".\src\bdma_type12.h"
+				>
+			</File>
+			<File
+				RelativePath=".\src\bdma_type6.h"
 				>
 			</File>
 			<File

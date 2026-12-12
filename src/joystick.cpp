@@ -1,3 +1,5 @@
+#include "basetypes.h"
+#include <atomic>
 #include "Bios.h"
 #include "byteswap.h"
 #include "mpe.h"
@@ -8,10 +10,13 @@ extern NuonEnvironment nuonEnv;
 ControllerData *controller;
 #ifdef LIBRETRO
 bool nuonGamepadConnected[NUON_GAMEPAD_PORTS] = {true, true};
-uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
-#else
-static constexpr uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
 #endif
+uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
+// The controller is announced at start-up as newly plugged in, and a game that
+// looks (Tempest 3000) then stops at "your controller configuration has
+// changed, press start". With this false it is presented as having been
+// there all along.
+bool nuonControllerAnnounceAtBoot = true;
 
 #define NUM_CONTROLLER_ENTRIES (9)
 
@@ -36,7 +41,7 @@ void ControllerInitialize(MPE &mpe)
   {
     controller[i] = {};
     if (GamepadConnected(i))
-      controller[i].config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT | nuonControllerProperties);
+      controller[i].config = SwapBytes((uint32)(nuonControllerAnnounceAtBoot ? CONTROLLER_CHANGED_BIT : CONTROLLER_STATUS_BIT) | nuonControllerProperties);
   }
 }
 

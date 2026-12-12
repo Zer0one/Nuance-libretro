@@ -23,8 +23,7 @@ CdDrive PrepareCdDrive(StateIO &io);
 void InstallCdDrive(CdDrive state);
 extern bool cdStreaming;
 void AdvanceCd(uint64_t cycle);
-void InstallDriveHandlers();
-bool HandleDrive(MPE &mpe, uint32_t address);
+bool HandleHalOffset(MPE &mpe, uint32_t offset);
 Program TakeProgram();
 void LoadGame(MPE &mpe);
 #ifdef NUANCE_DVD_PLAYBACK

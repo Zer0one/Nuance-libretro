@@ -2,9 +2,6 @@
 #define FLASHEEPROM_H
 
 #include "basetypes.h"
-#ifdef LIBRETRO
-#include <string>
-#endif
 
 //16 Mbit = 2 MByte
 #define DEFAULT_EEPROM_SIZE (2 * 1024 * 1024)
@@ -50,7 +47,23 @@ public:
 #endif
   }
 
+  ~FlashEEPROM()
+  {
 #ifdef LIBRETRO
+    SaveIfChanged();
+#else
+    if(!saveFileName[0])
+      SaveToFile("FlashEEPROM.bin");
+    else if(bDirty)
+      SaveToFile(saveFileName);
+#endif
+  }
+
+  // For a frontend that says where saves go (the libretro core): from now on
+  // the contents live in this file. It is read now if it exists, otherwise
+  // legacyFileName is (a FlashEEPROM.bin from before saves were per game).
+  // The constructor's own load is from the working directory of the moment,
+  // which for a core loaded into a frontend is nowhere in particular.
   struct Protocol {
     uint32 state, errorState;
     uint32 mode, errorMode;
@@ -58,15 +71,11 @@ public:
   };
   Protocol CaptureProtocol() const;
   void RestoreState(const Protocol &protocol, const uint8 *bytes);
-  bool UseSaveFile(const std::string& path, const std::string& legacyPath);
+  void DiscardSaveFile() { saveFileName[0] = 0; bDirty = false; }
+  bool UseSaveFile(const char * const fileName, const char * const legacyFileName);
+  // Write the contents out if they have changed since they were last read or written.
   bool SaveIfChanged();
-  void DiscardSaveFile();
-#else
-  ~FlashEEPROM()
-  {
-    SaveToFile("FlashEEPROM.bin");
-  }
-#endif
+  bool bDirty = false;
 
   uint8 *GetBasePointer()
   {
@@ -87,6 +96,7 @@ public:
 
   //Command functions
   void WriteData(uint32 address, uint32 data);
+  void ReadData(uint32 address, uint32 *buffer);
   bool ReadData(uint32 address, uint32 &value);
   uint32 ReadStatus();
 
@@ -100,11 +110,15 @@ public:
   void LoadFromFile(const char * const fileName);
   void SaveToFile(const char * const fileName);
 
+  //A DVD player's firmware image (player_rom.h) in the flash instead of the saved contents.
+  //The saved contents are set aside: they are what the save file is read into and written
+  //from, and they come back with EndImage.
+  void ShowImage(const uint8 * const image);
+  void EndImage();
+
 private:
-#ifdef LIBRETRO
-  std::string saveFilePath;
-  bool saveDirty = false;
-#endif
+  uint8 *savedContents = nullptr;
+  char saveFileName[1024] = {};
   uint32 eepromSize;
   uint8 eeprom[DEFAULT_EEPROM_SIZE];
   uint32 state;

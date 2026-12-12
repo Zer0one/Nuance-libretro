@@ -374,10 +374,14 @@ public:
   uint32 interpretNextPacket;
   uint32 invalidateRegionStart;
   uint32 invalidateRegionEnd;
+  // Code was loaded into the first iramCodeLength bytes of IRAM, so only these identify an overlay. Programs
+  // may keep their stack in the rest (libSYNTH does): hashed along, it would make every lookup a new overlay
+  uint32 iramCodeLength;
   uint32 interpreterInvalidateRegionStart;
   uint32 interpreterInvalidateRegionEnd;
 
   bool bInvalidateInterpreterCache;
+  bool pcfetchWritten; // pcfetch was written while halted: the next start fetches from there
   bool bInvalidateInstructionCaches;
   bool bInterpretedBranchTaken;
   bool nuances_use_tempreg_union; // steers which pointer to 48 MPE Regs is used, either reg_union or tempreg_union, which is then passed to the Nuances
@@ -396,7 +400,7 @@ public:
   // this one is used to pass data from GetBilinearAddress into the single 4bit case in _LoadPixelAbsolute, but never back to anything else
   uint32 ba_mipped_xoffset; // note that only the lowest or the highest bit is used in _LoadPixelAbsolute later-on
 
-  InstructionCache *instructionCache = nullptr;
+  InstructionCache *instructionCache;
   SuperBlock superBlock;
   NativeCodeCache nativeCodeCache;
   OverlayManager overlayManager;
@@ -555,12 +559,22 @@ public:
   inline void Go()
   {
     mpectl |= MPECTRL_MPEGO;
+    pcfetchWritten = false; // the caller has set pcexec itself
   }
 
   inline void TriggerInterrupt(const uint32 which)
   {
     intsrc |= which;
     Syscall_InterruptTriggered(*this);
+  }
+
+  // DMA transfers complete immediately, so the main bus and other bus DMA can always take
+  // a new command: keep their ready interrupts (level triggered) asserted while enabled
+  inline void AssertDMAReady()
+  {
+    const uint32 ready = inten1 & (INT_MDMAREADY | INT_ODMAREADY);
+    if(ready & ~intsrc)
+      TriggerInterrupt(ready & ~intsrc);
   }
 
   inline void *GetPointerToMemory() const
@@ -575,6 +589,12 @@ public:
   }
 
   void UpdateInvalidateRegion(const uint32 start, const uint32 length);
+  // Code runs beyond iramCodeLength (the MPE stored it there itself): identify overlays by the whole IRAM
+  void UseWholeIramAsCode()
+  {
+    iramCodeLength = overlayLengths[mpeIndex];
+    UpdateInvalidateRegion(MPE_IRAM_BASE, overlayLengths[mpeIndex]);
+  }
 
   void PrintInstructionCachePacket(char *buffer, size_t bufSize, const uint32 address);
   void PrintInstructionCachePacket(char *buffer, size_t bufSize, const InstructionCacheEntry &entry);
@@ -582,7 +602,9 @@ public:
   void Reset();
 
   bool LoadCoffFile(const char * const filename, bool bSetEntryPoint = true, int handle = -1);
+  uint32 LoadCoffImage(const uint32 coffbase);
   bool LoadNuonRomFile(const char * const filename);
+  uint32 LoadCoffBuffer(const uint8 * const image, const uint32 imageSize, const char* const* const skipSections = nullptr);
 };
 
 #endif

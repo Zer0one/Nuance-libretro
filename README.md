@@ -66,9 +66,11 @@ automatically copied to the build directory by CMake.
 
 ## Installation (macOS)
 
-The upstream Libretro port is [Libretro/NuanceResurrection](https://git.libretro.com/libretro/NuanceResurrection) at `f28138d`. The standalone engine reference is [andkrau/NuanceResurrection](https://github.com/andkrau/NuanceResurrection), at the same revision for this baseline. The fork’s `main` branch integrates the macOS OpenGL and ARM64 JIT work from [jake74/macos-arm64](https://github.com/jake74/NuanceResurrection/tree/macos-arm64). It also includes selected backports for changing content, CHD CD-frame extraction, controller profiles, flash saves, and ARM64 delay slots. AsmJit is pinned by the Git submodule.
+The fork integrates the [official Libretro master](https://git.libretro.com/libretro/NuanceResurrection) at `95e0e6c`.
 
-The Apple Silicon build was tested with Tempest 3000 from CHD on macOS 26.5.1 in RetroArch 1.22.2 using the `gl` driver. The ARM64 JIT self-test passed and keyboard controls were checked in level 1.
+There is no standalone macOS app: the non-Windows standalone build needs X11/GLX.
+On macOS, Nuance runs as a libretro core inside RetroArch. Tested on Apple Silicon
+(macOS 27, RetroArch 1.22.2).
 
 ```bash
 git submodule update --init --recursive
@@ -80,26 +82,22 @@ cp build-libretro/nuance_libretro.dylib "$RA/cores/"
 cp dist/nuance_libretro.info "$RA/info/"
 mkdir -p ~/Documents/RetroArch/system/nuance
 cp bios.cof minibios.cof minibiosX.cof nuance.cfg ~/Documents/RetroArch/system/nuance/
-# On an existing installation, also update bios.cof in the active RetroArch system/nuance directory.
 
-# Optional RetroArch core override. Automatic can also select glcore if driver switching is enabled.
+# The core needs RetroArch's compatibility-profile "gl" driver. With the default
+# driver RetroArch picks a core-profile context and the core fails to start.
 mkdir -p "$RA/config/Nuance"
-echo 'video_driver = "glcore"' > "$RA/config/Nuance/Nuance.cfg"
+echo 'video_driver = "gl"' > "$RA/config/Nuance/Nuance.cfg"
 ```
 
 Use a universal RetroArch build (Homebrew: `brew install --cask retroarch-metal`);
 the plain `retroarch` cask is Intel-only. Then Load Core -> "VM Labs - NUON (Nuance)"
 and Load Content.
 
-For disc images, the Libretro core accepts CHD and ISO9660 images with
-2048-byte sectors (`.iso` or `.img`). For a compatible single-data-track
-BIN/CUE image, use a CD CHD. The core also opens NUON program files
-(`.run`, `.cof`, `.nuon` and `.cd`).
-
 On Apple silicon the core has its own Arm64 dynamic compiler (see
 [docs/arm64-jit-plan.md](docs/arm64-jit-plan.md)), and it is on by default:
-`[Arm64NativeCode]` in `nuance.cfg` is `Auto`. With it Tempest 3000 is playable on an M4 Pro; interpreted, it manages
-about 5 fps. The core checks at start-up that it is allowed to run generated code
+`[Arm64NativeCode]` in `nuance.cfg` is `Auto`. With it Tempest 3000 runs at the
+speed of the original hardware on an M4 Pro; interpreted, it manages about
+5 fps. The core checks at start-up that it is allowed to run generated code
 (RetroArch is) and falls back to the interpreter if not. With the compiler on,
 the emulation runs on its own thread, and each processor is held to the speed
 of the real one.
@@ -108,6 +106,9 @@ Options that matter here:
 
 - `[Arm64NativeCode]`: `Enabled`, `Disabled` or `Auto`. `NUANCE_ARM64_JIT=0`
   in the environment switches the compiler off for one run.
+- `[MaxFrameRate]`: a cap on how fast a game draws, for example `30`. Tempest
+  3000 does not wait for the display and plays faster when it draws faster,
+  so 30 is the setting to use for it. `Disabled` by default.
 - `NUANCE_PERF=1` logs emulation speed, stalls and what the compiler could
   not compile; `NUANCE_LOG_FILE=<path>` writes the core's log to a file.
 
@@ -115,6 +116,8 @@ On other Arm64 hosts the compiler is built in but untested and off unless
 asked for.
 
 ### Libretro Core Options and Save Files
+
+**Quick Menu → Core Options → System → BIOS (Restart)** defaults to **Nuance BIOS**. Selecting **Samsung DVD-N501** displays **Start Mode** immediately. **Fast** (default) starts the player application from the firmware. **Full** boots the board from reset. Restart to apply. Place the XAA v1.2 NIC11 dump in the RetroArch system directory as `nuance/dvd-n501_xaa_ver1.2.nic11`.
 
 **CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. The ARM64 JIT still runs its startup check.
 
@@ -193,7 +196,7 @@ For timing and performance fixes, compare the affected subsystem with a mature c
 
 | Status | Integration | Acceptance | Recommended AI |
 | --- | --- | --- | --- |
-| 🔵 | **14. Forward and reverse search in NUON Enhanced Mode** | Bedazzled (USA, NUON), title 1, chapter 2: the Enhanced player implements both scan directions and the chapter permits them. The Samsung firmware reads the DVD-9 lead-in, receives LBA 256, presents the Enhanced Mode prompt and reads the NUON executable after selection. Movie playback remains unverified. Nuance BIOS produced no main video with JIT or interpreter. Once the scene plays, compare normal, forward and reverse from the same position. The movie contains scrambled video packs. | Astra / High |
+| 🔵 | **14. Forward and reverse search in NUON Enhanced Mode** | Bedazzled (USA, NUON), title 1, chapter 2: the Enhanced player implements both scan directions and the chapter permits them. The Samsung firmware reads the DVD-9 lead-in, receives LBA 256, presents the Enhanced Mode prompt and reads the NUON executable after selection. Movie playback remains unverified. Nuance BIOS produced no main video with JIT or interpreter. Once the scene plays, compare normal, forward and reverse from the same position. The movie contains scrambled video packs. | Astra / High On the archived Buckaroo Banzai DVD-9, Fast reaches the layer-end command. The displayed picture is corrupted and the Enhanced chapter previews remain unverified. |
 
 **Completed integrations**
 
@@ -327,6 +330,21 @@ NuanceResurrection/
   *.cof, *.cfg   - BIOS and configuration files
   *.vs, *.fs     - GLSL shader files
 ```
+
+## Building the BIOS
+
+bios.cof, minibios.cof and minibiosX.cof are assembled from bios.s, minibios.s and
+minibiosX.s with the VM Labs SDK's llama assembler, and are kept in the repository so
+the emulator builds don't need the SDK. After changing one of the .s files, rebuild
+them with the SDK's make, for example with https://github.com/cubanismo/nuon-sdk on Linux:
+
+```bash
+. ~/nuon-sdk/env.sh
+make bios
+```
+
+src/Bios.h has the addresses of some bios.cof routines (vmnm bios.cof lists them); update
+them if a change moves those routines.
 
 ## Usage (Linux)
 
@@ -512,7 +530,14 @@ The configuration entries applicable to dynamic compilation are:
   Note that these files can grow in size very quickly.  It is not uncommon for the files to
   grow beyond 500 megabytes or even wrap around the maximum file size of 4 GB, recommended: `Disabled`
 
-- **`[MPE3PacketHack]`** controls single-packet compilation for MPE3 system-bus code. `Enabled` applies it to that address space, `T3K` limits it to the historical Tempest 3000 workaround range, and `Disabled` uses normal blocks. The default is `Enabled`. Tempest 3000 reaches level one on the Apple silicon Libretro core with this option disabled.
+- **`[MPE3PacketHack]`** `Enabled`/`Disabled`: toggles a dynamic compiler hack that avoids e.g. a hang in T3K, recommended: `Enabled`
+  (otherwise (Disabled), for T3K please use the recommendation in GameCompatibility.txt instead)
+  (one can also choose `T3K` for the minimal subset needed to make T3Ks level select hang go away)
+
+- **`[Arm64NativeCode]`** `Enabled`/`Disabled`/`Auto`: Arm64 builds only. Compiles blocks to native Arm64 code; without it,
+  Arm64 builds interpret every packet, whatever `[DynamicCompiler]` says. `Auto` enables it on Apple silicon Macs and
+  Android, where it has been tested. `NUANCE_ARM64_JIT=1` or `=0` in the environment overrides it, recommended: `Auto`
+  (see Installation (macOS) and [docs/arm64-jit-plan.md](docs/arm64-jit-plan.md))
 
 ## Flash ROM Support
 
@@ -526,6 +551,46 @@ The virtual flash EEPROM memory range can be accessed via standard MEM unit load
 The emulator cannot currently execute instructions out of ROM.  Please note that the ROM emulation
 is not perfect and can cause corrupted bytes to be output in a repetitive fashion when running the
 Samsung BIOS update program.
+
+## Headless runner (nuance-cli)
+
+`nuance-cli` runs a program without any window, sound device or input, for automated testing. It is
+built with `-DNUANCE_BUILD_CLI=ON` (Linux, needs EGL for screenshots):
+
+```bash
+cmake .. -DCMAKE_BUILD_TYPE=Release -DNUANCE_BUILD_CLI=ON
+make -j$(nproc) nuance-cli
+./nuance-cli --frames 1800 --shot-every 600 --out shots instructiontest.cof
+```
+
+It runs with deterministic timing: emulated time advances with executed emulation loop cycles
+(`--cycles-per-us`, default 20) instead of the host clock, so a run with the same program, options
+and script repeats exactly, screenshots included. A *frame* is 1/60 s of emulated time.
+
+Screenshots are drawn with the same shaders as the frontends, into an offscreen EGL context, so they
+work without a display (`DISPLAY` unset, CI). `--no-video` skips GL entirely. At the end a JSON report
+goes to stdout: the result, frame and cycle counts, the screenshots, and each MPE's `pcexec`, `mpectl`
+and `cc` (`--regs` adds the registers). kprintf output goes to stderr, or to `--kprintf FILE`.
+
+Exit codes: 0 ran all frames, 2 load failed, 3 all MPEs halted, 4 breakpoint (`--break ADDR`),
+5 timeout (`--timeout SECONDS`), 6 bad script. `nuance-cli --help` lists all options.
+
+### Scripts
+
+`--script FILE` replays controller input and takes screenshots at given frames. One command per line,
+`#` starts a comment:
+
+```
+# Tempest 3000: past the controller notice to the title menu
+600  shot  boot              # save <out>/boot.png
+660  press START             # hold START for 2 frames (press <button> <n> for n frames)
+900  hold  RIGHT A           # hold until released
+960  release all
+1000 shot  title
+1500 end                     # stop here
+```
+
+Buttons: `UP DOWN LEFT RIGHT A B START NUON L R C_UP C_DOWN C_LEFT C_RIGHT`.
 
 ## printf Debugging (kprintf) Support
 
@@ -569,6 +634,126 @@ Hello, world! 1 2 3
 
 in the kprintf Log status and the debug log file, if configured.
 
+## Live Audio Input
+
+Nuance can stream the PC's audio into a ring buffer in NUON RAM, for programs that want a live
+audio source, such as a music visualiser. It was added for the VLM-2 runner
+([github.com/MoparStephen/VLM2-Nuon](https://github.com/MoparStephen/VLM2-Nuon)), which runs the
+Virtual Light Machine from a NUON DVD player's firmware and reacts to whatever the PC plays.
+
+It does nothing unless a program asks for it: no audio device is opened and no RAM is written until
+a program writes the magic value to the mailbox described below. No commercial title does this.
+
+Choose the source with the `[LiveAudio]` section in nuance.cfg:
+
+```
+[LiveAudio]
+Loopback
+```
+
+- `Loopback` (the default): what the PC is playing. This uses WASAPI, so it is Windows only.
+- `Capture`: the default recording device. On Linux and macOS, `Loopback` uses it too. With
+  PulseAudio or PipeWire, setting a monitor source as the default recording device gives the same
+  result as loopback.
+- `Disabled`: never open a device.
+
+The libretro core does not support live audio (the frontend provides its audio).
+
+### Programming interface
+
+The mailbox is at `$80700000`. All fields are big-endian 32-bit longs:
+
+| Offset | Field | Written by |
+|---|---|---|
+| `+$00` | magic `'VLMA'` (`$564C4D41`) | program |
+| `+$04` | version, 1 | program |
+| `+$08` | ring size in frames, a power of 2 from 256 to 65536 | program |
+| `+$0C` | total frames written so far (wraps at 2^32) | Nuance |
+| `+$10` | sample rate of the frames in the ring (the device's own rate) | Nuance |
+| `+$14` | state: 0 idle, 1 running, 2 failed to open (or bad ring size), 3 disabled in nuance.cfg | Nuance |
+| `+$18` | source: 1 loopback, 2 capture | Nuance |
+| `+$1C` | host features: bit 0 = video channels honour the DMA-flags row stride | Nuance |
+| `+$40` | the ring: frames of big-endian int16 left, right | Nuance |
+
+Nuance checks the mailbox once per video field. While the magic is present it keeps the capture
+running and writes each new frame at `ring[count % size]`, then advances the count. To stop,
+the program clears the magic. Capture also stops, and the mailbox is cleared, when a new program
+is loaded and when Nuance exits. If a `[DebugLogFile]` is set, Nuance logs whether the device
+started.
+
+The address is fixed, so the program must leave that RAM free: `$80700000` up to `$80700040` plus
+4 bytes per ring frame. Read the mailbox and the ring through `volatile` pointers, because Nuance
+writes them while the program runs. For example:
+
+```c
+#include <nuon/bios.h>
+
+#define LIVE_MAILBOX 0x80700000
+#define LIVE_FRAMES  16384                 /* 64 KB ring */
+#define LIVE(i)      (((volatile unsigned long *)LIVE_MAILBOX)[i])
+#define LIVE_RING    ((volatile short *)(LIVE_MAILBOX + 0x40))
+
+static unsigned long liveRead;
+
+/* ask for live audio; returns its sample rate, or 0 if it is not available */
+long live_start(void)
+{
+    int i;
+    LIVE(1) = 1;                           /* version */
+    LIVE(2) = LIVE_FRAMES;
+    LIVE(5) = 0;
+    LIVE(0) = 0x564C4D41;                  /* 'VLMA': ask Nuance to start */
+    for (i = 0; i < 12 && LIVE(5) == 0; i++)
+        _VidSync(1);                       /* Nuance answers within a field or two */
+    if (LIVE(5) != 1) {
+        LIVE(0) = 0;                       /* withdraw the request */
+        return 0;
+    }
+    liveRead = LIVE(3);
+    return LIVE(4);
+}
+
+/* copy up to max frames that arrived since the last call; returns how many */
+long live_read(short *left, short *right, long max)
+{
+    unsigned long n = LIVE(3) - liveRead;  /* unsigned, so the wrap at 2^32 is harmless */
+    long i;
+    if (n > LIVE_FRAMES / 2) {             /* fell behind: skip ahead, clear of the write position */
+        liveRead += n - LIVE_FRAMES / 4;
+        n = LIVE_FRAMES / 4;
+    }
+    if (n > (unsigned long)max)
+        n = max;
+    for (i = 0; i < (long)n; i++, liveRead++) {
+        long k = (liveRead & (LIVE_FRAMES - 1)) * 2;
+        left[i] = LIVE_RING[k];
+        right[i] = LIVE_RING[k + 1];
+    }
+    return n;
+}
+```
+
+## DVD player mode
+
+With the firmware ROM of a NUON DVD player, the Samsung DVD-N501 (a 2 MB flash image you have to
+supply yourself), Nuance plays DVD-Video disc images: the player's own application draws its menus,
+its presentation engine decodes the MPEG-2 video, AC-3 audio and subpictures, and Nuance models the
+drive, the video hardware and the HAL below them. Name the ROM in nuance.cfg:
+
+```
+[PlayerROM]
+c:/nuon/dvd-n501.nic11
+```
+
+A disc image with a `VIDEO_TS` directory then starts the player instead of a game. The NUON enhanced
+movies (Buckaroo Banzai, Dr. Dolittle 2 and the other two) start the player too, and the player starts
+the movie's own NUON program with its menus, Viddies, Gamma Zooms and Scene Selection. Only discs
+without CSS encryption play. The controller drives the player's menus, and the keyboard works its IR
+remote. `nuance-cli --player-rom FILE` does the same without a window. In RetroArch, select Samsung DVD-N501 in the System core options.
+
+[docs/dvd-player.md](docs/dvd-player.md) has the keys, the movies' NUON features, and what was learned
+about the firmware and the hardware it drives.
+
 ## Known Issues
 
 ### Compiler issues
@@ -577,7 +762,9 @@ The constant propagation optimizations are still being debugged.  Most programs 
 be safely run with constant propagation turned on while others may not.  Dead code
 elimination is extremely buggy.  Some programs will appear to be working smoothly only
 to freeze unexpectedly later on.  Play around with compiler options to determine the best
-setting for a particular program.  For reports of a Tempest 3000 level-selection hang on older builds, see the compatibility notes in GameCompatibility.txt.
+setting for a particular program.  The MPE3PacketHack is an option to enable in order to
+resolve e.g. T3K to hang during level selection. It may also fix (yet unknown) hangs
+in other apps/games.
 
 ### Pixel shader issues
 
@@ -604,10 +791,11 @@ game as the "player died" sound never "finishes" causing a wait loop to execute 
 
 ### SYNTH support
 
-In the Libretro core, libSYNTH uses the audio DMA sample interrupt. In the
-tested stereo configuration the guest advances eight frames per interrupt.
-The core transfers those samples at the selected output rate. Ambient Monsters
-uses this path for its soundtrack, and Snake uses it during startup.
+libSYNTH is supported.  Unlike libNISE, which asks for an interrupt at each half of the audio
+buffer, the synth code uses the sample interrupt.  It comes each time the audio DMA fetches
+32 bytes (8 stereo samples), so 4000 times a second at 32 kHz, and the synth counts these
+interrupts to know which part of the buffer is being played.  The synth has 4 ms to render each
+block: if the emulation is too slow for that, it misses blocks and the sound is distorted.
 
 ### Sound support
 
@@ -690,14 +878,25 @@ cycle emulation speed).
 In theory, this also matches the intended SDK philosophy that apps/games should
 be forwards compatible for newer/faster processors.
 
+As with the VM Labs BIOS, the BIOS's level 1 interrupt handler (bios.s) runs the
+program's interrupt handlers, comm receive handlers and async media callbacks on its
+own stack, `$807AB4D0`-`$807ABCD0`, so that they don't write over data the interrupted
+code keeps below its stack pointer. Media callbacks wait while an interrupt handler
+is running, as they would on hardware, where a level 1 interrupt handler calls them.
+
 ### Comm Bus support
 
 The communications bus is fully supported for communications between MPEs.
 Similar to DMA implementation, the real world latency of the Comm Bus is not
 emulated and it is possible for a target MPE to receive a sent packet in the
-same cycle in which it was sent.  If no commrecv handlers take care of a received
-packet, the packet is placed into a one entry queue for future retrieval.  If the
-queue is full then the packet is dropped.
+same cycle in which it was sent.
+
+On MPE3 the BIOS's level 2 comm interrupt handler only queues each received packet
+(up to 63) and raises level 1 interrupt 3. The level 1 handler for interrupt 3 then
+passes the packets to the commrecv handlers, three per interrupt, as the VM Labs BIOS
+does. If no commrecv handler takes a packet, it goes into a second queue (up to 127
+packets) for `CommRecvInfo`, `CommRecvInfoQuery`, `_comm_recv` and `_comm_query`.
+Packets that arrive while a queue is full are dropped.
 
 Most hardware comm bus targets are unimplemented.  Only the VDP clut and audio
 configuration register read and write commands are supported.
@@ -708,9 +907,10 @@ A simple memory manager is implemented that supports the necessary functionality
 for the MemAlloc and MemFree BIOS calls.  Alignment requests may be any power
 of two including one.  MemAlloc requests for kernel memory are not currently
 allowed.  This should not be an issue because user applications are not
-supposed to request kernel memory.  As with the real Nuon BIOS, the 64K range
-starting at `$80000000` and the 640K range at `$80760000` is not made available to
-user programs.
+supposed to request kernel memory.  As with the VM Labs BIOS, MemAlloc hands out
+main bus DRAM only: system RAM belongs to the program (its code and data, the C
+library's heap up to `$80750000`, the stack) and joins the pool only through
+MemAdd. A request that allows both tries system RAM first.
 
 The current implementation of MemLocalScratch always returns `$20100D00` and a
 size of 512 bytes.  This is due to a flaw in some commercially compiled versions
@@ -804,13 +1004,40 @@ Where `<type>` can be:
 
 - **KEY** - Must be `0`
 - **JOYBUT** - Must be `0`
-- **JOYAXIS** - `0` = axis min direction, `1` = axis max direction
+- **JOYAXIS** - `0` = axis min direction, `1` = axis max direction (except for analog axes: up to 128)
 - **JOYPOV** - `0` = up, `1` = right, `2` = down, `3` = left.
 
 To figure which buttons/controls are which, you can use the "Properties"
 button on the "Set up USB game controllers" control panel widget. Note the
 buttons in the config file are indexed from zero, while the numbering in the
 control panel widget starts at 1.
+
+### Spinner
+
+Controller 1 can also report a spinner (a quadrature dial, as on an arcade cabinet), driven
+by the mouse's left and right movement, for games that support one such as Tempest 3000.
+A USB spinner that shows up as a mouse works the same way. This is Windows only for now;
+the libretro core has its own spinner core options.
+
+The spinner is off by default. Turn it on in nuance.cfg:
+
+```
+[Spinner]
+Enabled
+
+[SpinnerScale]
+1
+
+[SpinnerInvert]
+Disabled
+```
+
+- `Spinner`: `Enabled` adds the spinner to controller 1. The mouse pointer is hidden over
+  the display window, and the mouse moves the spinner while the window has the focus.
+- `SpinnerScale`: spinner steps per mouse count, above 0 and up to 64 (default 1). Raise it
+  if the spinner turns too slowly. It moves at most 8 steps per video frame.
+- `SpinnerInvert`: `Enabled` swaps the direction. By default, moving the mouse right turns
+  the spinner clockwise.
 
 ### Aries version
 
@@ -819,6 +1046,67 @@ At the moment the emulator is hardwired to assume an Aries 2 generation chip.
 ## History
 
 **version 0.6.8:**
+- Various libretro related enhancements/fixes (audio buffering, black screen fix, arm build support (which results in Android, macOS, tvOS builds))
+- Add macOS (Apple silicon) support as a libretro core, see Installation (macOS)
+- Add an Arm64 dynamic compiler, used by Arm64 builds when `[Arm64NativeCode]` in nuance.cfg allows it (`Auto`: on for Apple silicon and Android); Tempest 3000 now runs at the original hardware's speed on an M4 Pro
+- libretro: with the Arm64 compiler, run the emulation on its own thread and hold each MPE to the speed of the real one
+- libretro: add core options for scanlines, a frame rate cap, the controller (d-pad, analog stick, spinner sensitivity, weight and direction), Tempest 3000's high scores and skipping its 'controller configuration has changed' screen
+- libretro: keep the flash memory (game saves) per game in the frontend's save directory, as `<game>.nuonsave`
+- libretro: a second game loaded in the same process now starts cleanly, and the display starts clean for each game
+- libretro: export the game's frame count for frontends that show a frame rate
+- The Windows, Linux and libretro frontends share one step of the emulation loop (`NuonEnvironment::ExecuteCycle`, `OnVideoField` and `AudioPeriodRequested`); no change in behaviour
+- libretro: unpack disc images into TMPDIR when it is set (Android has no /tmp)
+- Add `MaxFrameRate` option to nuance.cfg: a cap on how fast a game draws (use 30 for Tempest 3000, which plays faster when it draws faster)
+- Read ahead on disc reads, so a game no longer stalls while it streams music
+- CHD images made with chdman createcd load too
+- Fix scanlines on OpenGL ES, and a black picture after switching scanlines during a game
+- Fix 4-bit and 8-bit CLUT overlays drawn with their transparency inverted when the video shaders are in use (libretro, OpenGL ES, and desktop OpenGL with shader support)
+- Main-bus RAM now starts as black pixels instead of magenta (Tempest 3000 showed magenta frames when a game started)
+- Fix a breakpoint address of 0 stopping the emulator whenever an MPE reached address 0
+- Fix Nuance.sln not finding the embedded shader files (C1083 on video_generic.vs)
+- Optimize BDMA8 16<->32bit conversions
+- Fix bug in JIT version of BUTT instruction
+- Fix bug in JIT versions of MUL_SV... with >>svshift
+- Fix `and`, `or`, `eor` and `ftst #n, <>#m` with n from 16 to 31: llama writes an immediate extension before them, which makes n unsigned (instructiontest test 205)
+- Fix x86-64 JIT blocks without instructions returning with the host's r15 register changed (the calling code lost whatever it kept there)
+- Fix regression in Y color saturation (negative Y now 0 again, as intended)
+- Fix video channels stepping of framebuffer rows (now uses the (clamped) DMA-flags width)
+- Fix IL blocks to keep NOP delay slots, so the branch is taken after the second delay slot
+- Properly report the analog stick axes: now reports -128..127 instead of -1/0/+1
+- Add `StartFullscreen`, `LockAspect4x3`, `WindowSize`, `WindowPosition` and `RememberWindow` options to nuance.cfg
+- Add `ANALOG_X` and `ANALOG_Y` to the `Controller1Mappings` in nuance.cfg, also configurable in the UI
+- Add `AlwaysOnTop` option to nuance.cfg (`Disabled` lets other windows, e.g. a debugger, cover the display window)
+- Add a spinner on controller 1, driven by the mouse's left and right movement (`Spinner`, `SpinnerScale` and `SpinnerInvert` in nuance.cfg, see Spinner); Tempest 3000 can be played with a mouse or a USB spinner
+- Emulate the MPEG decode hardware (MPE2's bitstream decoder, MPE1's VLD DMA, motion compensation and the MPEG frame display), so Iron Soldier 3 plays its movies
+- Add `PresentationEngine` option to nuance.cfg: a presentation engine image, supplied by the user, that runs when a program calls `LoadPE`; Freefall 3050 plays its intro and story clips with it
+- Add DVD player mode: with a NUON DVD player's firmware ROM (`[PlayerROM]` in nuance.cfg, supplied by the user), DVD-Video disc images play in the player's own application, with subpictures, menu highlights, letterbox and pan-scan, and the keyboard as its IR remote (see DVD player mode)
+- DVD player mode: the NUON enhanced movies start their own NUON program (`LoadGame`), so Buckaroo Banzai's and Dr. Dolittle 2's NUON features work
+- nuance-cli: add `--player-rom FILE`
+- Implement system timer 2 (`TimerInit(2, rate)` and its interrupt); Iron Soldier 3's levels hung on a black screen without it
+- Recompile a packet whose compiled code was dropped from the native code cache, instead of interpreting it until the next full flush
+- Fix The Next Tetris' audio skipping and crashes: the memory manager now records a block allocated above all existing ones (MemFree could not find it), and the program's interrupt handlers, comm receive handlers and async media callbacks now run on their own stack, so they no longer overwrite registers that compiled code keeps below r31
+- Implement the BIOS call `_MemLoadCoffX` (load a COFF image from memory); Iron Soldier 3 boot-looped without it
+- MemAlloc no longer hands out system RAM (it gave a program's own code and data away, starting at `$80010000`): as in the VM Labs BIOS, system RAM joins the pool only through `_MemAdd`, which is now implemented
+- `_MemLoadCoffX` reads the flags of each section from the right field, so sections without data (bss) are no longer filled from the start of the image, and an image whose bss is larger than the file loads
+- Async media reads now progress while the program waits in `VidSync` (loading screens that poll this way no longer crawl)
+- DMA started through `odmacptr`/`mdmacptr` now raises the DMA done and ready interrupts
+- Fix the bilinear pixel width table (type 11 was missing, so types 12 and 13 used the wrong stride)
+- `_AudioReset` disarms the audio interrupts, so a program that arms the same interrupt again afterwards gets its audio periods again (Iron Soldier 3's sound could stop between movies)
+- Bilinear DMA: implement pixel types 6 and 7 (32 bit pixels with 32 bit Z, and their Z field alone), and 16+16Z writes in every direction
+- `BiosResume` restores the boot-time MPE allocation and clears the comm receive handlers (Freefall 3050 halted after its clips)
+- Linear DMA: an other-bus external address in another MPE's memory is now accepted, and main bus DMA to an unmapped address completes without a transfer
+- Linear DMA reads from the flash at $F0000000 copy the whole transfer, not only its first word
+- Keep the data stored to the MPE instruction tag RAM, so loads from it return it
+- Windows x64: the Visual Studio project now builds the asmjit dynamic compiler (x64 builds interpreted every packet)
+- Generate the AC-3 tables of the MPE 0 data ROM, which AC-3 decoders read
+- Clang/GCC builds now enforce SSSE3
+- Add optional deterministic timing (`SetDeterministicTiming`): emulated time follows the executed emulation loop cycles instead of the host clock, so a run can be repeated exactly
+- Add `nuance-cli` (`-DNUANCE_BUILD_CLI=ON`, Linux): runs a program without a window, with deterministic timing, scripted controller input and screenshots, for automated tests (see Headless runner (nuance-cli))
+- Add `make bios` to rebuild bios.cof, minibios.cof and minibiosX.cof from their sources with the VM Labs SDK (see Building the BIOS)
+- BIOS: the comm receive handler queues packets for `CommRecvInfo`, `CommRecvInfoQuery`, `_comm_recv` and `_comm_query` instead of keeping only the latest one (Iron Soldier 3 no longer hangs at the end of a movie)
+- BIOS: the comm receive interrupt handler saves and restores `commctl` and `comminfo`, as the level 1 handler does (fixes a hang in Iron Soldier 3's levels)
+- BIOS: as the VM Labs BIOS does, the level 2 comm interrupt handler only queues packets, and a level 1 interrupt calls the comm receive handlers (the level 1 handler saves `commctl` and `comminfo` around them); the interrupt stack moves to the VM Labs BIOS's address, the program's interrupt handlers run with `acshift` 0, and async media callbacks wait while an interrupt handler runs
+- Add live audio input: a program can ask for the PC's audio in a ring buffer in NUON RAM (`[LiveAudio]` in nuance.cfg, see Live Audio Input)
 
 **05/30/2026 version 0.6.7:**
 - FINALLY, T3K can be played with no hangs on music transitions, and with proper music looping!

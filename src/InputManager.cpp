@@ -12,6 +12,9 @@
 
 extern NuonEnvironment nuonEnv;
 
+// Last analog stick position of the polled joystick (see InputManager.h)
+volatile int8 g_joyAnalogX = 0, g_joyAnalogY = 0;
+
 InputManager::~InputManager() {}
 
 class InputManagerImpl final : public InputManager
@@ -91,14 +94,15 @@ BOOL CALLBACK InputManagerImpl::EnumJoystickObjectsCallback(const DIDEVICEOBJECT
     _tcscat_s(objMsg, _countof(objMsg), pDi8DevObj->tszName);
     MessageBox(nullptr, objMsg, "Button found", MB_ICONINFORMATION);*/
 
-    // XXX Hack: Force axis to trinary values (-1, 0, 1)
+    // Axes report -128..127 (was forced to -1, 0, 1). X/Y feed the NUON
+    // analog stick; every axis still acts as a digital min/max "button" past half travel.
     DIPROPRANGE propRange = {};
     propRange.diph.dwSize = sizeof(propRange);
     propRange.diph.dwHeaderSize = sizeof(propRange.diph);
     propRange.diph.dwHow = DIPH_BYID;
     propRange.diph.dwObj = pDi8DevObj->dwType;
-    propRange.lMin = -1;
-    propRange.lMax = 1;
+    propRange.lMin = -128;
+    propRange.lMax = 127;
 
     const HRESULT hr = md->pDi8Dev->SetProperty(DIPROP_RANGE, &propRange.diph);
 
@@ -325,7 +329,10 @@ void InputManagerImpl::UpdateState(CONTROLLER_CALLBACK applyState, ANYPRESSED_CA
   LPDIRECTINPUTDEVICE8 pJoy = pGrabbedJoy ? pGrabbedJoy : pJoystick1;
 
   if (!pJoy)
+  {
+    g_joyAnalogX = g_joyAnalogY = 0;
     return;
+  }
 
   DIJOYSTATE2 js;
   HRESULT hr;
@@ -340,6 +347,28 @@ void InputManagerImpl::UpdateState(CONTROLLER_CALLBACK applyState, ANYPRESSED_CA
     InputType type;
     int idx;
     int subIdx;
+
+    // The joystick axes lX..rglSlider[1], in the order JOYAXIS_<idx> numbers them
+    constexpr size_t AxisCount = (offsetof(DIJOYSTATE2, rglSlider) + sizeof(js.rglSlider) -
+                                  offsetof(DIJOYSTATE2, lX)) / sizeof(LONG);
+
+    // Analog stick for the NUON controller (right and up = positive). Each axis
+    // reads the joystick axis its mapping names, negated when the mapping says
+    // that axis's minimum is the positive end (DirectInput Y grows downwards)
+    {
+      const LONG* const axes = &js.lX;
+      int8 analog[2];
+      for (unsigned int a = 0; a < 2; a++)
+      {
+        const ControllerButtonMapping& m = nuonEnv.GetAnalogMapping(a);
+        LONG v = 0;
+        if ((m.idx >= 0) && ((size_t)m.idx < AxisCount))
+          v = m.subIdx ? axes[m.idx] : -axes[m.idx];
+        analog[a] = (int8)(v < -128 ? -128 : v > 127 ? 127 : v);
+      }
+      g_joyAnalogX = analog[0];
+      g_joyAnalogY = analog[1];
+    }
 
 #define DO_CTRLR1()                                                                             \
   do {                                                                                          \
@@ -439,8 +468,6 @@ void InputManagerImpl::UpdateState(CONTROLLER_CALLBACK applyState, ANYPRESSED_CA
 #undef CURSTATE
 #undef PREVSTATE
 
-    constexpr size_t AxisCount = (offsetof(DIJOYSTATE2, rglSlider) + sizeof(js.rglSlider) -
-                                  offsetof(DIJOYSTATE2, lX)) / sizeof(LONG);
     static bool axisLastState[AxisCount][2] = {};
     bool axisState[AxisCount][2] = {};
 #define CURSTATE() (axisState[idx][subIdx])
@@ -449,20 +476,16 @@ void InputManagerImpl::UpdateState(CONTROLLER_CALLBACK applyState, ANYPRESSED_CA
     LONG* pAxis;
     for (idx = 0, pAxis = &js.lX; &pAxis[idx] < &js.rglSlider[_countof(js.rglSlider)]; idx++)
     {
-      // type = JOYAXIS, index = i, subIndex = MIN->0, MAX->1
-      switch (pAxis[idx]) {
-      case -1:
+      // type = JOYAXIS, index = i, subIndex = MIN->0, MAX->1 (past half travel)
+      if (pAxis[idx] <= -64) {
         subIdx = 0;
         DO_CTRLR1();
         DO_ANYPRESSED();
-        break;
-      case 1:
+      }
+      else if (pAxis[idx] >= 64) {
         subIdx = 1;
         DO_CTRLR1();
         DO_ANYPRESSED();
-        break;
-      default:
-        break;
       }
     }
     memcpy_s(&axisLastState[0][0], sizeof(axisLastState), &axisState[0][0], sizeof(axisState));

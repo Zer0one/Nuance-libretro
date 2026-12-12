@@ -20,6 +20,7 @@
 #include "ExecuteMisc.h"
 #include "InstructionCache.h"
 #include "InstructionDependencies.h"
+#include "mpe_rom.h"
 #include "mpe.h"
 #include "NativeCodeCache.h"
 #include "NuonEnvironment.h"
@@ -36,6 +37,7 @@
 #include "X86EmitTypes.h"
 #include "Utility.h"
 #include "NuanceMain.h"
+#include "mpeg_hw.h"
 
 #define LOG_MPE_INDEX (1)
 
@@ -50,7 +52,6 @@ extern void NullBiosHandler(MPE& mpe);
 extern void WillNotImplement(MPE& mpe);
 extern void AssemblyBiosHandler(MPE& mpe);
 extern void TickMediaCallbacks(MPE& mpe); // media.cpp: drains the per-MPE delayed-callback FIFO for MediaRead
-extern bool g_mediaCbPending[4];
 extern void UnimplementedCacheHandler(MPE& mpe);
 extern void UnimplementedMediaHandler(MPE& mpe);
 extern bool bCallingMediaCallback;
@@ -793,7 +794,6 @@ void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8
 #endif
   InitMPELocalMemory();
   //nativeCodeCache = new NativeCodeCache(5U*1024U*1024U/*, numTLBEntries[mpeIndex]*/);
-  delete instructionCache;
   instructionCache = new InstructionCache(numCacheEntries[mpeIndex]);
   overlayManager.SetOverlayBufferAndLength((uint32*)(&dtrom[MPE_IRAM_OFFSET]), overlayLengths[mpeIndex]);
   bInvalidateInstructionCaches = false;
@@ -869,6 +869,8 @@ MPE::~MPE()
 void MPE::InitMPELocalMemory()
 {
   init_nuon_mem(dtrom, MPE_LOCAL_MEMORY_SIZE);
+  if(mpeIndex == 0)
+    InitMPE0DataROM(dtrom);
 }
 
 void MPE::Reset()
@@ -884,6 +886,7 @@ void MPE::Reset()
 
   invalidateRegionStart = MPE_IRAM_BASE;
   invalidateRegionEnd = MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex] - 1;
+  iramCodeLength = 0;
   interpreterInvalidateRegionStart = 0;
   interpreterInvalidateRegionEnd = 0xFFFFFFFFU;
 
@@ -891,6 +894,7 @@ void MPE::Reset()
   ecuSkipCounter = 0;
   pcfetchnext = 0x20300000;
   pcfetch = 0x20300000;
+  pcfetchWritten = false;
   pcroute = 0x20300000;
   pcexec = 0x20300000;
   sp = 0x20001000;
@@ -1893,22 +1897,48 @@ void MPE::UpdateInvalidateRegion(const uint32 start, const uint32 length)
   if(start < invalidateRegionStart) invalidateRegionStart = start;
   if(end > invalidateRegionEnd) invalidateRegionEnd = end;
 
+  if((start < MPE_IRAM_BASE + overlayLengths[mpeIndex]) && (end >= MPE_IRAM_BASE + iramCodeLength))
+  {
+    const uint32 codeLength = end + 1 - MPE_IRAM_BASE;
+    iramCodeLength = (codeLength < overlayLengths[mpeIndex]) ? codeLength : overlayLengths[mpeIndex];
+  }
+
   if(start < interpreterInvalidateRegionStart) interpreterInvalidateRegionStart = start;
   if(end > interpreterInvalidateRegionEnd) interpreterInvalidateRegionEnd = end;
 }
 
+#ifdef USE_A64_JIT
+// NUANCE_PERF: one FlushRegion call and the number of addresses its loop walks.
+#define A64_PERF_FLUSH_REGION(first, last) do { const uint32 a64FlushFirst = (first), a64FlushLast = (last); if(a64FlushLast >= a64FlushFirst) { a64PerfFlushCalls[mpeIndex & 3]++; a64PerfFlushAddresses[mpeIndex & 3] += (unsigned long long)a64FlushLast - a64FlushFirst + 1; } } while(0)
+#endif
+
 bool MPE::FetchDecodeExecute()
 {
   cycleCounter = 0;
+#ifdef USE_A64_JIT
+  a64DebugBlockMpe = mpeIndex; // whose turn it is, for the time split in the NUANCE_PERF report
+  // and that this turn's own work is the dispatcher's, until a block, the
+  // interpreter or a handler says otherwise. Only for the sampler: a store to a
+  // volatile on every turn is a cost worth not paying when nothing reads it.
+  if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
+  // NUANCE_PERF counters (a64_emit.h). The paths of a turn leave why it ended,
+  // and a few addresses to classify it by, in these locals by plain
+  // assignment; one test of the flag at the end of the turn counts them.
+  unsigned a64EndReason = A64END_NOT_RUNNING;
+  uint32 a64TurnStartPc = 0, a64EndLookup = 0;
+#endif
   if(mpectl & MPECTRL_MPEGO)
   {
-    if (mpeIndex == 2) BduRefreshFlags(*this);
+    if (mpeIndex == 2 && UseBiosBitstream()) BduRefreshFlags(*this);
     //StartPerformanceTimer();
 
     //uint32 blockExecuteCount = 100;
 
     // Force 16 bit alignment of pcexec
     pcexec &= ~0x01U;
+#ifdef USE_A64_JIT
+    a64TurnStartPc = pcexec;
+#endif
 
     // Check for interrupts and update pcexec, rzi1 and rzi2 if an interrupt is to be serviced
 
@@ -1969,6 +1999,9 @@ bool MPE::FetchDecodeExecute()
 
     if((pcexec < (MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex])) && (pcexec >= MPE_IRAM_BASE))
     {
+      if(pcexec >= MPE_IRAM_BASE + iramCodeLength)
+        UseWholeIramAsCode();
+
 #if 0
       //invalidated region is within local MPE IRAM address space
       if((MPE_IRAM_BASE <= invalidateRegionEnd) && ((MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex] - 1) >= invalidateRegionStart)) //!! very conservative, BUT not 100% clear to me if this is needed, e.g. in case only a part of the IRAM region was updated
@@ -1980,8 +2013,14 @@ bool MPE::FetchDecodeExecute()
         //pcexec is within MPE IRAM region that has been modified since the last time it was hashed
 
         bool bInvalidateOverlayRegion; // and also get the new overlay mask
-        overlayMask = overlayManager.FindOverlay(bInvalidateOverlayRegion);
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_OVERLAY;
+#endif
+        overlayMask = overlayManager.FindOverlay(bInvalidateOverlayRegion, iramCodeLength);
         a64OverlayLookups++;
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_FLUSH;
+#endif
 
         //Invalidate the interpreter cache because these entries are not mapped to unique address ranges
 
@@ -1994,13 +2033,30 @@ bool MPE::FetchDecodeExecute()
           //The overlay manager assigned a previously used overlay ID so invalidate the code cache entries
           //associated with the overlay address range
           numNativeCodeCacheFlushes++;
+#ifdef USE_A64_JIT
+          if(A64_COUNTING)
+          {
+            a64PerfFlushEvents[mpeIndex & 3][0]++;
+            A64_PERF_FLUSH_REGION(MPE_IRAM_BASE | overlayMask, (MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex] - 1) | overlayMask);
+          }
+#endif
           nativeCodeCache.FlushRegion(MPE_IRAM_BASE | overlayMask, (MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex] - 1) | overlayMask); // always invalidate whole MPE IRAM region, as previously cached code must be erased
         }
 
         // if not only IRAM was affected, handle the leftover invalid regions
         // numNativeCodeCacheFlushes++;
+#ifdef USE_A64_JIT
+        if(A64_COUNTING)
+        {
+          A64_PERF_FLUSH_REGION(invalidateRegionStart, MPE_IRAM_BASE - 1);
+          A64_PERF_FLUSH_REGION(MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex], invalidateRegionEnd);
+        }
+#endif
         nativeCodeCache.FlushRegion(invalidateRegionStart, MPE_IRAM_BASE - 1);
         nativeCodeCache.FlushRegion(MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex], invalidateRegionEnd);
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
+#endif
 
         //Reset/Invalidate the IRAM invalidation indicators
         invalidateRegionStart = 0xFFFFFFFFU;
@@ -2017,13 +2073,27 @@ bool MPE::FetchDecodeExecute()
       if(bInvalidateInstructionCaches)
       {
         bInvalidateInstructionCaches = false;
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_FLUSH;
+#endif
         InvalidateICache();
         if((mpeIndex == 0) || (mpeIndex == 3))
         {
           numNativeCodeCacheFlushes++;
+#ifdef USE_A64_JIT
+          if(A64_COUNTING)
+          {
+            a64PerfFlushEvents[mpeIndex & 3][1]++;
+            A64_PERF_FLUSH_REGION(MAIN_BUS_BASE, MAIN_BUS_BASE + MAIN_BUS_SIZE - 1);
+            A64_PERF_FLUSH_REGION(SYSTEM_BUS_BASE, SYSTEM_BUS_BASE + SYSTEM_BUS_SIZE - 1);
+          }
+#endif
           nativeCodeCache.FlushRegion(MAIN_BUS_BASE, MAIN_BUS_BASE + MAIN_BUS_SIZE - 1);
           nativeCodeCache.FlushRegion(SYSTEM_BUS_BASE, SYSTEM_BUS_BASE + SYSTEM_BUS_SIZE - 1);
         }
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
+#endif
       }
     }
 
@@ -2035,22 +2105,22 @@ bool MPE::FetchDecodeExecute()
     const bool only_find_icache_entry = (ecuSkipCounter | interpretNextPacket) != 0;
     if(!only_find_icache_entry)
     {
-      // The native code cache is only ever populated when compilation is enabled.
-      // In interpreter-only mode (e.g. the ARM core) this hashmap lookup always
-      // misses, so skip it on the hottest path and go straight to the icache.
-      if(nuonEnv.compilerOptions.bAllowCompile)
+      pNativeCodeCacheEntry = nativeCodeCache.pageMap.FindEntry(pcexecLookupValue);
+      if(pNativeCodeCacheEntry && (pNativeCodeCacheEntry->virtualAddress == pcexecLookupValue))
       {
-        pNativeCodeCacheEntry = nativeCodeCache.pageMap.FindEntry(pcexecLookupValue);
-        if(pNativeCodeCacheEntry && (pNativeCodeCacheEntry->virtualAddress == pcexecLookupValue))
-        {
-          nativeCodeCacheEntryPoint = pNativeCodeCacheEntry->entryPoint;
-          skip_to_execute_block = true;
-        }
+        nativeCodeCacheEntryPoint = pNativeCodeCacheEntry->entryPoint;
+        skip_to_execute_block = true;
       }
-      if(!skip_to_execute_block && bInvalidateInterpreterCache)
+      else if(bInvalidateInterpreterCache)
       {
         numInterpreterCacheFlushes++;
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_FLUSH;
+#endif
         instructionCache->InvalidateRegion(interpreterInvalidateRegionStart, interpreterInvalidateRegionEnd);
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
+#endif
         bInvalidateInterpreterCache = false;
         interpreterInvalidateRegionStart = 0xFFFFFFFFU;
         interpreterInvalidateRegionEnd = 0x00000000;
@@ -2075,22 +2145,48 @@ bool MPE::FetchDecodeExecute()
         const bool bLocalCode = pcexecLookupValue != pcexec;
         if(!(pInstructionCacheEntry->packetInfo & ((a64RecompileMarked ? 0 : PACKETINFO_COMPILED) | PACKETINFO_NEVERCOMPILE)) && (pInstructionCacheEntry->frequencyCount >= (bLocalCode ? a64IramThreshold : COMPILE_THRESHOLD)))
 #else
+        // The native code cache had no block for this address, so a compiled flag is stale: the block
+        // was flushed (e.g. its overlay slot was reused) or was compiled for another overlay. Clear it,
+        // so the packet can be compiled again once it reaches the threshold
+        if(pInstructionCacheEntry->packetInfo & PACKETINFO_COMPILED)
+        {
+          pInstructionCacheEntry->packetInfo &= ~PACKETINFO_COMPILED;
+          pInstructionCacheEntry->frequencyCount = 1;
+        }
+
         if(!(pInstructionCacheEntry->packetInfo & (PACKETINFO_COMPILED | PACKETINFO_NEVERCOMPILE)) && (pInstructionCacheEntry->frequencyCount >= COMPILE_THRESHOLD))
 #endif
         {
           if(nativeCodeCache.IsBeyondThreshold())
           {
             numNativeCodeCacheFlushes++;
+#ifdef USE_A64_JIT
+            if(A64_COUNTING)
+            {
+              a64PerfFlushEvents[mpeIndex & 3][2]++;
+              a64DebugBlockRunning = A64STATE_FLUSH;
+            }
+#endif
             nativeCodeCache.Flush();
             instructionCache->ClearCompiledStates();
           }
 
           bool bError;
+#ifdef USE_A64_JIT
+          if(A64_COUNTING) a64DebugBlockRunning = A64STATE_COMPILE;
+#endif
           nativeCodeCacheEntryPoint = superBlock.CompileBlock(pcexecLookupValue, nativeCodeCache, bError);
+#ifdef USE_A64_JIT
+          if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
+#endif
           if(!bError)
           {
             pNativeCodeCacheEntry = nativeCodeCache.pageMap.FindEntry(pcexecLookupValue);
             assert(pNativeCodeCacheEntry && pNativeCodeCacheEntry->virtualAddress == pcexecLookupValue);
+
+            // does the block run on beyond the code that identifies this overlay?
+            if((pcexec >= MPE_IRAM_BASE) && (pcexec < MPE_IRAM_BASE + iramCodeLength) && (pNativeCodeCacheEntry->nextVirtualAddress > MPE_IRAM_BASE + iramCodeLength))
+              UseWholeIramAsCode();
 
 #ifdef ENABLE_EMULATION_MESSAGEBOXES
             if(nuonEnv.compilerOptions.bDumpBlocks)
@@ -2114,8 +2210,18 @@ bool MPE::FetchDecodeExecute()
             else if(nativeCodeCacheEntryPoint == 0)
             {
               numNativeCodeCacheFlushes++;
+#ifdef USE_A64_JIT
+              if(A64_COUNTING)
+              {
+                a64PerfFlushEvents[mpeIndex & 3][3]++;
+                a64DebugBlockRunning = A64STATE_FLUSH;
+              }
+#endif
               nativeCodeCache.Flush();
               instructionCache->ClearCompiledStates();
+#ifdef USE_A64_JIT
+              if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
+#endif
             }
 
             nativeCodeCacheEntryPoint = 0;
@@ -2182,6 +2288,9 @@ bool MPE::FetchDecodeExecute()
       //prevPcexec = pcexec;
       if((pNativeCodeCacheEntry->compileType == SuperBlockCompileType::SUPERBLOCKCOMPILETYPE_IL_BLOCK) || (pNativeCodeCacheEntry->compileType == SuperBlockCompileType::SUPERBLOCKCOMPILETYPE_IL_SINGLE))
       {
+#ifdef USE_A64_JIT
+        a64EndReason = A64END_IL;
+#endif
         const uint32 nInstructions = pNativeCodeCacheEntry->numInstructions;
         const Nuance* pNuance = (Nuance *)nativeCodeCacheEntryPoint;
         bInterpretedBranchTaken = false;
@@ -2211,18 +2320,17 @@ bool MPE::FetchDecodeExecute()
         {
 #ifdef USE_A64_JIT
           // Where the emulation is, for the NUANCE_A64_WATCHDOG report (libretro.cpp).
-          static const bool traceBlocks = getenv("NUANCE_A64_WATCHDOG") || getenv("NUANCE_A64_DIFFTEST");
-          if (traceBlocks) {
-            a64DebugBlockPc = pcexec;
-            a64DebugBlockMpe = mpeIndex;
-            a64DebugBlockRunning = 1;
-          }
-          if (a64PerfSampleInterpreted)
-            a64PerfNativeBlocks[mpeIndex & 3]++;
+          a64DebugBlockPc = pcexec;
+          a64DebugBlockMpe = mpeIndex;
+          a64DebugBlockRunning = 1;
+          a64PerfNativeBlocks[mpeIndex & 3]++;
+          a64EndReason = A64END_BUDGET; // unless the chain loop below says otherwise
 #endif
           nativeCodeCacheEntryPoint();
 #ifdef USE_A64_JIT
-          if (traceBlocks) a64DebugBlockRunning = 0;
+          // The chain loop below is a sampler state of its own (the call of each
+          // block and the block are state 1); back to 0 when it is over.
+          a64DebugBlockRunning = A64STATE_CHAIN;
 
           // Chaining: when the block that follows is already compiled, run it
           // from here instead of going back out through the scheduler and in
@@ -2242,55 +2350,80 @@ bool MPE::FetchDecodeExecute()
               {
                 // A taken branch: native blocks leave exactly one step to resolve it.
                 if(ecuSkipCounter != 1)
+                {
+                  a64EndReason = A64END_BRANCH_PENDING;
                   break;
+                }
                 ecuSkipCounter = 0;
                 pcexec = pcfetchnext;
               }
 
               if(!(mpectl & MPECTRL_MPEGO) || (excephalten & excepsrc) || bInvalidateInstructionCaches || interpretNextPacket)
+              {
+                a64EndReason = (!(mpectl & MPECTRL_MPEGO) || (excephalten & excepsrc)) ? A64END_HALTED : bInvalidateInstructionCaches ? A64END_ICACHE_INVALIDATE : A64END_BAIL;
                 break;
+              }
               if(intsrc && ((intctl & (1U << 5)) == 0))
               {
                 if(intsrc & (1U << inten2sel))
                 {
                   if((intctl & (1U << 7)) == 0)
+                  {
+                    a64EndReason = A64END_INTERRUPT;
                     break;
+                  }
                 }
                 else if(((intctl & ((1U << 3) | (1U << 1))) == 0) && (intsrc & inten1))
+                {
+                  a64EndReason = A64END_INTERRUPT;
                   break;
+                }
               }
 
               // (pcexec itself is only touched once the next block is known to
               // run, so that stopping here leaves exactly the state the
               // scheduler would have found without chaining.)
               const uint32 nextPc = pcexec & ~0x01U;
-              if(nextPc == breakpointAddress)
+              if(breakpointAddress && nextPc == breakpointAddress)
+              {
+                a64EndReason = A64END_BREAKPOINT;
                 break;
+              }
               uint32 lookup = nextPc;
               if((nextPc < (MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex])) && (nextPc >= MPE_IRAM_BASE))
               {
                 if((nextPc <= invalidateRegionEnd) && (nextPc >= invalidateRegionStart))
+                {
+                  a64EndReason = A64END_IRAM_DIRTY;
                   break;
+                }
                 lookup |= overlayMask;
               }
 
               const NativeCodeCacheEntry * const pNext = nativeCodeCache.pageMap.FindEntry(lookup);
               if(!pNext || (pNext->virtualAddress != lookup) || (pNext->compileType != SuperBlockCompileType::SUPERBLOCKCOMPILETYPE_NATIVE_CODE_BLOCK))
+              {
+                a64EndReason = A64END_NO_BLOCK;
+                a64EndLookup = lookup; // the end of the turn looks at what is there, if NUANCE_PERF is on
                 break;
+              }
 
               pcexec = nextPc;
               cycleCounter += pNext->numPackets;
               packetsRun += pNext->numPackets;
-              if (traceBlocks) {
+              if (A64_COUNTING) {
                 a64DebugBlockPc = pcexec;
                 a64DebugBlockRunning = 1;
               }
               if (a64PerfSampleInterpreted)
                 a64PerfNativeBlocks[mpeIndex & 3]++;
               pNext->entryPoint();
-              if (traceBlocks) a64DebugBlockRunning = 0;
+              a64DebugBlockRunning = A64STATE_CHAIN;
             }
           }
+          else
+            a64EndReason = A64END_NO_CHAIN;
+          if(A64_COUNTING) a64DebugBlockRunning = 0;
 #endif
           //blockExecuteCount--;
         }
@@ -2303,29 +2436,54 @@ bool MPE::FetchDecodeExecute()
       {
         cycleCounter++;
 #ifdef USE_A64_JIT
-        if (a64PerfSampleInterpreted)
+        a64PerfInterpreted[mpeIndex & 3]++;
+        if(pInstructionCacheEntry->packetInfo & PACKETINFO_NEVERCOMPILE)
+          a64PerfNeverCompile[mpeIndex & 3]++;
+        else
+          a64PerfWhy[mpeIndex & 3][only_find_icache_entry ? 0 : a64FreshDecode ? 1 : (pInstructionCacheEntry->packetInfo & PACKETINFO_COMPILED) ? 2 : 3]++;
+        a64EndReason = A64END_INTERPRETED;
+        if(A64_COUNTING)
         {
-          a64PerfInterpreted[mpeIndex & 3]++;
-          if(pInstructionCacheEntry->packetInfo & PACKETINFO_NEVERCOMPILE)
-            a64PerfNeverCompile[mpeIndex & 3]++;
+          const uint32 info = pInstructionCacheEntry->packetInfo;
+          unsigned why;
+          if(info & PACKETINFO_NEVERCOMPILE)
+            why = (((pcexec >= BIOS_JUMPTABLE_START) && (pcexec <= BIOS_JUMPTABLE_END)) || (info & PACKETINFO_BREAKPOINT)) ? A64INT_NEVER_BIOS
+                : (info & (PACKETINFO_BRANCH_ALWAYS | PACKETINFO_BRANCH_CONDITIONAL | PACKETINFO_BRANCH_NOP)) ? A64INT_NEVER_BRANCH
+                : (info & PACKETINFO_MEMORY_IO) ? A64INT_NEVER_CONTROL : A64INT_NEVER_OTHER;
+          else if(only_find_icache_entry)
+            why = ecuSkipCounter ? A64INT_DELAY_SLOT : A64INT_BAIL; // interpretNextPacket has been cleared by now
           else
-            a64PerfWhy[mpeIndex & 3][only_find_icache_entry ? 0 : a64FreshDecode ? 1 : (pInstructionCacheEntry->packetInfo & PACKETINFO_COMPILED) ? 2 : 3]++;
-          // One in sixteen, so that looking does not slow down what is being looked at.
-          if((a64PerfInterpreted[mpeIndex & 3] & 15) == 0)
-            A64_NoteInterpretedPacket(mpeIndex, pcexec, pInstructionCacheEntry->packetInfo);
+            why = a64FreshDecode ? A64INT_NEW : (info & PACKETINFO_COMPILED) ? A64INT_STALE_MARK : A64INT_BELOW_THRESHOLD;
+          a64PerfIntReason[mpeIndex & 3][why]++;
         }
+        // One in sixteen, so that looking does not slow down what is being looked at.
+        if(a64PerfSampleInterpreted && ((a64PerfInterpreted[mpeIndex & 3] & 15) == 0))
+          A64_NoteInterpretedPacket(mpeIndex, pcexec, pInstructionCacheEntry->packetInfo);
 #endif
 
         //prevPcexec = pcexec;
         pcroute = pInstructionCacheEntry->pcroute;
         pcexec = pcroute;
+#ifdef USE_A64_JIT
+        a64DebugBlockRunning = 2; // interpreting, for the time split in the NUANCE_PERF report
+#endif
         ExecuteNuances(*pInstructionCacheEntry);
+#ifdef USE_A64_JIT
+        a64DebugBlockRunning = 0;
+#endif
       }
       else if(/*pcexec >= ROM_BIOS_BASE &&*/ pcexec < ROM_PE_BASE)
       {
         cycleCounter++;
         //Execute BIOS function: force to one of 256 entries
+#ifdef USE_A64_JIT
+        a64EndReason = A64END_BIOS;
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_HANDLER;
+#endif
         BiosJumpTable[(pcexec >> 1) & 0xFF](*this);
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
+#endif
 
         if(!bCallingMediaCallback)
         {
@@ -2337,7 +2495,14 @@ bool MPE::FetchDecodeExecute()
       {
         //Execute PE function
         cycleCounter++;
+#ifdef USE_A64_JIT
+        a64EndReason = A64END_PE;
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_HANDLER;
+#endif
         CallPEHandler(*this, pcexec);
+#ifdef USE_A64_JIT
+        if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
+#endif
         if(!bCallingMediaCallback)
         {
           //Perform an implicit RTS, nop
@@ -2346,6 +2511,13 @@ bool MPE::FetchDecodeExecute()
       }
         
       bCallingMediaCallback = false;
+    }
+
+    if(mpeIndex == 2 && mpegBduInUse)
+    {
+      if(mpegHwBusy)
+        MpegHW_Tick((uint32)cycleCounter);
+      cc = (cc & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)) | mpegCoprFlags;
     }
 
     if(!skip_to_halt_block && ecuSkipCounter != 0)
@@ -2386,6 +2558,41 @@ bool MPE::FetchDecodeExecute()
       }
     }
 
+#ifdef USE_A64_JIT
+    // NUANCE_PERF: the one test per running turn. Everything the turn's paths
+    // left in a64EndReason and the locals is counted here.
+    if(A64_COUNTING)
+    {
+      a64DebugBlockRunning = A64STATE_COUNTING; // the sampler: the cost of this counting is its own state
+      const unsigned m = mpeIndex & 3;
+      a64PerfTurnEnd[m][a64EndReason]++;
+      a64PerfPackets[m] += cycleCounter;
+      a64PerfPacketsPerTurn[m][cycleCounter < 2 ? cycleCounter : (31 - __builtin_clz(cycleCounter) + 1 > 6 ? 6 : 31 - __builtin_clz(cycleCounter) + 1)]++;
+      if(a64TurnStartPc == a64PerfLastTurnPc[m])
+        a64PerfPolling[m]++;
+      a64PerfLastTurnPc[m] = a64TurnStartPc;
+      if(a64EndReason == A64END_NO_BLOCK)
+      {
+        // What the next packet is, by a look in the caches (nothing is changed by looking).
+        const uint32 nextPc = pcexec & ~0x01U; // not yet changed when no block was found
+        const NativeCodeCacheEntry * const pThere = nativeCodeCache.pageMap.FindEntry(a64EndLookup);
+        unsigned why = A64NOBLOCK_NOT_NATIVE;
+        if(!(pThere && pThere->virtualAddress == a64EndLookup))
+        {
+          bool bNextValid;
+          const InstructionCacheEntry * const pNextPacket = instructionCache->FindInstructionCacheEntry(nextPc, bNextValid);
+          if(nextPc >= ROM_BIOS_BASE || (nextPc >= BIOS_JUMPTABLE_START && nextPc <= BIOS_JUMPTABLE_END)) why = A64NOBLOCK_BIOS;
+          else if(!bNextValid || pNextPacket->pcexec != nextPc) why = A64NOBLOCK_NEVER_DECODED;
+          else if(pNextPacket->packetInfo & PACKETINFO_NEVERCOMPILE) why = A64NOBLOCK_NEVER_COMPILE;
+          else if(pNextPacket->packetInfo & PACKETINFO_COMPILED) why = A64NOBLOCK_STALE_MARK;
+          else why = A64NOBLOCK_BELOW_THRESHOLD;
+        }
+        a64PerfNoBlock[m][why]++;
+      }
+      a64DebugBlockRunning = A64STATE_MEDIA; // the sampler: the media tick and the rest of the turn
+    }
+#endif
+
     // Drain any (delayed) media callbacks. Done HERE - after the
     // ecuSkipCounter delay-slot resolution, as that
     // block can overwrite pcexec with pcfetchnext when a pending branch
@@ -2393,10 +2600,10 @@ bool MPE::FetchDecodeExecute()
     // and leave s_asyncCbActive stuck forever, hanging the app/game.
     // Skip while the MPE is halted or has an exception pending, as there's
     // no user code to interrupt in those states
-    if(g_mediaCbPending[mpeIndex] && !(excephalten & excepsrc) && (mpectl & MPECTRL_MPEGO))
+    if(!(excephalten & excepsrc) && (mpectl & MPECTRL_MPEGO))
       TickMediaCallbacks(*this);
 
-    if (pcexec == breakpointAddress)
+    if (breakpointAddress && pcexec == breakpointAddress) // 0: no breakpoint
       StopEmulation(mpeIndex);
 
     if((excephalten & excepsrc))
@@ -2409,6 +2616,13 @@ bool MPE::FetchDecodeExecute()
 
   //StopPerformanceTimer();
   //timeDelta = GetTimeDeltaMs();
+#ifdef USE_A64_JIT
+  if(A64_COUNTING)
+  {
+    a64PerfTurnEnd[mpeIndex & 3][A64END_NOT_RUNNING]++;
+    a64PerfPacketsPerTurn[mpeIndex & 3][0]++;
+  }
+#endif
   return false;
 }
 

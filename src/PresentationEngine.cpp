@@ -1,11 +1,13 @@
 #include "basetypes.h"
 #ifdef LIBRETRO
 #include "DiscBios.h"
+#include "player_rom.h"
 #endif
 #include "byteswap.h"
 #include "Bios.h"
 #include "mpe.h"
 #include "NuonEnvironment.h"
+#include "pe_loader.h"
 #ifdef NUANCE_DVD_PLAYBACK
 #include "DvdPresentation.h"
 #include "joystick.h"
@@ -358,9 +360,6 @@ NullBiosHandler //_API_ButtonOffsetNo
 
 void InitDVDJumpTable()
 {
-#ifdef LIBRETRO
-  DiscBios::InstallDriveHandlers();
-#endif
   for(uint32 i = 0; i < 1024; i++)
   {
     PatchJumptable(DVD_JUMPTABLE_START + (i << 3U), ROM_PE_BASE + (i << 3));
@@ -369,9 +368,16 @@ void InitDVDJumpTable()
 
 void CallPEHandler(MPE &mpe, const uint32 address)
 {
+  if(PE_IsHalAddress(address))
+  {
 #ifdef LIBRETRO
-  if (DiscBios::HandleDrive(mpe, address)) return;
+    if (!PlayerROM_IsPlayerRunning() && !PE_IsLoaded() && !nuonEnv.executePlayerFlash &&
+        DiscBios::HandleHalOffset(mpe, address - ROM_HAL_BASE)) return;
 #endif
+    PE_CallHal(mpe, address);
+    return;
+  }
+
   if(((address & 0x8FFFFFFFU) < SVC_API_JUMPTABLE_START) || ((address & 0x8FFFFFFFU) >= PTR_API_JUMPTABLE_START))
   {
     return;
@@ -379,7 +385,7 @@ void CallPEHandler(MPE &mpe, const uint32 address)
   else
   {
 #ifdef LIBRETRO
-    if (DiscBios::HandlePresentation(mpe, address)) return;
+    if (!PlayerROM_IsPlayerRunning() && !PE_IsLoaded() && DiscBios::HandlePresentation(mpe, address)) return;
 #endif
     const uint32 offset = (address >> 3) & 0x7FU;
     NuonBiosHandler* table;

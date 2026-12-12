@@ -8,8 +8,10 @@
 #include "GLWindow.h"
 #include "Bios.h"
 #include "byteswap.h"
+#include "media.h"
 #include "mpe.h"
 #include "NuonEnvironment.h"
+#include "pe_loader.h"
 #include "NuonMemoryMap.h"
 #include "ShaderProgram.h"
 #ifdef LIBRETRO
@@ -30,6 +32,14 @@ std::mutex gfx_lock;
 vidTexInfo videoTexInfo;
 
 uint32 vdgCLUT[256];
+static const uint8* presentationOverlayPixels; // a presentation's overlay in host memory, or nullptr
+// A presentation's MPEG frame: its chroma map (0: after the luma map), its lines, and the display
+// lines it shows in (a letterbox), see VidShowPresentationFrame
+static uint32 presentationChroma;
+static uint32 presentationFrameHeight;
+static uint32 presentationTop;
+static uint32 presentationShownHeight;
+static PresentationColumns presentationColumns;
 
 bool bMainChannelActive = false;
 bool bOverlayChannelActive = false;
@@ -40,6 +50,29 @@ VidChannel structOverlayChannel;
 
 VidChannel structMainChannelPrev;
 VidChannel structOverlayChannelPrev;
+
+// Row length of a channel's framebuffer in pixels, from its DMA flags (the same
+// field the bilinear DMA uses: bits 16-23 = width / 8).  A channel may show only
+// part of each row (e.g. VLM-2 shows 180x120 of a 360-wide buffer), so rows are
+// stepped by this, not by src_width.  Falls back to src_width when the flags
+// give 0 or less than the displayed width.
+static inline uint32 ChannelStride(const VidChannel &c)
+{
+  const uint32 s = ((uint32)c.dmaflags >> 13) & 0x7F8U;
+  return (s >= (uint32)c.src_width) ? s : (uint32)c.src_width;
+}
+
+// Copy a strided framebuffer into a packed buffer (rows of width * bpp bytes).
+static void CopyPacked(uint8 *dst, const uint8 *src, uint32 width, uint32 height, uint32 stride, uint32 bpp)
+{
+  if (stride == width)
+  {
+    memcpy(dst, src, (size_t)width * height * bpp);
+    return;
+  }
+  for (uint32 y = 0; y < height; y++)
+    memcpy(dst + (size_t)y * width * bpp, src + (size_t)y * stride * bpp, (size_t)width * bpp);
+}
 
 #define TEXTURE_TARGET (GL_TEXTURE_2D)
 
@@ -80,6 +113,30 @@ constexpr GLint lutTextureUnit = GL_TEXTURE3;
 static bool bTexturesInitialized = false;
 static bool bShadersInstalled = false;
 static bool bSetupViewport = false;
+
+bool bVideoKeep4x3 = false;
+
+// The part of the window the picture is drawn into: all of it, or with
+// bVideoKeep4x3 the largest centred 4:3 rectangle
+static void GetVideoViewport(const int winwidth, const int winheight, int &x, int &y, int &w, int &h)
+{
+  x = 0;
+  y = 0;
+  w = winwidth;
+  h = winheight;
+  if(!bVideoKeep4x3 || winwidth <= 0 || winheight <= 0)
+    return;
+  if(winwidth * 3 > winheight * 4)      // wider than 4:3: bars left and right
+  {
+    w = (winheight * 4 + 1) / 3;
+    x = (winwidth - w) / 2;
+  }
+  else if(winwidth * 3 < winheight * 4) // taller than 4:3: bars top and bottom
+  {
+    h = (winwidth * 3 + 2) / 4;
+    y = (winheight - h) / 2;
+  }
+}
 
 static bool videoCoreProfile = false;
 #if defined(LIBRETRO) && !defined(NUANCE_GLES)
@@ -188,8 +245,10 @@ void UpdateTextureStates()
   glUniform1f(uniformLoc, bMainChannelActive ? ((pixType == 2) ? 1.0f : 0.0f) : -1.0f);
   uniformLoc = glGetUniformLocation(shaderProgram.GetProgramObject(), "resy");
   glUniform1f(uniformLoc, VIDEO_HEIGHT);
+  int vx, vy, vw, vh;
+  GetVideoViewport(display.clientWidth, display.clientHeight, vx, vy, vw, vh);
   uniformLoc = glGetUniformLocation(shaderProgram.GetProgramObject(), "windowRes");
-  glUniform2f(uniformLoc, (float)display.clientWidth, (float)display.clientHeight);
+  glUniform2f(uniformLoc, (float)vw, (float)vh);
   const uint32 border = static_cast<uint32>(structMainDisplay.bordcolor);
   uniformLoc = glGetUniformLocation(shaderProgram.GetProgramObject(), "displayBorder");
   glUniform3f(uniformLoc, (border >> 24) / 255.0f, ((border >> 16) & 255) / 255.0f,
@@ -340,6 +399,20 @@ void UpdateTextureStates()
 
 void UpdateDisplayList()
 {
+  // Where each corner is on the output, in pixels. The scanline shader draws
+  // its lines, mask and vignette from these, so they are needed on every
+  // path: left at zero (as they were on OpenGL ES) it only darkens the picture.
+  int vx, vy, vw, vh;
+  GetVideoViewport(display.clientWidth, display.clientHeight, vx, vy, vw, vh);
+  videoTexInfo.windowTexCoords[0] = 0.f;
+  videoTexInfo.windowTexCoords[1] = 0.f;
+  videoTexInfo.windowTexCoords[2] = 0.f;
+  videoTexInfo.windowTexCoords[3] = (float)vh;
+  videoTexInfo.windowTexCoords[4] = (float)vw;
+  videoTexInfo.windowTexCoords[5] = (float)vh;
+  videoTexInfo.windowTexCoords[6] = (float)vw;
+  videoTexInfo.windowTexCoords[7] = 0.f;
+
 #if defined(NUANCE_GLES)
   // Display lists went out with the compatibility profile and OpenGL ES never
   // had them. They are only still built for the no-shader fallback, which
@@ -358,15 +431,6 @@ void UpdateDisplayList()
     videoTexInfo.displayListName[2] = glGenLists(1);
     videoTexInfo.displayListName[3] = glGenLists(1);
   }
-
-  videoTexInfo.windowTexCoords[0] = 0.f;
-  videoTexInfo.windowTexCoords[1] = 0.f;
-  videoTexInfo.windowTexCoords[2] = 0.f;
-  videoTexInfo.windowTexCoords[3] = (float)display.clientHeight;
-  videoTexInfo.windowTexCoords[4] = (float)display.clientWidth;
-  videoTexInfo.windowTexCoords[5] = (float)display.clientHeight;
-  videoTexInfo.windowTexCoords[6] = (float)display.clientWidth;
-  videoTexInfo.windowTexCoords[7] = 0.f;
 
   if(channelState == (CHANNELSTATE_MAIN_ACTIVE|CHANNELSTATE_OVERLAY_ACTIVE))
   {
@@ -499,9 +563,14 @@ void IncrementVideoFieldCounter()
   }
 }
 
+// The fragment shader depends on nuonEnv.bUseCRTshader. After changing that,
+// call this and the next frame installs the right one.
 void VideoReinstallShaders()
 {
   bShadersInstalled = false;
+  // The install happens in UpdateTextureStates, which otherwise only runs
+  // when a game changes its display. Without this nothing put a program
+  // back, and the picture stayed black whichever way the option went next.
   videoTexInfo.bUpdateTextureStates = true;
 }
 
@@ -645,8 +714,9 @@ void VideoDebugState(char *out, size_t size)
 // what macOS hands out for a compatibility context - fails the map with
 // GL_INVALID_OPERATION, so the first failure switches to a plain
 // glTexSubImage2D from client memory for the rest of the session.
+// srcStride: pixels per row in pixels (the DMA-flags stride when they come straight from NUON memory)
 static void UploadChannelTexture(const GLuint pbo, const GLsizei width, const GLsizei height, const GLint bytesPerPixel,
-                                 const GLenum externalFormat, const GLenum pixelType, const void * const pixels)
+                                 const GLenum externalFormat, const GLenum pixelType, const void * const pixels, const GLsizei srcStride)
 {
   static bool bMapBufferRangeWorks = true;
 
@@ -661,7 +731,7 @@ static void UploadChannelTexture(const GLuint pbo, const GLsizei width, const GL
     GLubyte* const ptr = (GLubyte*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, size, GL_MAP_WRITE_BIT);
     if(ptr)
     {
-      memcpy(ptr, pixels, size);
+      CopyPacked(ptr, (const uint8 *)pixels, width, height, srcStride, bytesPerPixel);
       glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
       glTexSubImage2D(TEXTURE_TARGET,0,0,0,width,height,externalFormat,pixelType, nullptr);
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
@@ -673,7 +743,9 @@ static void UploadChannelTexture(const GLuint pbo, const GLsizei width, const GL
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
   }
 
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, (srcStride != width) ? srcStride : 0);
   glTexSubImage2D(TEXTURE_TARGET,0,0,0,width,height,externalFormat,pixelType, pixels);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
 // The video BIOS describes a contiguous 4:2:0 pixmap. The two chroma
@@ -848,6 +920,7 @@ void RenderSoftwareVideo(uint32 *framebuffer)
 
 static void RenderFrame(const int winwidth, const int winheight, const uint8 *dvdPixels)
 {
+  PE_RefreshDisplay();
   if(!bCanDisplayVideo)
   {
     // No rendered frame yet - so clear the back buffer to black and present so
@@ -899,6 +972,19 @@ static void RenderFrame(const int winwidth, const int winheight, const uint8 *dv
     bSetupViewport = true;
   }
 
+  if(bVideoKeep4x3)
+  {
+    // Clear the whole window (the bars), then draw into the centred 4:3 rectangle.
+    // Done every frame: resize handlers reset the viewport to the whole window.
+    int vx, vy, vw, vh;
+    GetVideoViewport(winwidth, winheight, vx, vy, vw, vh);
+    if(bUseSeparateThread) gfx_lock.lock();
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(vx, vy, vw, vh);
+    if(bUseSeparateThread) gfx_lock.unlock();
+  }
+
   if (videoTexInfo.bUpdateTextureStates)
   {
     UpdateTextureStates();
@@ -916,17 +1002,10 @@ static void RenderFrame(const int winwidth, const int winheight, const uint8 *dv
     switch(pixType)
     {
       case 0:
-        if (structMainChannel.src_width <= 0 || structMainChannel.src_height <= 0 ||
-            structMainChannel.src_width > ALLOCATED_TEXTURE_WIDTH ||
-            structMainChannel.src_height > ALLOCATED_TEXTURE_HEIGHT)
-          return;
-        for (int y=0; y<structMainChannel.src_height; ++y)
-          for (int x=0; x<structMainChannel.src_width; ++x)
-            mainChannelBuffer[y*structMainChannel.src_width+x] =
-                MpegVideoPixel(structMainChannel, uint32(x)+structMainChannel.src_xoff,
-                               uint32(y)+structMainChannel.src_yoff);
-        pMainChannelBuffer = mainChannelBuffer;
-        goto process_overlay_buffer;
+        //mpeg: converted below
+        pixWidthShift = 0;
+        pixWidth = 1;
+        break;
       case 1:
         //4 bit
         //!! not supported
@@ -966,12 +1045,75 @@ static void RenderFrame(const int winwidth, const int winheight, const uint8 *dv
         break;
     }
 
+    const uint32 mainStride = ChannelStride(structMainChannel);
     const uint8* ptrNuonFrameBuffer = dvdPixels ? dvdPixels :
-      (uint8 *)(nuonEnv.GetPointerToSystemMemory((uint32)structMainChannel.base + (((structMainChannel.src_yoff * structMainChannel.src_width) + structMainChannel.src_xoff) << pixWidthShift)));
+      (uint8 *)(nuonEnv.GetPointerToSystemMemory((uint32)structMainChannel.base + (((structMainChannel.src_yoff * mainStride) + structMainChannel.src_xoff) << pixWidthShift)));
 
     pMainChannelBuffer = ptrNuonFrameBuffer;
     if (pixType == 4 || pixType == 2) // pixel shader does the color conversion?
     {
+      goto process_overlay_buffer;
+    }
+
+    if (pixType == 0)
+    {
+      //MPEG frame buffer: the luma map is followed by a map of interleaved Cr,Cb pairs
+      //with one pair per 2x2 luma pixels (4:2:0). The whole frame buffer is the source.
+      const uint32 w = (structMainChannel.src_width < ALLOCATED_TEXTURE_WIDTH) ? structMainChannel.src_width : ALLOCATED_TEXTURE_WIDTH;
+      const uint32 h = (structMainChannel.src_height < ALLOCATED_TEXTURE_HEIGHT) ? structMainChannel.src_height : ALLOCATED_TEXTURE_HEIGHT;
+      const PresentationColumns& columns = presentationColumns;
+      const uint32 stride = columns.stride ? columns.stride : structMainChannel.src_width;
+      const uint8* const luma = (const uint8*)nuonEnv.GetPointerToSystemMemory((uint32)structMainChannel.base);
+      const uint32 frameHeight = presentationFrameHeight ? presentationFrameHeight : structMainChannel.src_height;
+      const uint8* const chroma = presentationChroma ? (const uint8*)nuonEnv.GetPointerToSystemMemory(presentationChroma) : luma + stride * frameHeight;
+      const bool interlaced = (structMainChannel.dmaflags & 1) != 0;
+      const uint32 top = presentationShownHeight ? presentationTop : 0;
+      const uint32 shown = presentationShownHeight ? presentationShownHeight : h;
+      uint32* ptrMainDisplayBuffer = mainChannelBuffer;
+
+      for(uint32 line = 0; line < h; line++)
+      {
+        //letterbox: black outside the lines the frame shows in, the frame scaled to them
+        if(line < top || line >= top + shown)
+        {
+          for(uint32 col = 0; col < w; col++)
+            *ptrMainDisplayBuffer++ = (0xFFu << 24) | (0x80u << 16) | (0x80u << 8) | 0x10u;
+          continue;
+        }
+        uint32 row = (line - top) * frameHeight / shown;
+        //keep the field of the display line
+        if(interlaced && ((row ^ line) & 1))
+          row = (row + 1 < frameHeight) ? (row + 1) : (row - 1);
+        //interlaced source: take the chroma line from the same field
+        const uint32 crow = interlaced ? (((row >> 2) << 1) | (row & 1)) : (row >> 1);
+        const uint8* const pY = luma + row * stride;
+        const uint8* const pC = chroma + crow * stride;
+        if(columns.shownWidth)
+        {
+          //the frame's columns left to left + shownWidth - 1 scaled across the display from x
+          const uint32 end = columns.left + columns.shownWidth;
+          for(uint32 col = 0; col < w; col++)
+          {
+            const int32 shown = (int32)col - columns.x;
+            const uint32 src = columns.left + (uint32)(((uint64)(shown < 0 ? 0 : shown) * columns.step) / PRESENTATION_STEP_ONE);
+            if(shown < 0 || src >= end || src >= stride)
+            {
+              *ptrMainDisplayBuffer++ = (0xFFu << 24) | (0x80u << 16) | (0x80u << 8) | 0x10u;
+              continue;
+            }
+            *ptrMainDisplayBuffer++ = (0xFFu << 24) | ((uint32)pC[src | 1U] << 16) | ((uint32)pC[src & ~1U] << 8) | (uint32)pY[src];
+          }
+          continue;
+        }
+        for(uint32 col = 0; col < w; col++)
+        {
+          const uint8 Y  = pY[col];
+          const uint8 CR = pC[col & ~1U];
+          const uint8 CB = pC[col | 1U];
+          //Alpha for main channel is opaque
+          *ptrMainDisplayBuffer++ = (0xFFu << 24) | ((uint32)CB << 16) | ((uint32)CR << 8) | (uint32)Y;
+        }
+      }
       goto process_overlay_buffer;
     }
 
@@ -1007,6 +1149,7 @@ static void RenderFrame(const int winwidth, const int winheight, const uint8 *dv
         ptrNuonFrameBuffer += pixWidth;
         ptrMainDisplayBuffer++; //Always RGBA 32 bit
       }
+      ptrNuonFrameBuffer += (mainStride - maxCol) * pixWidth; // rest of the row (DMA-flags stride)
     }
   }
 
@@ -1073,10 +1216,12 @@ process_overlay_buffer:
     }
 
     const uint8* ptrNuonFrameBuffer;
-    if(pixType != 1)
+    if(presentationOverlayPixels)
+      ptrNuonFrameBuffer = presentationOverlayPixels;
+    else if(pixType != 1)
     {
       ptrNuonFrameBuffer =
-        (uint8 *)(nuonEnv.GetPointerToSystemMemory((uint32)structOverlayChannel.base + (((structOverlayChannel.src_yoff * structOverlayChannel.src_width) + structOverlayChannel.src_xoff) << pixWidthShift)));
+        (uint8 *)(nuonEnv.GetPointerToSystemMemory((uint32)structOverlayChannel.base + (((structOverlayChannel.src_yoff * ChannelStride(structOverlayChannel)) + structOverlayChannel.src_xoff) << pixWidthShift)));
     }
     else
     {
@@ -1159,10 +1304,11 @@ process_overlay_buffer:
         }
 
         uint32 pixel = ((uint32)CB << 16) | ((uint32)CR << 8) | (uint32)Y;
-        //Color (0,0,0) is always transparent per Nuon architecture document
+        //Color (0,0,0) is always transparent per Nuon architecture document. The pixel shader
+        //takes alpha as the Nuon does (transparency), the fixed function blend as opacity.
         if(pixel)
         {
-          pixel |= uint32(A) << 24;
+          pixel |= (bShadersInstalled ? (uint32)A : (0xFFu - (uint32)A)) << 24;
         }
 
         *ptrMainDisplayBuffer = pixel;
@@ -1174,7 +1320,7 @@ process_overlay_buffer:
           //Color (0,0,0) is always transparent per Nuon architecture document
           if(pixel)
           {
-            pixel |= uint32(A2) << 24;
+            pixel |= (bShadersInstalled ? (uint32)A2 : (0xFFu - (uint32)A2)) << 24;
           }
 
           *ptrMainDisplayBuffer = pixel;
@@ -1183,6 +1329,8 @@ process_overlay_buffer:
 
         ptrNuonFrameBuffer += pixWidth;
       }
+      if(pixType != 1)
+        ptrNuonFrameBuffer += (ChannelStride(structOverlayChannel) - maxCol) * pixWidth; // DMA-flags stride
     }
   }
 
@@ -1207,9 +1355,8 @@ render_main_buffer:
                    0, mainExternalTextureFormat, mainPixelType, nullptr);
       bMainTexturePixType = pixType;
     }
-    // NUON rows are packed to the channel width, which can be smaller than the GL texture.
-    UploadChannelTexture(videoTexInfo.mainTexPBO, structMainChannel.src_width, structMainChannel.src_height,
-                         mainInternalTextureBPC, mainExternalTextureFormat, mainPixelType, mainPixels);
+    UploadChannelTexture(videoTexInfo.mainTexPBO, structMainChannel.src_width, structMainChannel.src_height, mainInternalTextureBPC, mainExternalTextureFormat, mainPixelType, mainPixels,
+      (mainPixels == pMainChannelBuffer) ? (GLsizei)ChannelStride(structMainChannel) : structMainChannel.src_width); // direct from NUON memory: honour the DMA-flags stride
 
     if(bUseSeparateThread) gfx_lock.unlock();
   }
@@ -1234,8 +1381,8 @@ render_main_buffer:
                    0, osdExternalTextureFormat, osdPixelType, nullptr);
       bOverlayTexturePixType = pixType;
     }
-    UploadChannelTexture(videoTexInfo.osdTexPBO, structOverlayChannel.src_width, structOverlayChannel.src_height,
-                         osdInternalTextureBPC, osdExternalTextureFormat, osdPixelType, osdPixels);
+    UploadChannelTexture(videoTexInfo.osdTexPBO, structOverlayChannel.src_width, structOverlayChannel.src_height, osdInternalTextureBPC, osdExternalTextureFormat, osdPixelType, osdPixels,
+      (osdPixels == pOverlayChannelBuffer) ? (GLsizei)ChannelStride(structOverlayChannel) : structOverlayChannel.src_width);
 
     if(bUseSeparateThread) gfx_lock.unlock();
   }
@@ -1346,7 +1493,7 @@ void UpdateBufferLengths()
   {
     nuonEnv.mainChannelLowerLimit = structMainChannel.base;
     assert(((structMainChannel.dmaflags >> 4) & 0x7) < 7);
-    nuonEnv.mainChannelUpperLimit = nuonEnv.mainChannelLowerLimit + (structMainChannel.src_width * structMainChannel.src_height * pixTypeToPixWidth[(structMainChannel.dmaflags >> 4) & 0x7]) - 1;
+    nuonEnv.mainChannelUpperLimit = nuonEnv.mainChannelLowerLimit + (ChannelStride(structMainChannel) * structMainChannel.src_height * pixTypeToPixWidth[(structMainChannel.dmaflags >> 4) & 0x7]) - 1;
   }
   else
   {
@@ -1358,7 +1505,7 @@ void UpdateBufferLengths()
   {
     nuonEnv.overlayChannelLowerLimit = structOverlayChannel.base;
     assert(((structOverlayChannel.dmaflags >> 4) & 0x7) < 7);
-    nuonEnv.overlayChannelUpperLimit = nuonEnv.overlayChannelLowerLimit + (structOverlayChannel.src_width * structOverlayChannel.src_height * pixTypeToPixWidth[(structOverlayChannel.dmaflags >> 4) & 0x7]) - 1;
+    nuonEnv.overlayChannelUpperLimit = nuonEnv.overlayChannelLowerLimit + (ChannelStride(structOverlayChannel) * structOverlayChannel.src_height * pixTypeToPixWidth[(structOverlayChannel.dmaflags >> 4) & 0x7]) - 1;
   }
   else
   {
@@ -1398,8 +1545,123 @@ void VidQueryConfig(MPE &mpe)
   mpe.regs[0] = VIDEO_MODE;
 }
 
+static bool bPresentation = false;
+static VidChannel presentationMainChannel;
+static VidChannel presentationOverlayChannel;
+static bool bPresentationMainChannelActive;
+static bool bPresentationOverlayChannelActive;
+static uint32 presentationChannelState;
+
+static void SetChannelsChanged(const bool bLayout)
+{
+  mainChannelScaleX = structMainChannel.src_width ? (float)((double)structMainChannel.dest_width/(double)structMainChannel.src_width) : 1.0f;
+  mainChannelScaleY = structMainChannel.src_height ? (float)((double)structMainChannel.dest_height/(double)structMainChannel.src_height) : 1.0f;
+  UpdateBufferLengths();
+  if(bLayout || (channelState != channelStatePrev))
+  {
+    videoTexInfo.bUpdateDisplayList = true;
+    videoTexInfo.bUpdateTextureStates = true;
+  }
+}
+
+void VidShowPresentationFrame(const uint32 base, const uint32 width, const uint32 height, const bool bInterlaced,
+                              const uint32 chroma, const uint32 frameHeight, const uint32 top, const uint32 shownHeight,
+                              const PresentationColumns& columns)
+{
+  presentationColumns = columns;
+  presentationChroma = chroma;
+  presentationFrameHeight = frameHeight;
+  presentationTop = top;
+  presentationShownHeight = shownHeight;
+
+  if(!bPresentation)
+  {
+    presentationMainChannel = structMainChannel;
+    presentationOverlayChannel = structOverlayChannel;
+    bPresentationMainChannelActive = bMainChannelActive;
+    bPresentationOverlayChannelActive = bOverlayChannelActive;
+    presentationChannelState = channelState;
+    bPresentation = true;
+  }
+
+  const bool bActive = (base != 0);
+  VidChannel channel;
+  memset(&channel, 0, sizeof(channel));
+  channel.dmaflags = bInterlaced ? 1 : 0;
+  channel.base = (int32)base;
+  channel.dest_width = structMainDisplay.dispwidth;
+  channel.dest_height = structMainDisplay.dispheight;
+  channel.src_width = (int32)width;
+  channel.src_height = (int32)height;
+
+  const bool bLayout = (bMainChannelActive != bActive) ||
+    (bActive && ((channel.dmaflags != structMainChannel.dmaflags) || (memcmp(&channel.dest_xoff, &structMainChannel.dest_xoff, 8*sizeof(int32) + 4*sizeof(uint8)) != 0)));
+  if(!bLayout && (!bActive || (channel.base == structMainChannel.base)))
+    return;
+
+  if(bActive)
+  {
+    structMainChannelPrev = structMainChannel;
+    structMainChannel = channel;
+  }
+  bMainChannelActive = bActive;
+  channelStatePrev = channelState;
+  channelState = (channelState & CHANNELSTATE_OVERLAY_ACTIVE) | (bActive ? CHANNELSTATE_MAIN_ACTIVE : 0);
+  SetChannelsChanged(bLayout);
+}
+
+void VidShowPresentationOverlay(const uint32 base, const uint32 width, const uint32 height, const uint32 pixType, const uint32* const pixels)
+{
+  presentationOverlayPixels = (const uint8*)pixels;
+  const bool bActive = (base != 0) || pixels;
+  VidChannel channel;
+  memset(&channel, 0, sizeof(channel));
+  channel.dmaflags = (int32)(pixType << 4);
+  channel.base = (int32)base;
+  channel.dest_width = structMainDisplay.dispwidth;
+  channel.dest_height = structMainDisplay.dispheight;
+  channel.src_width = (int32)width;
+  channel.src_height = (int32)height;
+
+  const bool bLayout = (bOverlayChannelActive != bActive) ||
+    (bActive && ((channel.dmaflags != structOverlayChannel.dmaflags) || (memcmp(&channel.dest_xoff, &structOverlayChannel.dest_xoff, 8*sizeof(int32) + 4*sizeof(uint8)) != 0)));
+  if(!bLayout && (!bActive || (channel.base == structOverlayChannel.base)))
+    return;
+
+  if(bActive)
+  {
+    structOverlayChannelPrev = structOverlayChannel;
+    structOverlayChannel = channel;
+  }
+  bOverlayChannelActive = bActive;
+  channelStatePrev = channelState;
+  channelState = (channelState & CHANNELSTATE_MAIN_ACTIVE) | (bActive ? CHANNELSTATE_OVERLAY_ACTIVE : 0);
+  SetChannelsChanged(bLayout);
+}
+
+void VidEndPresentation()
+{
+  if(!bPresentation)
+    return;
+  bPresentation = false;
+  presentationOverlayPixels = nullptr;
+
+  structMainChannelPrev = structMainChannel;
+  structMainChannel = presentationMainChannel;
+  structOverlayChannel = presentationOverlayChannel;
+  bMainChannelActive = bPresentationMainChannelActive;
+  bOverlayChannelActive = bPresentationOverlayChannelActive;
+  channelStatePrev = channelState;
+  channelState = presentationChannelState;
+  SetChannelsChanged(true);
+}
+
 void VidConfig(MPE &mpe)
 {
+  //the program sets up the display itself: a presentation that drove it has no state to restore
+  bPresentation = false;
+  presentationOverlayPixels = nullptr;
+
   const uint32 display_addr = mpe.regs[0];
   const uint32 main = mpe.regs[1];
   const uint32 osd = mpe.regs[2];
@@ -1521,7 +1783,7 @@ void VidConfig(MPE &mpe)
       //The specified base address always points to the start of the first color buffer/map.  The pixel type
       //determines which map is to be displayed.  The proper byte offset from the start of the first map can be
       //computed using (map * src_width * src_height * bytes_per_pixel) where bytes_per_pixel is always two.
-      structMainChannel.base = structMainChannel.base + (map * structMainChannel.src_width * structMainChannel.src_height * 2);
+      structMainChannel.base = structMainChannel.base + (map * ChannelStride(structMainChannel) * structMainChannel.src_height * 2);
       //change the pixel type to 16-bit, no-Z
       structMainChannel.dmaflags = (structMainChannel.dmaflags & 0xFFFFFF0FU) | (0x02 << 4);
 
@@ -1600,7 +1862,7 @@ void VidConfig(MPE &mpe)
       //The specified base address always points to the start of the first color buffer/map.  The pixel type
       //determines which map is to be displayed.  The proper byte offset from the start of the first map can be
       //computed using (map * src_width * src_height * bytes_per_pixel) where bytes_per_pixel is always two.
-      structOverlayChannel.base = structOverlayChannel.base + (map * structOverlayChannel.src_width * structOverlayChannel.src_height * 2);
+      structOverlayChannel.base = structOverlayChannel.base + (map * ChannelStride(structOverlayChannel) * structOverlayChannel.src_height * 2);
       //change the pixel type to 16-bit, no-Z
       structOverlayChannel.dmaflags = (structOverlayChannel.dmaflags & 0xFFFFFF0FU) | (0x02 << 4);
 
@@ -1745,7 +2007,7 @@ void VidSetup(MPE &mpe)
     //The specified base address always points to the start of the first color buffer/map.  The pixel type
     //determines which map is to be displayed.  The proper byte offset from the start of the first map can be
     //computed using (map * src_width * src_height * bytes_per_pixel) where bytes_per_pixel is always two.
-    structMainChannel.base = structMainChannel.base + (map * structMainChannel.src_width * structMainChannel.src_height * 2);
+    structMainChannel.base = structMainChannel.base + (map * ChannelStride(structMainChannel) * structMainChannel.src_height * 2);
     //change the pixel type to 16-bit, no-Z
     structMainChannel.dmaflags = (structMainChannel.dmaflags & 0xFFFFFF0FU) | (0x02U << 4);
      //It is safe to specify a pixel type of 12 or 15 but this will display Z-data and look really funky.
@@ -1964,7 +2226,7 @@ void VidChangeBase(MPE &mpe)
           //The specified base address always points to the start of the first color buffer/map.  The pixel type
           //determines which map is to be displayed.  The proper byte offset from the start of the first map can be
           //computed using (map * src_width * src_height * bytes_per_pixel) where bytes_per_pixel is always two.
-          structMainChannel.base = structMainChannel.base + (map * structMainChannel.src_width * structMainChannel.src_height * 2);
+          structMainChannel.base = structMainChannel.base + (map * ChannelStride(structMainChannel) * structMainChannel.src_height * 2);
           //change the pixel type to 16-bit, no-Z
           structMainChannel.dmaflags = (structMainChannel.dmaflags & 0xFFFFFF0FU) | (0x02U << 4);
 
@@ -1998,7 +2260,7 @@ void VidChangeBase(MPE &mpe)
           //The specified base address always points to the start of the first color buffer/map.  The pixel type
           //determines which map is to be displayed.  The proper byte offset from the start of the first map can be
           //computed using (map * src_width * src_height * bytes_per_pixel) where bytes_per_pixel is always two.
-          structOverlayChannel.base = structOverlayChannel.base + (map * structOverlayChannel.src_width * structOverlayChannel.src_height * 2);
+          structOverlayChannel.base = structOverlayChannel.base + (map * ChannelStride(structOverlayChannel) * structOverlayChannel.src_height * 2);
           //change the pixel type to 16-bit, no-Z
           structOverlayChannel.dmaflags = (structOverlayChannel.dmaflags & 0xFFFFFF0FU) | (0x02U << 4);
 
@@ -2145,7 +2407,11 @@ void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width
   ShowPresentationOverlay(overlay || bOverlayChannelActive);
 }
 #endif
-
+// For a frontend that loads one game after another in the same process: the
+// display goes back to how it is before a game has set anything up. Without
+// this the new game's first frames were drawn with the last game's video
+// settings, over memory that was being cleared and loaded - a flash of
+// garbage (magenta, on the tablet it was seen on) before the real picture.
 void VideoReset()
 {
   playerChromaBase = 0;

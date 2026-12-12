@@ -5,6 +5,7 @@
 
 // Bit shifter shared by the VLD DMA channels on MPE1 and the BDU on MPE2.
 class MPE;
+bool UseBiosBitstream();
 void BduReset();
 void BduRefreshFlags(MPE& consumer);
 void BduMotionDma(uint32 flags, uint32 base, uint32 x, uint32 y);

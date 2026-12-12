@@ -34,7 +34,7 @@ class MPE;
 #define ENABLE_AUDIO_DMA (0x0001U)
 #define ENABLE_WRAP_INT	(0x0100U)
 #define ENABLE_HALF_INT	(0x0200U)
-// libSYNTH uses sample interrupts rather than alternating half/wrap interrupts.
+// Interrupt on each audio DMA fetch (8 stereo samples), used by libSYNTH (see NuonEnvironment::PumpSampleAudio):
 #define ENABLE_SAMP_INT	(0x0400U)
 #define ENABLE_DMA_SKIP	(0x0800U)
 #define ENABLE_DMA_STALL (0x1000U)

@@ -58,6 +58,11 @@ set_property(TARGET miniaudio_impl PROPERTY POSITION_INDEPENDENT_CODE ON)
 # path share — turning on miniz's archive APIs replaces the older inline
 # external/miniz copy we used to ship.
 set(MINIZ_ARCHIVE_APIS ON CACHE BOOL "" FORCE)
+# nuance-cli (option below) writes its screenshots with miniz's PNG encoder, which needs the deflate API
+option(NUANCE_BUILD_CLI "Also build nuance-cli, the headless test runner (Linux)" OFF)
+if(NUANCE_BUILD_CLI)
+    set(MINIZ_DEFLATE_APIS ON CACHE BOOL "" FORCE)
+endif()
 set(MINIZ_STDIO        ON CACHE BOOL "" FORCE)
 set(WITH_LZMA_ASM      OFF CACHE BOOL "" FORCE)  # avoid MASM/arm64 asm path
 set(BUILD_SHARED_LIBS  OFF CACHE BOOL "" FORCE)
@@ -100,6 +105,7 @@ check_cxx_source_compiles("
 int main() { return 0; }" NUANCE_TARGET_AARCH64)
 if(NUANCE_TARGET_AARCH64 AND NOT NUANCE_APPLE_MOBILE)
     option(NUANCE_ARM64_JIT "Build the Arm64 JIT backend" ON)
+    option(NUANCE_PERF_COUNTERS "Build in the speed-measurement counters (docs/speed-stage0-results.md)" OFF)
 else()
     set(NUANCE_ARM64_JIT OFF)
 endif()
@@ -156,7 +162,9 @@ endif()
 set(NUANCE_SOURCES
     src/archive.cpp
     src/audio.cpp
+    src/liveaudio.cpp
     src/bdma_type12.cpp
+    src/bdma_type6.cpp
     src/bdma_type5.cpp
     src/bdma_type8.cpp
     src/bdma_type9.cpp
@@ -194,9 +202,11 @@ set(NUANCE_SOURCES
     src/memory.cpp
     src/MemoryManager.cpp
     src/mpe.cpp
+    src/mpe_rom.cpp
     src/BduBitstream.cpp
     src/MPEControlRegisters.cpp
     src/mpe_alloc.cpp
+    src/mpeg_hw.cpp
     src/nativecodecache.cpp
     $<IF:$<PLATFORM_ID:Windows>,src/NuanceMain.cpp,src/NuanceMain_linux.cpp>
     src/NuonEnvironment.cpp
@@ -205,7 +215,10 @@ set(NUANCE_SOURCES
     src/OverlayManager.cpp
     src/PageMap.cpp
     src/PatchManager.cpp
+    src/hal_n501.cpp
+    src/pe_loader.cpp
     src/PerformanceTimer.cpp
+    src/player_rom.cpp
     src/PresentationEngine.cpp
     src/PrintALU.cpp
     src/PrintECU.cpp
@@ -310,6 +323,7 @@ target_compile_definitions(${NUANCE_TARGET} PRIVATE
     _LARGEFILE64_SOURCE
     $<$<BOOL:${NUANCE_X86_64}>:USE_ASMJIT>
     $<$<BOOL:${NUANCE_ARM64_JIT}>:USE_A64_JIT>
+    $<$<BOOL:${NUANCE_PERF_COUNTERS}>:NUANCE_PERF_COUNTERS=1>
     # Tells the sources they are building against OpenGL ES: no loader, no
     # fixed-function matrix stack, and a GLES2 hardware context to ask for.
     $<$<BOOL:${NUANCE_GLES}>:NUANCE_GLES>
@@ -464,3 +478,42 @@ endif()
 
 get_target_property(MY_COMPILE_OPTIONS ${NUANCE_TARGET} COMPILE_OPTIONS)
 message(STATUS "Compile options: ${MY_COMPILE_OPTIONS}")
+
+# nuance-cli: the headless runner for automated tests (see README.md, "Headless runner"). It
+# builds the same core as the other two targets, runs it with deterministic
+# timing and draws screenshots through an EGL context without any window, so
+# it needs no SDL2, X11 or audio device. Like the libretro core it owns audio
+# and logging itself, hence LIBRETRO. Linux only for now.
+if(NUANCE_BUILD_CLI AND NOT WIN32 AND NOT NUANCE_GLES)
+    find_package(OpenGL REQUIRED COMPONENTS OpenGL EGL)
+
+    # GLEW resolves entry points through EGL here rather than GLX
+    add_library(glew_egl STATIC external/glew.c)
+    target_include_directories(glew_egl PUBLIC external/glew-2.3.1/include)
+    target_compile_definitions(glew_egl PUBLIC GLEW_STATIC GLEW_NO_GLU GLEW_EGL)
+    target_link_libraries(glew_egl PUBLIC OpenGL::OpenGL OpenGL::EGL)
+
+    set(NUANCE_CLI_SOURCES ${NUANCE_SOURCES})
+    list(FILTER NUANCE_CLI_SOURCES EXCLUDE REGEX "NuanceMain|GLWindow|InputManager|NuanceUI|imgui_impl")
+    add_executable(nuance-cli ${NUANCE_CLI_SOURCES} src/nuance_cli.cpp)
+
+    # Same include paths, defines and flags as the main target
+    foreach(prop INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
+        get_target_property(value ${NUANCE_TARGET} ${prop})
+        if(value)
+            set_target_properties(nuance-cli PROPERTIES ${prop} "${value}")
+        endif()
+    endforeach()
+    target_include_directories(nuance-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/compat)
+    target_compile_definitions(nuance-cli PRIVATE LIBRETRO)
+
+    target_link_libraries(nuance-cli PRIVATE
+        glew_egl
+        chdr-static
+        miniz
+        $<$<BOOL:${NUANCE_X86_64}>:asmjit_static>
+        pthread
+        dl
+        m
+    )
+endif()

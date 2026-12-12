@@ -283,6 +283,41 @@ void MPEStop(MPE &mpe)
   }
 }
 
+// int MemLoadCoff(int mpe, void *coffbase, int flags, void *extra)
+// Loads a COFF image from memory and returns its entry point, or 0 on failure.
+void MemLoadCoff(MPE &mpe)
+{
+  const uint32 which = mpe.regs[0];
+  const uint32 coffbase = mpe.regs[1];
+  const uint32 flags = mpe.regs[2];
+  constexpr uint32 LOADFLAGS_RUN = 0x01;
+
+  uint32 entryPoint = 0;
+  if(which < 4)
+    entryPoint = nuonEnv.mpe[which].LoadCoffImage(coffbase);
+
+  if(entryPoint && (flags & LOADFLAGS_RUN))
+  {
+    //start the target MPE at the entry point and stop the calling MPE
+    if(which == mpe.mpeIndex)
+    {
+      //the BIOS call returns to rz
+      mpe.rz = entryPoint;
+    }
+    else
+    {
+      MPE &target = nuonEnv.mpe[which];
+      target.ecuSkipCounter = 0;
+      target.pcexec = entryPoint;
+      target.Go();
+      mpe.Halt();
+      nuonEnv.bProcessorStartStopChange = true;
+    }
+  }
+
+  mpe.regs[0] = entryPoint;
+}
+
 void MPELoad(MPE &mpe)
 {
   const uint32 which = mpe.regs[0];
@@ -330,9 +365,10 @@ void MPEReadRegister(MPE &mpe)
     //on the target processor (this will always be the case when a single
     //thread handles emulation of all four processors)
 
-    nuonEnv.mpe[which].SaveRegisters();
+    MPE &target = nuonEnv.mpe[which];
+    target.SaveRegisters();
 
-    mpe.regs[0] = nuonEnv.mpe[which].ReadControlRegister(mpeaddr - MPE_CTRL_BASE, mpe.reg_union);
+    mpe.regs[0] = target.ReadControlRegister(mpeaddr - MPE_CTRL_BASE, target.reg_union);
   }
 }
 

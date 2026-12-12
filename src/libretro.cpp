@@ -63,6 +63,8 @@
 #include "archive.h"
 #include "iso9660.h"
 #include "DiscBios.h"
+#include "player_rom.h"
+#include "pe_loader.h"
 #include "coff.h"
 #include "NativeCodeCache.h"
 #include "miniz.h"
@@ -144,6 +146,7 @@ static retro_hw_render_callback hw_render;
 
 static bool gl_initialized = false;
 static bool game_loaded = false;
+static bool samsungFastSelectedAtLoad = false;
 static std::string frontendContentPath;
 static std::vector<uint8> n501Flash;
 static AriesAudioDma playerAudio;
@@ -352,6 +355,7 @@ static void context_destroy(void)
 }
 
 extern unsigned perfVidSyncTotal;       // video.cpp: game frames drawn
+extern "C" __attribute__((visibility("default"))) unsigned nuance_game_frame_count(void) { return perfVidSyncTotal; }
 enum { CONTROL_DPAD, CONTROL_STICK, CONTROL_NUON_ANALOG };
 static int controlMode = CONTROL_DPAD;
 static float spinnerSensitivity = 1.0f; // 1 = full stick is the fastest the game moves the claw
@@ -646,6 +650,8 @@ static const char* CoreOption(const char* key, const char* fallback)
 
 static void ApplyInputOptions()
 {
+    extern bool nuonControllerAnnounceAtBoot;
+    nuonControllerAnnounceAtBoot = strcmp(CoreOption("nuance_skip_controller_message", "disabled"), "enabled") != 0;
     const char* value = CoreOption("nuance_controller", "d-pad only");
     const int wanted = (!strcmp(value, "analog stick") || !strcmp(value, "spinner")) ? CONTROL_STICK
         : (!strncmp(value, "NUON analog", 11) ? CONTROL_NUON_ANALOG : CONTROL_DPAD);
@@ -737,6 +743,18 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
 #define NUANCE_CORE_CPU_OPTION
 #endif
 
+static bool startModeVisible;
+static bool startModeVisibilityKnown;
+static bool UpdateStartModeVisibility()
+{
+    retro_core_option_display display{"nuance_start_mode", !strcmp(CoreOption("nuance_bios", "nuance"), "n501")};
+    if (startModeVisibilityKnown && display.visible == startModeVisible) return false;
+    if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
+    startModeVisibilityKnown = true;
+    startModeVisible = display.visible;
+    return true;
+}
+
 static void RegisterCoreOptions(retro_environment_t cb)
 {
     static retro_core_option_v2_category categories[] = {
@@ -747,9 +765,12 @@ static void RegisterCoreOptions(retro_environment_t cb)
     };
     static retro_core_option_v2_definition options[] = {
         { "nuance_bios", "BIOS (Restart)", nullptr,
-          "Select the firmware used at the next restart. Samsung DVD-N501 currently boots to early board initialization.",
+          "Select the firmware used at the next restart.",
           nullptr, "system",
           {{ "nuance", "Nuance BIOS" }, { "n501", "Samsung DVD-N501" }}, "nuance" },
+        { "nuance_start_mode", "Start Mode", nullptr,
+          "Fast starts the Samsung player application directly. Full starts the board from reset. Restart to apply.",
+          nullptr, "system", {{ "fast", "Fast" }, { "full", "Full" }}, "fast" },
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content)", nullptr,
           "Select how the NUON processors execute code. Automatic uses the configured engine. Reload content to apply.",
@@ -790,6 +811,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
           "Use the D-pad, emulate a spinner with the left stick or mouse, or use the native NUON analog axes.", nullptr, "input",
           {{ "d-pad only", "D-Pad" }, { "analog stick", "Spinner (Stick or Mouse)" },
            { "NUON analog stick (not for Tempest 3000)", "NUON Analog Stick" }}, "d-pad only" },
+        { "nuance_skip_controller_message", "Skip Controller Change Message", nullptr,
+          "Report connected controllers as already present at boot. Takes effect at the next boot.",
+          nullptr, "input", {{ "disabled", "Disabled" }, { "enabled", "Enabled" }}, "disabled" },
         { "nuance_spinner_sensitivity", "Spinner Sensitivity", nullptr,
           "Adjust spinner movement from the analog stick and mouse.", nullptr, "input",
           {{ "100%" }, { "10%" }, { "20%" }, { "30%" }, { "40%" }, { "50%" }, { "60%" }, { "70%" },
@@ -812,12 +836,14 @@ static void RegisterCoreOptions(retro_environment_t cb)
 
     static retro_variable legacy[] = {
         { "nuance_bios", "BIOS (Restart); nuance|n501" },
+        { "nuance_start_mode", "Start Mode; fast|full" },
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
 #endif
         { "nuance_renderer", "Renderer (Reload Content); auto|opengl|software" },
         { "nuance_scanlines", "CRT Filter; config file|enabled|disabled" },
         { "nuance_controller", "Controller Profile Type; d-pad only|analog stick|NUON analog stick (not for Tempest 3000)" },
+        { "nuance_skip_controller_message", "Skip Controller Change Message; disabled|enabled" },
         { "nuance_spinner_sensitivity", "Spinner Sensitivity; 100%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|200%|300%|400%" },
         { "nuance_spinner_inertia", "Spinner Inertia; 100%|0%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|175%|200%" },
         { "nuance_spinner_invert", "Spinner Direction; normal|reversed" },
@@ -842,7 +868,11 @@ void retro_set_environment(retro_environment_t cb)
         log_cb = logging.log;
     bool no_game = true;
     cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &no_game);
+    startModeVisibilityKnown = false;
     RegisterCoreOptions(cb);
+    retro_core_options_update_display_callback updateDisplay{UpdateStartModeVisibility};
+    cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK, &updateDisplay);
+    UpdateStartModeVisibility();
 
     static const retro_controller_description gamepad[] = {{"NUON Gamepad", RETRO_DEVICE_JOYPAD}};
     static const retro_controller_info ports[] = {{gamepad, 1}, {gamepad, 1}, {nullptr, 0}};
@@ -1048,6 +1078,18 @@ static void UnloadContent(bool releaseRenderer);
 static bool SamsungBiosSelected()
 {
     return !strcmp(CoreOption("nuance_bios", "nuance"), "n501");
+}
+
+static bool FastStartSelected()
+{
+    return SamsungBiosSelected() && !strcmp(CoreOption("nuance_start_mode", "fast"), "fast");
+}
+
+static std::string SamsungFlashPath()
+{
+    const char* system = nullptr;
+    environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system);
+    return system && *system ? std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic11" : std::string();
 }
 
 static void FirmwareNotice(const char *text)
@@ -1375,7 +1417,7 @@ void retro_reset(void)
         return;
 
     const bool runningSamsung = !n501Flash.empty();
-    if (SamsungBiosSelected() != runningSamsung) {
+    if (samsungFastSelectedAtLoad || FastStartSelected() || SamsungBiosSelected() != runningSamsung) {
         if (LoadContent(frontendContentPath, true)) {
             retro_system_av_info av{};
             retro_get_system_av_info(&av);
@@ -1500,9 +1542,13 @@ static bool SelectVideoRenderer()
 static bool LoadContent(std::string path, bool restarting)
 {
     std::vector<uint8> flash;
-    if (SamsungBiosSelected()) {
+    const bool fastStart = FastStartSelected();
+    if (SamsungBiosSelected() && !fastStart) {
         if (!ReadSamsungFlash(flash)) return false;
-    } else if (path.empty()) {
+    } else if (fastStart && !PlayerROM_IsImage(SamsungFlashPath().c_str())) {
+        FirmwareNotice("Samsung DVD-N501 requires a valid NIC11 firmware image.");
+        return false;
+    } else if (!fastStart && path.empty()) {
         FirmwareNotice("Nuance BIOS requires a game. Load content to start.");
         return false;
     }
@@ -1514,6 +1560,8 @@ static bool LoadContent(std::string path, bool restarting)
 
     if (restarting) UnloadContent(false);
     frontendContentPath = path;
+    samsungFastSelectedAtLoad = fastStart;
+    nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();
     log_printf("libretro: loading %s\n", path.c_str()); fflush(stderr);
     if (!restarting && !SelectVideoRenderer())
         return false;
@@ -1537,7 +1585,17 @@ static bool LoadContent(std::string path, bool restarting)
     }
     // Find game file
     log_printf("libretro: ResolveGameFile(%s)...\n", path.c_str()); fflush(stderr);
-    std::string gamePath = ResolveGameFile(path.c_str());
+    std::string gamePath;
+    if (path.empty()) {
+        PlayerROM_SetDisc({});
+        gamePath = SamsungFlashPath();
+    } else {
+        gamePath = ResolveGameFile(path.c_str());
+        if (fastStart && !gamePath.empty() && !g_ISOPath.empty()) {
+            PlayerROM_SetDisc(g_ISOPath);
+            gamePath = SamsungFlashPath();
+        }
+    }
     log_printf("libretro: ResolveGameFile returned: '%s'\n", gamePath.c_str()); fflush(stderr);
     if (gamePath.empty()) {
         log_printf("libretro: cannot find NUON game in %s\n", path.c_str());
@@ -1617,7 +1675,7 @@ static bool LoadContent(std::string path, bool restarting)
     ApplyInputOptions();
     const char* saveDir = nullptr;
     environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saveDir);
-    std::string contentName = path.c_str();
+    std::string contentName = path.empty() ? "Samsung DVD-N501" : path;
     const size_t slash = contentName.find_last_of("/\\");
     if (slash != std::string::npos) contentName.erase(0, slash + 1);
     const size_t dot = contentName.find_last_of('.');
@@ -1626,7 +1684,7 @@ static bool LoadContent(std::string path, bool restarting)
     const std::string legacyFlash = std::string(getcwd(workingDir, sizeof(workingDir)) ? workingDir : ".") + "/FlashEEPROM.bin";
     const std::string savePrefix = saveDir && *saveDir ? std::string(saveDir) + "/" + contentName : std::string();
     const std::string flashPath = savePrefix.empty() ? legacyFlash : savePrefix + ".nuonsave";
-    if (!nuonEnv.flashEEPROM.UseSaveFile(flashPath, legacyFlash))
+    if (!nuonEnv.flashEEPROM.UseSaveFile(flashPath.c_str(), legacyFlash.c_str()))
         log_printf("libretro: flash save could not be read; leaving it intact\n");
     // A previous content's explicit engine must not become Automatic's default.
     const CompilerOptions defaults;
@@ -1688,6 +1746,7 @@ static bool LoadContent(std::string path, bool restarting)
     log_printf("libretro: CPU engine: %s\n", nuonEnv.compilerOptions.CanCompile() ? "JIT" : "Interpreter");
 
     // Load game
+    nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();
     bool ok = nuonEnv.mpe[3].LoadNuonRomFile(gamePath.c_str());
     if (!ok) ok = nuonEnv.mpe[3].LoadCoffFile(gamePath.c_str());
     if (!ok) {
@@ -1771,6 +1830,10 @@ static void UnloadContent(bool releaseRenderer)
     nuonEnv.CloseAudio();
     InstallGuestFiles({});
     MediaResetForReload();
+    PE_Reset();
+    PlayerROM_Reset();
+    PlayerROM_SetDisc({});
+    samsungFastSelectedAtLoad = false;
     CleanupArchives();
     g_ISOPath.clear();
     g_ISOPrefix.clear();
@@ -2081,7 +2144,7 @@ static void RunEmulation(const bool bThreaded)
             // throttles the whole frontend -> slowdown) and underruns for <4K.
             const uint64 audioIntervalUs = nuonEnv.AudioPeriodIntervalUs();
             if (audioIntervalUs > 0) {
-                if (nuonEnv.pNuonAudioBuffer &&
+                if (!nuonEnv.IsSampleAudioActive() && nuonEnv.pNuonAudioBuffer &&
                     (new_time >= last_time3 + audioIntervalUs) &&
                     ((nuonEnv.nuonAudioChannelMode & ENABLE_AUDIO_DMA && nuonEnv.IsAudioSampleInterruptEnabled()) ||
                      ((nuonEnv.nuonAudioChannelMode ^ nuonEnv.oldNuonAudioChannelMode) & (ENABLE_WRAP_INT | ENABLE_HALF_INT))) &&
@@ -2100,6 +2163,7 @@ static void RunEmulation(const bool bThreaded)
                     }
                 }
             } else last_time3 = new_time;
+            if (!nuonEnv.executePlayerFlash) nuonEnv.PumpSampleAudio(new_time);
         }
 
         nuonEnv.TriggerScheduledInterrupts();
@@ -2198,6 +2262,7 @@ void retro_run(void)
             buttons[port] = GetInputButtons(port);
     bool optionsChanged = false;
     environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &optionsChanged);
+    if (optionsChanged) UpdateStartModeVisibility();
     bool requestedFastForward = false;
     if (!environ_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &requestedFastForward))
         requestedFastForward = false;
@@ -2556,7 +2621,7 @@ void retro_run(void)
 
 static bool canTransferSlot()
 {
-    if (!slotContentIdentified) return false;
+    if (!slotContentIdentified || PlayerROM_IsPlayerRunning() || PE_IsLoaded()) return false;
 #ifdef NUANCE_DVD_PLAYBACK
     if (slotContent.dvd) return DiscBios::CanTransferDvdState();
 #endif

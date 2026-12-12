@@ -22,6 +22,11 @@ void AudioReset(MPE &mpe)
   nuonEnv.RestartAudio();
   nuonEnv.pNuonAudioBuffer = nullptr;
   nuonEnv.MuteAudio(true);
+  // A reset disarms the audio interrupts. Without this, a program that sets the same channel
+  // mode again after the reset may arm the same interrupt that was last delivered; that is
+  // not seen as a new request, so no period is played and no interrupt ever arrives.
+  nuonEnv.nuonAudioChannelMode &= ~(ENABLE_WRAP_INT | ENABLE_HALF_INT | ENABLE_SAMP_INT);
+  nuonEnv.oldNuonAudioChannelMode = nuonEnv.nuonAudioChannelMode;
 }
 
 void AudioQuerySampleRates(MPE &mpe)
@@ -90,6 +95,7 @@ void AudioSetChannelMode(MPE &mpe)
 
   nuonEnv.nuonAudioChannelMode = newMode;
   nuonEnv.nuonAudioBufferSize = nuonEnv.GetBufferSize(newMode);
+  nuonEnv.sampleAudioOffset = 0;
   if((newMode & ENABLE_SAMP_INT) && nuonEnv.nuonAudioPlaybackRate)
     nuonEnv.cyclesPerAudioInterrupt = 54000000/nuonEnv.nuonAudioPlaybackRate;
 
@@ -107,5 +113,8 @@ void AudioSetDMABuffer(MPE &mpe)
   //}
 
   if((pAudioBuffer >= MPE_ADDR_SPACE_BASE) && (pAudioBuffer < SRAM_0_BASE))
+  {
     nuonEnv.pNuonAudioBuffer = (uint8 *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, pAudioBuffer, false);
+    nuonEnv.sampleAudioOffset = 0;
+  }
 }

@@ -594,6 +594,100 @@ For testing: RetroArch cannot load a core from an external volume without
 macOS asking for permission, so scripted runs use a copy of the built core
 in a temporary directory.
 
+### Android: first run on a device (2026-11-15)
+
+Device: Xiaomi Pad Mini (MediaTek MT8799: one core at 3.73 GHz, three at
+3.3, four at 2.4), Android 16. Built with NDK r27c for arm64-v8a, API 29,
+and run from `adb shell` in `/data/local/tmp`, with no app.
+
+- **The compiler works there unchanged.** The self-test passes and the
+  differential test gives 180,563 trials compared, none mismatched, for
+  seed 1: the same count as on the Mac. Writable-and-executable memory is
+  granted to a shell process; an app is still to be tried.
+- **Speed**, measured with `tools/perf_host.c`, a host that never gives the
+  core a graphics context, so it emulates and logs but draws nothing:
+
+  | Tempest 3000, level one | Pad | M4 Pro, same host |
+  |---|---|---|
+  | 30 frames-a-second limit | 29.2-29.8 | 29.5-30.0 |
+  | No limit | 41-53 | 48-56 |
+  | MPE0 with no limit (54 million is the cap) | 47-52 million | 54 million |
+
+  Ten minutes of a scripted game (firing, sweeping the stick) at the 30
+  limit averaged 27 frames a second every minute from the second to the
+  tenth, lowest five-second interval 25. No slowing over the ten minutes.
+- Interpreted, the same run gives 2 frames a second.
+
+Not covered: drawing and sound (the host is headless), and running as an
+app, which may be scheduled differently from a shell process.
+
+Changes this needed: the temporary folder for unpacked discs comes from
+`TMPDIR` when it is set (Android has no `/tmp`); the screenshot aid reads
+RGBA on OpenGL ES; `[Arm64NativeCode] Auto` now means on for Android as
+well as for Apple silicon Macs.
+
+### Speed in busy scenes: what was measured (2026-11-16)
+
+The plan for the next round, written from this section and the code, is in
+[speed-plan.md](speed-plan.md) (2026-11-17). It starts with a measurement
+stage, because reading the code showed that "dispatcher and the rest" below
+holds a good deal more than the dispatcher.
+
+Aim: the busiest scenes of Tempest 3000 still fall below 30 frames a
+second. No speed-up came out of this round; what follows is what is now
+known, so that the next round starts in the right place.
+
+**No script reaches a busy scene.** Scripted games (firing, sweeping the
+stick, or starting from a later level) hold 29-30 on the Mac and 27-29 on
+the Pad. Busy scenes come from real play. A saturated host was simulated
+instead by running the headless host on the Pad's four slow cores
+(`taskset 0f`), where the same script gives about 16 frames a second.
+
+**Where the emulation thread's time goes.** A profiler cannot be trusted
+here (it cannot unwind out of generated code), so the perf log now has its
+own split, from a thread that samples what the emulation thread says it is
+doing, and the share of time by MPE:
+
+| | Mac, no limits | Pad, slow cores |
+|---|---|---|
+| Generated code | 56% | 44% |
+| Interpreter | 8-9% | 9-10% |
+| Dispatcher and the rest | 36% | 46% |
+
+Saturated, MPE0 has 43% of the thread's time, MPE1 21%, MPE2 18%, MPE3 18%.
+
+**What did not help**, each tried on the saturated Pad:
+
+- Compiling MPE0's packets that are marked compiled but have no block
+  (`NUANCE_A64_RECOMPILE_MARKED=1`): MPE0 runs 35 million packets a second
+  instead of 22, frame rate unchanged. The extra packets are its wait loop.
+- Keeping MPE0, MPE1 and MPE2 level in packets run: no gain, because MPE1
+  and MPE2 are not starved; they halt between jobs.
+- Letting MPE3 take a turn whenever any other MPE does: no gain.
+- The narrow form of the MPE3 packet hack (`NUANCE_MPE3_HACK=2`), which
+  would let MPE3 run several times faster: the game breaks (3 frames a
+  second, stalls).
+- Giving MPE0 one turn in two, four or eight: the frame rate falls in
+  step (16, 15, 11, 8). MPE0's work is on the critical path.
+
+So with one block per MPE per round, the frame rate follows the number of
+rounds a second, and a round's cost is spread over generated code and the
+dispatcher. The two things left that could give tens of percent are the
+ones this plan has listed before, and they belong together: compile the
+remaining interpreted packets (so that blocks chain), then link blocks
+directly so that a chain does not come back through the dispatcher. Both
+are several days' work with the differential test as the safety net.
+
+**What did help, for power and heat:** the emulation thread no longer spins
+through rounds in which nothing can run. Halted MPEs keep their allowance,
+so "every MPE is out of allowance" was never true and a quarter of the
+thread's time went on empty rounds. It now sleeps 50 microseconds when a
+round runs no packet. Same frame rate and audio; processor time for a
+scripted game down from 95% of a core to 68%.
+
+Also added: `NUANCE_MPE3_HACK` (override the packet hack), and
+`tools/perf_host.c` is the tool for all of the above.
+
 ## Scope
 
 - In: macOS Arm64 (libretro core). Linux and Android Arm64 should come along

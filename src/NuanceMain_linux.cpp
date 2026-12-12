@@ -28,6 +28,7 @@
 #include "Bios.h"
 #include "NuanceUI.h"
 #include "archive.h"
+#include "liveaudio.h"
 
 NuonEnvironment nuonEnv;
 
@@ -183,6 +184,7 @@ int main(int argc, char* argv[])
   display.applyControllerState = ApplyControllerState;
   display.resizeHandler = OnDisplayResize;
   display.paintHandler = OnDisplayPaint;
+  bVideoKeep4x3 = nuonEnv.bLockAspect4x3; // picture only; the window itself isn't locked here
 
   display.Create();
 
@@ -209,12 +211,7 @@ int main(int argc, char* argv[])
     {
       cycles++;
 
-      for (int i = 3; i >= 0; --i)
-        if (i != 3 || nuonEnv.MPE3wait_fieldCounter == 0)
-          nuonEnv.mpe[i].FetchDecodeExecute();
-
-      if (nuonEnv.pendingCommRequests)
-        DoCommBusController();
+      nuonEnv.ExecuteCycle();
 
       if ((cycles % 500) == 0)
       {
@@ -222,6 +219,7 @@ int main(int argc, char* argv[])
         static uint64 last_time1 = useconds_since_start();
         static uint64 last_time2 = useconds_since_start();
         static uint64 last_time3 = useconds_since_start();
+        static uint64 last_time4 = useconds_since_start();
         const uint64 new_time = useconds_since_start();
 
         if (nuonEnv.timer_rate[0] > 0) {
@@ -238,14 +236,20 @@ int main(int argc, char* argv[])
           }
         } else last_time1 = new_time;
 
+        // sysTimer2 (User)
+        if (nuonEnv.timer_rate[3] > 0) {
+          if (new_time >= last_time4 + (uint64)nuonEnv.timer_rate[3]) {
+            nuonEnv.ScheduleInterrupt(INT_SYSTIMER2);
+            last_time4 += (uint64)nuonEnv.timer_rate[3];
+            if (new_time - last_time4 > 50000)
+              last_time4 = new_time;
+          }
+        } else last_time4 = new_time;
+
         if (nuonEnv.timer_rate[2] > 0) {
           if (new_time >= last_time2 + (uint64)nuonEnv.timer_rate[2]) {
-            IncrementVideoFieldCounter();
-            nuonEnv.TriggerVideoInterrupt();
-            nuonEnv.trigger_render_video = true;
-            const uint32 fieldCounter = SwapBytes(*((uint32*)&nuonEnv.systemBusDRAM[VIDEO_FIELD_COUNTER_ADDRESS & SYSTEM_BUS_VALID_MEMORY_MASK]));
-            if (fieldCounter >= nuonEnv.MPE3wait_fieldCounter)
-              nuonEnv.MPE3wait_fieldCounter = 0;
+            nuonEnv.OnVideoField();
+            LiveAudio_Poll();   // live audio injection mailbox (liveaudio.h)
             last_time2 = new_time;
           }
         } else last_time2 = new_time;
@@ -253,14 +257,13 @@ int main(int argc, char* argv[])
         // audTimer - push one Nuon audio period into the host audio ring (byte-swapped), advance the
         // DMA half pointer, fire INT_AUDIO. Ring full -> skip this iteration
         if (nuonEnv.timer_rate[2] > 0) {
-          if (nuonEnv.pNuonAudioBuffer &&
-              (new_time >= last_time3 + (uint64)nuonEnv.timer_rate[2]) &&
-              ((nuonEnv.nuonAudioChannelMode & (ENABLE_WRAP_INT | ENABLE_HALF_INT)) != (nuonEnv.oldNuonAudioChannelMode & (ENABLE_WRAP_INT | ENABLE_HALF_INT))) &&
-              ((((nuonEnv.mpe[0].intsrc & nuonEnv.mpe[0].inten1) | (nuonEnv.mpe[1].intsrc & nuonEnv.mpe[1].inten1) | (nuonEnv.mpe[2].intsrc & nuonEnv.mpe[2].inten1) | (nuonEnv.mpe[3].intsrc & nuonEnv.mpe[3].inten1)) & INT_AUDIO) == 0)) {
+          if ((new_time >= last_time3 + (uint64)nuonEnv.timer_rate[2]) && nuonEnv.AudioPeriodRequested()) {
             if (nuonEnv.TryPushAudioPeriod())
               last_time3 = new_time;
           }
         } else last_time3 = new_time;
+
+        nuonEnv.PumpSampleAudio(new_time);
       }
 
       nuonEnv.TriggerScheduledInterrupts();

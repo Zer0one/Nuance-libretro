@@ -13,6 +13,11 @@ extern NuonEnvironment nuonEnv;
 extern _LARGE_INTEGER tickFrequency;
 _LARGE_INTEGER ticksAtBootTime;
 
+static uint32 deterministicCyclesPerUs = 0; // 0 = host clock
+
+// Emulated date at boot in deterministic mode (2001-01-01 00:00:00 UTC), so _TimeOfDay is the same on every run
+constexpr time_t DETERMINISTIC_EPOCH = 978307200;
+
 //
 
 typedef LONG(CALLBACK* NTSETTIMERRESOLUTION)(IN ULONG DesiredTime,
@@ -156,8 +161,22 @@ void TimeOfDay(MPE &mpe)
     static struct tm pcTime;
     static long offset;
 
-    time(&currTime);
-    if(currTime != oldTime)
+    if(deterministicCyclesPerUs)
+      currTime = DETERMINISTIC_EPOCH + (time_t)(useconds_since_start() / 1000000);
+    else
+      time(&currTime);
+    if(currTime != oldTime && deterministicCyclesPerUs)
+    {
+      // UTC, so the result does not depend on the host's time zone either
+#ifdef _WIN32
+      gmtime_s(&pcTime,&currTime);
+#else
+      gmtime_r(&currTime,&pcTime);
+#endif
+      offset = 0;
+      oldTime = currTime;
+    }
+    else if(currTime != oldTime)
     {
       localtime_s(&pcTime,&currTime);
 #if defined(__MINGW32__) || defined(__MINGW64__)
@@ -211,9 +230,22 @@ void TimeOfDay(MPE &mpe)
   }
 }
 
+void SetDeterministicTiming(const uint32 cyclesPerUs)
+{
+  deterministicCyclesPerUs = cyclesPerUs;
+}
+
+uint32 GetDeterministicTiming()
+{
+  return deterministicCyclesPerUs;
+}
+
 uint64 useconds_since_start()
 {
-  _LARGE_INTEGER counter;  
+  if(deterministicCyclesPerUs)
+    return nuonEnv.loopCycles / deterministicCyclesPerUs;
+
+  _LARGE_INTEGER counter;
   QueryPerformanceCounter((_LARGE_INTEGER *)&counter);
 
   const unsigned long long cur_tick = (unsigned long long)(counter.QuadPart - ticksAtBootTime.QuadPart);
@@ -294,12 +326,16 @@ void TimerInit(MPE &mpe)
 
   if(whichTimer != 1) // as timer0 is reserved for BIOS and running at 200Hz according to BIOS doc, and vidtimer (=2) at refresh rate
   {
-    assert(false); //!! just to see if something calls this invalid (i.e. with 0 or 2)
-    mpe.regs[0] = 0;
+    TimerInit(1,rate);
+    mpe.regs[0] = 1;
+  }
+  else if(whichTimer == 2)
+  {
+    TimerInit(3,rate);
+    mpe.regs[0] = 1;
   }
   else
   {
-    TimerInit(whichTimer,rate);
-    mpe.regs[0] = 1;
+    mpe.regs[0] = 0; // reserved (0) or nonexistent timer
   }
 }

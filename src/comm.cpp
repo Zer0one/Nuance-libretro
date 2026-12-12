@@ -3,6 +3,8 @@
 #include "byteswap.h"
 #include "mpe.h"
 #include "comm.h"
+#include "mpeg_hw.h"
+#include "player_rom.h"
 #ifdef LIBRETRO
 #include "AriesAudioDma.h"
 #include "AriesSubPicture.h"
@@ -16,6 +18,7 @@ extern SamsungSpb samsungSpb;
 #include "video.h"
 #endif
 #include "NuonEnvironment.h"
+#include "pe_loader.h"
 
 extern NuonEnvironment nuonEnv;
 extern uint32 vdgCLUT[];
@@ -621,6 +624,14 @@ void DoCommBusController(void)
   else
   {
     MPE &sender = nuonEnv.mpe[currentTransmitID];
+    if (!nuonEnv.executePlayerFlash && PE_CommDevice(currentTransmitID, target, sender.commxmit))
+    {
+      sender.commctl &= ~COMM_XMIT_BUFFER_FULL_BIT;
+      sender.TriggerInterrupt(INT_COMMXMIT);
+      --nuonEnv.pendingCommRequests;
+      if (!bLocked) currentTransmitID = (currentTransmitID + 1) & 3u;
+      return;
+    }
     const uint32 command = sender.commxmit[0];
     // CDI configuration and SPB select the operation in the TX status byte.
     const uint32 tag = sender.comminfo & 0xffu;
@@ -901,10 +912,6 @@ void DoCommBusController(void)
         fprintf(commLogFile,"Comm invalid MPE target: MPE%ld->MPE%ld\n",currentTransmitID,target);
 #endif
     }
-    else if(target == COMM_ID_BDU)
-    {
-      BduReceivePacket(nuonEnv.mpe[currentTransmitID].commxmit);
-    }
     else if(target == COMM_ID_AUDIO
 #ifdef LIBRETRO
             && !audioWrite
@@ -924,11 +931,20 @@ void DoCommBusController(void)
             //write channel mode register: update NuonEnviroment variable only for now
             //!! TODO modify SetChannelMode to recreate the sound buffer only if the new
             //channel mode buffer size differs from the previous value.
-            assert((nuonEnv.mpe[currentTransmitID].commxmit[1] & ~(ENABLE_WRAP_INT | ENABLE_HALF_INT)) == (nuonEnv.nuonAudioChannelMode & ~(ENABLE_WRAP_INT | ENABLE_HALF_INT))); // for now we only support a change in these two flags
+            assert((nuonEnv.mpe[currentTransmitID].commxmit[1] & ~(ENABLE_WRAP_INT | ENABLE_HALF_INT | ENABLE_SAMP_INT)) == (nuonEnv.nuonAudioChannelMode & ~(ENABLE_WRAP_INT | ENABLE_HALF_INT | ENABLE_SAMP_INT))); // for now we only support a change in these three flags
             nuonEnv.nuonAudioChannelMode = nuonEnv.mpe[currentTransmitID].commxmit[1];
           }
           break;
       }
+    }
+    else if(target == COMM_ID_BDU)
+    {
+#ifdef LIBRETRO
+      if (UseBiosBitstream())
+        BduReceivePacket(nuonEnv.mpe[currentTransmitID].commxmit);
+      else
+#endif
+        MpegHW_CommBDU(currentTransmitID, nuonEnv.mpe[currentTransmitID].commxmit);
     }
     else if(target == COMM_ID_VDG)
     {

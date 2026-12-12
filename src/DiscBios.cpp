@@ -143,8 +143,6 @@ uint32 IfoPointer(uint32 titleSet, uint32 relative)
 }
 
 namespace {
-// Separate from BIOS and PE dispatch addresses patched into the guest RAM.
-constexpr uint32 DriveTrap = 0xf0010000;
 constexpr uint32 Detect = 0x338, MediaType = 0x378, Status = 0x350;
 constexpr uint32 Configure = 0x340, Seek = 0x320, Stop = 0x330, Freeze = 0x388;
 constexpr uint32 Control = 0x358;
@@ -226,17 +224,10 @@ void InstallCdDrive(CdDrive state)
     }
 }
 
-void InstallDriveHandlers()
+bool HandleHalOffset(MPE &mpe, uint32_t offset)
 {
-    for (const uint32 slot : {Detect, MediaType, Status, Configure, Seek, Stop, Freeze, Control})
-        PatchJumptable(HAL_JUMPTABLE_START + slot, DriveTrap + slot);
-}
-
-bool HandleDrive(MPE &mpe, uint32 address)
-{
-    if (address < DriveTrap || address >= DriveTrap + 0x400) return false;
     auto &r = mpe.regs;
-    switch (address - DriveTrap) {
+    switch (offset) {
     case Detect:
         driveStatus = Mount() ? 0 : uint32(-2);
         r[0] = driveStatus;

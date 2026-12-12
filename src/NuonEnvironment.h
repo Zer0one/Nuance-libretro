@@ -28,6 +28,8 @@ enum class ConfigTokenType
   CONFIG_STRING
 };
 
+void PE_Pump();
+
 class ControllerButtonMapping final
 {
 public:
@@ -173,7 +175,7 @@ class NuonEnvironment final
 {
 public:
   NuonEnvironment() : dvdBase(nullptr), audioDevice(nullptr), audioDeviceRate(0), audioMuted(false), audioVolume(1.0f),
-    audioRing(nullptr), audioRingSize(0), audioRingPeriodBytes(0), audioRingWritePos(0), audioRingReadPos(0),
+    audioRing(nullptr), audioRingSize(0), audioRingPeriodBytes(0), audioRingWritePos(0), audioRingReadPos(0), audioPrimeBytes(0), audioPrimed(false),
     debugLogFile(0), debugLogFileName(0),
     controllerDefaultMapping{ // Note that the default mapping should always map to keyboard as it will also be used if no other joypad/stick is connected!
         // Original key mappings included with Nuance
@@ -216,11 +218,25 @@ public:
   {
     for (size_t i = 0; i < _countof(controller1Mapping); i++)
       controller1Mapping[i] = controllerDefaultMapping[i];
+    controller1AnalogMapping[0] = ControllerButtonMapping(InputManager::JOYAXIS, 0, 1); // X: the first axis, right = positive
+    controller1AnalogMapping[1] = ControllerButtonMapping(InputManager::JOYAXIS, 1, 0); // Y: the second axis, up (its minimum) = positive
   }
 
   void Init(bool bootMiniBios = true, bool preserveExternalRam = false);
   void ResetForReload();
   ~NuonEnvironment();
+
+  // The steps of the emulation loop that every frontend shares. Pacing (when the timers fire) stays
+  // with the frontend, so a loop iteration is: ExecuteCycle(), the frontend's timer checks (calling
+  // OnVideoField() and TryPushAudioPeriod() as due), then TriggerScheduledInterrupts()
+
+  // One packet (or compiled block) on every running MPE - MPE3 not while VidSync holds it - then the comm bus
+  void ExecuteCycle();
+  // The vidTimer fired: count the field, raise the video interrupt, ask for a redraw,
+  // and let MPE3 continue if VidSync was waiting for this field
+  void OnVideoField();
+  // The game re-armed its HALF/WRAP audio interrupt and no INT_AUDIO is pending, so it wants the next period
+  bool AudioPeriodRequested() const;
 
   void WriteFile(MPE &mpe, uint32 fd, uint32 buf, uint32 len);
   void *GetPointerToMemory(const uint32 mpe_idx, const uint32 address, const bool bCheckAddress = true);
@@ -242,6 +258,16 @@ public:
   // was pushed. Returns false if the ring isn't ready or has no free slot - caller should
   // try again on the next loop iteration
   bool TryPushAudioPeriod();
+
+  // Push one period (audioRingPeriodBytes of big-endian 16-bit stereo) into the host audio
+  // ring, without an audio interrupt. Returns false if the ring isn't ready or has no free slot.
+  bool PushAudioPeriod(const uint8* pPeriod);
+
+  // Audio DMA with the sample interrupt (ENABLE_SAMP_INT, used by libSYNTH). The interrupt comes each time
+  // the DMA fetches AUDIO_DMA_FETCH_BYTES (8 stereo samples), so 4000 times a second at 32 kHz. Programs
+  // count these interrupts to follow the DMA pointer: none may be lost, and the fetches must keep pace
+  // with playback. Call with the current time at each timer check; plays and signals at most one fetch
+  void PumpSampleAudio(const uint64 now);
 
   // Drain up to maxFrames stereo frames from the host audio ring into dst
   // (already little-endian int16 interleaved L/R). Returns the number of frames
@@ -265,6 +291,13 @@ public:
   bool IsAudioSampleInterruptEnabled() const
   {
     return (nuonAudioChannelMode & ENABLE_SAMP_INT);
+  }
+
+  // Is the audio DMA running with the sample interrupt? (PumpSampleAudio() then plays the buffer)
+  bool IsSampleAudioActive() const
+  {
+    return pNuonAudioBuffer && nuonAudioBufferSize && nuonAudioPlaybackRate &&
+      ((nuonAudioChannelMode & (ENABLE_AUDIO_DMA | ENABLE_SAMP_INT)) == (ENABLE_AUDIO_DMA | ENABLE_SAMP_INT));
   }
 
   // Wall-clock duration, in microseconds, that one pushed audio period
@@ -306,7 +339,8 @@ public:
 
   void TriggerVideoInterrupt()
   {
-    ScheduleInterrupt(INT_VIDTIMER);
+    if(!bPEVideoInterrupt)
+      ScheduleInterrupt(INT_VIDTIMER);
   }
 
   LONG schedule_intsrc;
@@ -316,8 +350,13 @@ public:
     _InterlockedOr(&schedule_intsrc,(LONG)which);
   }
 
+  bool bPEPump; // presentation engine loaded: PE_Pump runs its system timer 0 and disc data
+  bool bPEVideoInterrupt; // the video interrupt comes from the PE's vertical interrupt line (PE_Pump), not once per field
+
   inline void TriggerScheduledInterrupts()
   {
+    if(bPEPump)
+      PE_Pump();
     const uint32 which = _InterlockedExchange(&schedule_intsrc,(LONG)0);
     if(which)
     {
@@ -335,6 +374,11 @@ public:
   const ControllerButtonMapping& GetMappingForCTRLRBitnum(unsigned int bitnum) const;
   const ControllerButtonMapping& GetDefaultMappingForCTRLRBitnum(unsigned int bitnum) const
   { return controllerDefaultMapping[bitnum & 0xF]; }
+  // Analog stick axes (0 = X, 1 = Y). A JOYAXIS_<axis>_<end> mapping: <end> is the end of the
+  // joystick axis that gives positive values (1 = its maximum, 0 = its minimum); right and up are positive
+  void SetAnalogMapping(unsigned int analogAxis, const ControllerButtonMapping& mapping);
+  const ControllerButtonMapping& GetAnalogMapping(unsigned int analogAxis) const
+  { return controller1AnalogMapping[analogAxis & 1]; }
 
   bool SaveConfigFile(const char* const filename);
 
@@ -364,6 +408,7 @@ public:
   AriesBusConfig busConfig;
 
   uint32 cycleCounter;
+  uint64 loopCycles; // ExecuteCycle() calls since Init(), the clock of deterministic timing (see timer.h)
   uint32 pendingCommRequests;
   uint32 mainChannelUpperLimit, mainChannelLowerLimit;
   uint32 overlayChannelUpperLimit, overlayChannelLowerLimit;
@@ -382,6 +427,10 @@ public:
   uint32 nuonSupportedPlaybackRates;
   //Selected playback rate stored as (channel) samples per second
   uint32 nuonAudioPlaybackRate;
+  //Sample interrupt mode (see PumpSampleAudio): offset of the next DMA fetch in the Nuon audio buffer
+  uint32 sampleAudioOffset;
+  uint32 cyclesPerAudioInterrupt = 0;
+  uint32 audioInterruptCycleCount = 0;
 
   bool bInterlaced;
   bool bProcessorStartStopChange;
@@ -389,23 +438,41 @@ public:
 
   volatile bool trigger_render_video;
 
-  uint32 cyclesPerAudioInterrupt;
-  uint32 audioInterruptCycleCount;
   uint64 videoDisplayCycleCount;
   uint32 GetBufferSize(uint32 channelMode);
   CompilerOptions compilerOptions;
 
   uint32 maxGameFps = 0; // [MaxFrameRate]: the most frames a second a game may draw, 0 = no limit (see VidSync)
   uint32 MPE3wait_fieldCounter; // tells how many vsyncs the MPE3 emulation is stalled due to a VidSync call
-  int32 timer_rate[3]; // sysTimer0, sysTimer1 and vidTimer
+  int32 timer_rate[4]; // sysTimer0, sysTimer1, vidTimer and sysTimer2
 
   bool bAutomaticLoadPopup;
 
+  bool bLockAspect4x3; // keep the display window (and the picture in fullscreen) at 4:3
+
+  // Display window: client area size (0 = default) and the client area's top left corner on screen
+  int windowWidth, windowHeight;
+  int windowX, windowY;
+  bool bWindowPosValid;  // windowX/windowY were given
+  bool bRememberWindow;  // write the size and position back to the cfg file on exit
+  bool SaveWindowGeometry(int width, int height, int x, int y);
+
   bool bUseCRTshader;
+
+  bool bStartFullscreen; // go fullscreen when a program is loaded from the command line
+  std::string presentationEngineFile; // unpacked presentation engine COFF image from a player firmware, loaded by LoadPE ([PresentationEngine])
+  std::string playerROMFile; // DVD player firmware ROM: video discs start its player application ([PlayerROM])
+
+  bool bAlwaysOnTop; // keep the display window above all other windows once a program is loaded
+
+  // Quadrature spinner (CTRLR_QUADSPINNER1) on controller 1, driven by the host mouse X axis
+  bool bSpinner;
+  float spinnerScale;  // spinner steps per mouse count
+  bool bSpinnerInvert; // swap clockwise and counter-clockwise
 
   FILE *debugLogFile;
 
-  char** kprintRingBuffer = nullptr;
+  char** kprintRingBuffer;
   size_t kprintCurrentLine;
   size_t kprintCurrentChar;
   bool kprintUpdated;
@@ -426,11 +493,12 @@ private:
   std::string cfgFileName;
   char *dvdBase;
   char *debugLogFileName;
-  char* kprintBuffer = nullptr;
+  char* kprintBuffer;
   bool bAudioInterruptsEnabled;
 
   ControllerButtonMapping controllerDefaultMapping[16]; // Indixed by CTRLR_BITNUM_* macros from joystick.h
   ControllerButtonMapping controller1Mapping[16];       // dto.
+  ControllerButtonMapping controller1AnalogMapping[2];  // analog stick X, Y
   GUID controller1Di8Dev;
 
   // miniaudio backend (opaque pointer; full type lives in miniaudio.h, included only by NuonEnvironment.cpp and the impl TU)
@@ -443,11 +511,22 @@ private:
   // consumer = audio callback (drain whatever miniaudio asks for). Decouples Nuon-side period size
   // from miniaudio's callback chunk size, so neither silence padding nor re-reads happen in the steady state
   static constexpr uint32 AUDIO_RING_SLOTS = 4;
-  uint8* audioRing;                      // sized AUDIO_RING_SLOTS * (nuonAudioBufferSize >> 1)
+  static constexpr uint32 AUDIO_RING_MIN_MS = 100;
+  static constexpr uint32 AUDIO_PRIME_MS = 50;  // after an underrun, output resumes once this much is buffered
+  static constexpr uint32 AUDIO_DMA_FETCH_BYTES = 32; // see PumpSampleAudio
+  uint64 sampleAudioStart;    // PumpSampleAudio: time its schedule counts from, 0 = not running
+  uint64 sampleAudioFetches;  // fetches since sampleAudioStart
+  uint64 sampleAudioLastCall; // time of the last call
+  uint64 sampleAudioRunTime;  // time the MPEs ran since the last fetch, in us
+  bool IsAudioInterruptPending() const;
+  bool WriteAudioRing(const uint8* pData, const uint32 numBytes); // false if the ring isn't ready or has no room
+  uint8* audioRing;                      // AUDIO_RING_SLOTS * (nuonAudioBufferSize >> 1), at least AUDIO_RING_MIN_MS
   uint32 audioRingSize;                  // total bytes (multiple of period bytes, never zero when ring is alive)
   uint32 audioRingPeriodBytes;           // (nuonAudioBufferSize >> 1) at allocation time
   std::atomic<uint32> audioRingWritePos; // monotonic byte counter, written by main thread, read with acquire by audio thread
   std::atomic<uint32> audioRingReadPos;  // monotonic byte counter, written by audio thread, read with acquire by main thread
+  uint32 audioPrimeBytes;                // output waits for this much after an underrun (audio thread state below)
+  bool audioPrimed;                      // audio thread only: false until audioPrimeBytes are buffered
 };
 
 #endif

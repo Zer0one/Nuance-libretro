@@ -22,11 +22,6 @@ extern "C" {
 #define RETRO_DEVICE_LIGHTGUN 4
 #define RETRO_DEVICE_ANALOG   5
 
-#define RETRO_DEVICE_INDEX_ANALOG_LEFT 0
-#define RETRO_DEVICE_ID_ANALOG_X 0
-#define RETRO_DEVICE_ID_ANALOG_Y 1
-#define RETRO_DEVICE_ID_MOUSE_X 0
-
 #define RETRO_DEVICE_ID_JOYPAD_B        0
 #define RETRO_DEVICE_ID_JOYPAD_Y        1
 #define RETRO_DEVICE_ID_JOYPAD_SELECT   2
@@ -75,6 +70,12 @@ enum retro_hw_context_type {
 #define RETRO_ENVIRONMENT_GET_OVERSCAN              2
 #define RETRO_ENVIRONMENT_GET_CAN_DUPE              3
 #define RETRO_ENVIRONMENT_SET_MESSAGE               6
+/* const struct retro_message * -- the message RETRO_ENVIRONMENT_SET_MESSAGE shows */
+struct retro_message
+{
+   const char *msg;        /* Message to be displayed. */
+   unsigned    frames;     /* Duration in frames of message. */
+};
 #define RETRO_ENVIRONMENT_SHUTDOWN                   7
 #define RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL      8
 #define RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY        9
@@ -92,6 +93,14 @@ struct retro_throttle_state { unsigned mode; float rate; };
 #define RETRO_THROTTLE_FAST_FORWARD                   2
 
 #define RETRO_ENVIRONMENT_GET_FASTFORWARDING          (49 | 0x10000)
+#define RETRO_DEVICE_INDEX_ANALOG_LEFT 0
+#define RETRO_DEVICE_ID_ANALOG_X 0
+#define RETRO_DEVICE_ID_ANALOG_Y 1
+#define RETRO_DEVICE_ID_MOUSE_X 0
+#define RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY 55
+#define RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK 69
+struct retro_core_option_display { const char* key; bool visible; };
+struct retro_core_options_update_display_callback { bool (*callback)(void); };
 #define RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE         17
 #define RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME        18
 #define RETRO_ENVIRONMENT_GET_LIBRETRO_PATH          19
@@ -119,11 +128,6 @@ typedef int16_t (*retro_input_state_t)(unsigned port, unsigned device, unsigned 
 typedef void (*retro_hw_context_reset_t)(void);
 typedef uintptr_t (*retro_hw_get_current_framebuffer_t)(void);
 typedef void *(*retro_hw_get_proc_address_t)(const char *sym);
-
-struct retro_message {
-   const char *msg;
-   unsigned frames;
-};
 
 struct retro_hw_render_callback {
    enum retro_hw_context_type context_type;

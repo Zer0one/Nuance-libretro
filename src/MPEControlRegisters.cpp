@@ -6,6 +6,7 @@
 #include "mpe.h"
 #include "NuonMemoryMap.h"
 #include "NuonEnvironment.h"
+#include "mpeg_hw.h"
 
 extern NuonEnvironment nuonEnv;
 #ifdef LOG_COMM
@@ -15,7 +16,7 @@ extern FILE* commLogFile;
 uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48])
 {
   const uint32 reg = address >> 4;
-  if (reg >= 0x120 && reg <= 0x13f) return mpeIndex == 2 ? BduRead(reg) : 0;
+  if (reg >= 0x120 && reg <= 0x13f && UseBiosBitstream()) return mpeIndex == 2 ? BduRead(reg) : 0;
   switch(reg)
   {
     case 0x0:
@@ -147,7 +148,7 @@ uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48
     case 0x51:
       return odmacptr & 0x207FFFF0U;
     case 0x60:
-      return mdmactl & ~((3U << 14) | (1U << 8) | 0xFU);
+      return mdmactl & ~((1U << 8) | 0xFU);
     case 0x61:
       return mdmacptr & 0x207FFFF0U;
     case 0x7E:
@@ -202,6 +203,11 @@ uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48
       //vdmaptrb (MPE1 only)
       return vdmaptrb & 0x007FFFF0U;
     default:
+      if((address >= 0x1200) && (address < 0x1400))
+      {
+        //vld and bdu control registers (MPE2 only)
+        return (mpeIndex == 2) ? MpegHW_ReadBDU(address) : 0;
+      }
       //no special handling: return control register contents verbatim
       return *(&mpectl + (address >> 4));
   }
@@ -210,7 +216,7 @@ uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48
 void MPE::WriteControlRegister(const uint32 address, const uint32 data)
 {
   const uint32 reg = address >> 4;
-  if (reg >= 0x120 && reg <= 0x13f) {
+  if (reg >= 0x120 && reg <= 0x13f && UseBiosBitstream()) {
     if (mpeIndex == 2) BduWrite(reg, data);
     return;
   }
@@ -262,12 +268,17 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
 
       if(!prevGoState && (mpectl & MPECTRL_MPEGO))
       {
-        if(((mpectl & MPECTRL_MPECYCLETYPE) >> 24) == 9)
+        //Spec (pcfetch): "It may only be written when the mpeGo bit in mpectl is cleared, and it
+        //must always be written to with a valid program address before setting that bit." So an
+        //MPE that was stopped (e.g. by halt) and given a new pcfetch starts there, not after the
+        //instruction that stopped it
+        if(pcfetchWritten || (((mpectl & MPECTRL_MPECYCLETYPE) >> 24) == 9))
         {
           pcexec = pcfetch;
           mpectl &= ~MPECTRL_MPECYCLETYPE;
           ecuSkipCounter = 0;
         }
+        pcfetchWritten = false;
         InvalidateICache();
         nativeCodeCache.Flush();
         if (MPE_IRAM_BASE < invalidateRegionStart)
@@ -298,6 +309,7 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
       if(mpectl & MPECTRL_MPEGO) // per spec only writable while mpeGo is clear
         return;
       pcfetch = data & 0xFFFFFFFEU;
+      pcfetchWritten = true;
       return;
     case 0x6:
       pcroute = data & 0xFFFFFFFEU;
@@ -337,6 +349,8 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
         intsrc &= ~data;
       }*/
       intsrc &= ~data;
+      AssertDMAReady();
+      if(mpeIndex == 1) MpegHW_AssertVdmaReady();
       return;
     case 0xF:
       //intctl
@@ -345,17 +359,16 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
       return;
     case 0x10:
       //inten1
-      // NIC11 uses bit 3 for software dispatch of queued Comm Bus packets.
-      // Preserve its enable across a full-register save/restore, just as
-      // inten1set does when the guest installs its handler.
-      inten1 = data & ~((1U << 2) | (3U << 10) | (3U << 14));
+      //bit 3 can be set: the VM Labs BIOS uses it as a software interrupt and restores inten1 with it set
+      inten1 = data & (~((1U << 2) | (3U << 10) | (3U << 14)));
+      AssertDMAReady();
+      if(mpeIndex == 1) MpegHW_AssertVdmaReady();
       return;
     case 0x11:
       //inten1set: sets corresponding bits of inten1
       inten1 |= data;
-      if ((data & INT_ODMAREADY) && (odmactl & 0x60)) TriggerInterrupt(INT_ODMAREADY);
-      if (mpeIndex == 1 && (data & INT_VDMAREADY) && !(vdmactla & vdmactlb & (1u << 24)))
-        TriggerInterrupt(INT_VDMAREADY);
+      AssertDMAReady();
+      if(mpeIndex == 1) MpegHW_AssertVdmaReady();
       return;
     case 0x12:
       //inten1clr: clears corresponding bits of inten1
@@ -543,6 +556,7 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
         {
           //clear any errors, and reset the read and write counts to zero
           done_cnt_wr = done_cnt_rd = 0;
+          mdmactl &= ~(MDMACTL_CMD_ERROR | MDMACTL_DMPE_ERROR);
           mdmactl |= (1U << 9);
         }
         else
@@ -578,6 +592,9 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
         }
       }
 
+      //writing a one to an error bit clears it
+      mdmactl &= ~(data & (MDMACTL_CMD_ERROR | MDMACTL_DMPE_ERROR));
+
       mdmactl |= ((done_cnt_wr << 24) | (done_cnt_rd << 16) | (data & 0x60U));
       return;
     }
@@ -595,32 +612,24 @@ do_mdmacmd: // for batch commands
 
       switch((dmaflags >> 14) & 0x03U)
       {
-        case 2:
-          BduMotionDma(dmaflags,baseaddr,intaddr,SwapBytes(dmacmd[3]));
-          if (dmaflags & (1u<<30)) {
-            if ((mdmacptr & MPE_VALID_MEMORY_MASK) == 0x7ffff0u) return;
-            mdmacptr += 16;
-            goto do_mdmacmd;
-          }
-          TriggerInterrupt(INT_MDMADONE | INT_MCUMBDONE);
-          return;
         case 0:
-          //linear DMA
+          //linear DMA. An external address outside the mapped regions transfers nothing, but
+          //the command still completes, so a program waiting for it does not hang.
           switch(baseaddr >> 28)
           {
             case 0x2:
             case 0x4:
             case 0x8:
             case 0xF:
+              DMALinear(*this,dmaflags,baseaddr,intaddr);
               break;
             default:
-              return;
+              break;
           }
-          DMALinear(*this,dmaflags,baseaddr,intaddr);
-          if (!(dmaflags & (1u << 30))) TriggerInterrupt(INT_MDMADONE);
-          if(dmaflags & (1U << 30)) // batch? -> repeat //!! was data before, but this should lead to potentially endless loops?
+          //batch? -> next command. As on the hardware, a batch ends at a command error, or when the command
+          //pointer would leave its 32K byte range.
+          if((dmaflags & (1U << 30)) && NextBatchDMACommand(*this, 16))
           {
-            mdmacptr += 16;
             goto do_mdmacmd;
           }
           else
@@ -655,6 +664,8 @@ do_mdmacmd: // for batch commands
 
               mdmactl |= (done_cnt_wr << 24);
             }
+            //transfers complete immediately: the command buffer is free again
+            TriggerInterrupt(INT_MDMADONE | INT_MDMAREADY);
           }
           return;
         case 3:
@@ -663,10 +674,12 @@ do_mdmacmd: // for batch commands
           const uint32 xptr = intaddr;
           uint32 yptr = SwapBytes(dmacmd[3]);
           intaddr = SwapBytes(dmacmd[4]);
-          DMABiLinear(*this,dmaflags,baseaddr,xptr,yptr,intaddr);
-          if(dmaflags & (1U << 30)) // batch? -> repeat
+          const bool ok = DMABiLinear(*this,dmaflags,baseaddr,xptr,yptr,intaddr);
+          if(!ok)
+            mdmactl |= MDMACTL_CMD_ERROR;
+          //batch? -> next command (a bilinear command takes two vectors)
+          if(ok && (dmaflags & (1U << 30)) && NextBatchDMACommand(*this, 32))
           {
-            mdmacptr += 16;
             goto do_mdmacmd;
           }
           else
@@ -701,10 +714,31 @@ do_mdmacmd: // for batch commands
 
               mdmactl |= (done_cnt_wr << 24);
             }
+            //transfers complete immediately: the command buffer is free again
+            TriggerInterrupt(INT_MDMADONE | INT_MDMAREADY);
           }
           return;
         }
+        case 2:
+        {
+          //motion predictor DMA for the MPEG motion compensation unit
+          uint32 ints;
+          if (UseBiosBitstream()) {
+            BduMotionDma(dmaflags, baseaddr, intaddr, SwapBytes(dmacmd[3]));
+            ints = INT_MDMADONE | INT_MCUMBDONE;
+          } else {
+            ints = MpegHW_MotionCommand(dmaflags, baseaddr, intaddr, SwapBytes(dmacmd[3]));
+          }
+          if((dmaflags & (1U << 30)) && NextBatchDMACommand(*this, 16)) // batch? -> next command
+          {
+            goto do_mdmacmd;
+          }
+          TriggerInterrupt(ints);
+          return;
+        }
         default:
+          //type 1 is not a DMA type: a command error, which also ends a batch
+          mdmactl |= MDMACTL_CMD_ERROR;
           return;
       }
 
@@ -761,24 +795,41 @@ do_mdmacmd: // for batch commands
     case 0x110:
       //vdmactla (MPE1 only): bit 24 a_active + bits 19-0 a_count (must be even)
       vdmactla = data & ((1U << 24) | 0xFFFFEU);
-      if (!(vdmactla & 0xffffe)) vdmactla = 0;
-      if (mpeIndex == 1) BduService();
+      if(mpeIndex == 1) {
+        if (UseBiosBitstream()) {
+          if (!(vdmactla & 0xFFFFEU)) vdmactla = 0;
+          BduService();
+        } else MpegHW_VldDmaWritten(address);
+      }
       return;
     case 0x111:
       //vdmactlb (MPE1 only): bit 24 b_active + bits 19-0 b_count (must be even)
       vdmactlb = data & ((1U << 24) | 0xFFFFEU);
-      if (!(vdmactlb & 0xffffe)) vdmactlb = 0;
-      if (mpeIndex == 1) BduService();
+      if(mpeIndex == 1) {
+        if (UseBiosBitstream()) {
+          if (!(vdmactlb & 0xFFFFEU)) vdmactlb = 0;
+          BduService();
+        } else MpegHW_VldDmaWritten(address);
+      }
       return;
     case 0x112:
       //vdmaptra (MPE1 only): bits 22-4 vector address in MPE memory
       vdmaptra = data & 0x007FFFF0U;
+      if(mpeIndex == 1 && !UseBiosBitstream()) MpegHW_VldDmaWritten(address);
       return;
     case 0x113:
       //vdmaptrb (MPE1 only): bits 22-4 vector address in MPE memory
       vdmaptrb = data & 0x007FFFF0U;
+      if(mpeIndex == 1 && !UseBiosBitstream()) MpegHW_VldDmaWritten(address);
       return;
     default:
+      if((address >= 0x1200) && (address < 0x1400))
+      {
+        //vld and bdu control registers (MPE2 only)
+        if(mpeIndex == 2)
+          MpegHW_WriteBDU(address, data);
+        return;
+      }
       //no special handling: write control register contents verbatim
       *(&mpectl + (address >> 4)) = data;
       return;

@@ -1,12 +1,11 @@
+#include <algorithm>
 #include "basetypes.h"
 #include <cstdio>
+#include <cstring>
 #include "FlashEEPROM.h"
-#include <algorithm>
-#ifdef LIBRETRO
+#include "LibretroSaveFile.h"
 #include <cerrno>
 #include <vector>
-#include "LibretroSaveFile.h"
-#endif
 
 void FlashEEPROM::WriteData(uint32 address, uint32 data1)
 {
@@ -108,10 +107,8 @@ void FlashEEPROM::WriteData(uint32 address, uint32 data1)
       if(!IsSectorLocked(address))
       {
         //Cannot turn 0's to 1's, only 1's to 0's (0e op 0w: 0e, 0e op 1w: 0e, 1e op 0w: 0e, 1e op 1w: 1e)
-#ifdef LIBRETRO
-        saveDirty |= (eeprom[address] & data1) != eeprom[address];
-#endif
         eeprom[address] &= data1;
+        bDirty = true;
       }
       mode = eFlashMode::FlashMode_Read;
       errorMode = eFlashMode::FlashMode_Read;
@@ -190,29 +187,31 @@ void FlashEEPROM::WriteData(uint32 address, uint32 data1)
   }
 }
 
-bool FlashEEPROM::ReadData(uint32 address, uint32 &value)
+void FlashEEPROM::ReadData(uint32 address, uint32 *buffer)
 {
   switch(mode)
   {
     case eFlashMode::FlashMode_Read:
-      value =
+      buffer[0] = 
         (((uint32)(eeprom[ address      & (DEFAULT_EEPROM_SIZE - 1)])) << 24) |
         (((uint32)(eeprom[(address + 1) & (DEFAULT_EEPROM_SIZE - 1)])) << 16) |
         (((uint32)(eeprom[(address + 2) & (DEFAULT_EEPROM_SIZE - 1)])) << 8) |
         (((uint32)(eeprom[(address + 3) & (DEFAULT_EEPROM_SIZE - 1)])));
-      return true;
+      break;
     case eFlashMode::FlashMode_ProductID:
       if(address & 0x02)
       {
-        value = (eepromDeviceID << 24);
+        buffer[0] = (eepromDeviceID << 24);
       }
       else
       {
-        value = (eepromManufacturerCode << 24);
+        buffer[0] = (eepromManufacturerCode << 24);
       }
-      return true;
+      break;
+    case eFlashMode::FlashMode_CFI:
+      break;
     default:
-      return false;
+      break;
   }
 }
 
@@ -257,13 +256,11 @@ void FlashEEPROM::EraseSector(uint32 address)
 
   if(!IsSectorLocked(address))
   {
+    bDirty = true;
     uint8 *pEEPROM = &eeprom[address];
     for(uint32 i = 0; i < sectorSize; i++)
     {
       //Erase turns 0's to 1's
-#ifdef LIBRETRO
-      saveDirty |= *pEEPROM != 0xFF;
-#endif
       *pEEPROM++ = 0xFF;
     }
   }
@@ -280,7 +277,28 @@ void FlashEEPROM::LockSector(uint32 address)
   sectorLockStatus[i] = true;
 }
 
-#ifdef LIBRETRO
+void FlashEEPROM::LoadFromFile(const char * const fileName)
+{
+  FILE *inFile;
+  if(fopen_s(&inFile,fileName,"rb") == 0)
+  {
+    fseek(inFile,0,SEEK_END);
+    uint32 fileLength = ftell(inFile) + 1;
+    if(fileLength > DEFAULT_EEPROM_SIZE)
+    {
+      fileLength = DEFAULT_EEPROM_SIZE;
+    }
+
+    uint8 * const contents = savedContents ? savedContents : eeprom;
+    fseek(inFile,0,SEEK_SET);
+    for(uint32 i = 0; i < fileLength; i++)
+    {
+      contents[i] = (uint8)(fgetc(inFile));
+    }
+    fclose(inFile);
+  }
+}
+
 namespace {
 enum class FlashReadResult { Missing, Loaded, Failed };
 
@@ -302,80 +320,97 @@ FlashReadResult ReadFlash(const std::string& path, uint8* destination)
 }
 }
 
-bool FlashEEPROM::UseSaveFile(const std::string& path, const std::string& legacyPath)
+bool FlashEEPROM::UseSaveFile(const char* path, const char* legacyPath)
 {
-  DiscardSaveFile();
+  if(!SaveIfChanged()) return false;
+  EndImage();
+  saveFileName[0] = 0;
+  bDirty = false;
+  if(!path || strlen(path) >= sizeof(saveFileName)) return false;
   init_nuon_mem(eeprom, sizeof(eeprom));
   Reset();
-  const FlashReadResult result = ReadFlash(path, eeprom);
-  if(result == FlashReadResult::Failed)
-    return false;
-
-  if(result == FlashReadResult::Missing && path != legacyPath)
-  {
-    const FlashReadResult legacy = ReadFlash(legacyPath, eeprom);
-    if(legacy == FlashReadResult::Failed)
-      return false;
-    saveDirty = legacy == FlashReadResult::Loaded;
+  const auto status = ReadFlash(path, eeprom);
+  if(status == FlashReadResult::Failed) return false;
+  if(status == FlashReadResult::Missing && legacyPath && strcmp(path, legacyPath)) {
+    const auto legacy = ReadFlash(legacyPath, eeprom);
+    if(legacy == FlashReadResult::Failed) return false;
+    bDirty = (legacy == FlashReadResult::Loaded);
   }
-  saveFilePath = path;
+  strcpy(saveFileName, path);
   return true;
 }
 
 bool FlashEEPROM::SaveIfChanged()
 {
-  if(!saveDirty || saveFilePath.empty())
-    return true;
-
-  if(!WriteLibretroSaveFile(saveFilePath, eeprom, sizeof(eeprom)))
-    return false;
-
-  saveDirty = false;
+  if(!bDirty || !saveFileName[0]) return true;
+  const uint8* contents = savedContents ? savedContents : eeprom;
+  if(!WriteLibretroSaveFile(saveFileName, contents, sizeof(eeprom))) return false;
+  bDirty = false;
   return true;
-}
-
-void FlashEEPROM::DiscardSaveFile()
-{
-  saveFilePath.clear();
-  saveDirty = false;
-}
-#endif
-
-void FlashEEPROM::LoadFromFile(const char * const fileName)
-{
-  FILE *inFile;
-  if(fopen_s(&inFile,fileName,"rb") == 0)
-  {
-    fseek(inFile,0,SEEK_END);
-    uint32 fileLength = ftell(inFile) + 1;
-    if(fileLength > DEFAULT_EEPROM_SIZE)
-    {
-      fileLength = DEFAULT_EEPROM_SIZE;
-    }
-
-    fseek(inFile,0,SEEK_SET);
-    for(uint32 i = 0; i < fileLength; i++)
-    {
-      eeprom[i] = (uint8)(fgetc(inFile));
-    }
-    fclose(inFile);
-  }
 }
 
 void FlashEEPROM::SaveToFile(const char * const fileName)
 {
+  const uint8 * const contents = savedContents ? savedContents : eeprom;
   FILE *outFile;
   if(fopen_s(&outFile,fileName,"wb") == 0)
   {
     for(uint32 i = 0; i < DEFAULT_EEPROM_SIZE; i++)
     {
-      fputc((int)(eeprom[i]),outFile);
+      fputc((int)(contents[i]),outFile);
     }
     fclose(outFile);
   }
 }
 
-#ifdef LIBRETRO
+void FlashEEPROM::ShowImage(const uint8 * const image)
+{
+  if(!savedContents)
+  {
+    savedContents = new uint8[DEFAULT_EEPROM_SIZE];
+    memcpy(savedContents, eeprom, DEFAULT_EEPROM_SIZE);
+  }
+  memcpy(eeprom, image, DEFAULT_EEPROM_SIZE);
+  Reset();
+}
+
+void FlashEEPROM::EndImage()
+{
+  if(!savedContents)
+    return;
+  memcpy(eeprom, savedContents, DEFAULT_EEPROM_SIZE);
+  delete[] savedContents;
+  savedContents = nullptr;
+  Reset();
+}
+
+bool FlashEEPROM::ReadData(uint32 address, uint32 &value)
+{
+  switch(mode)
+  {
+    case eFlashMode::FlashMode_Read:
+      value =
+        (((uint32)(eeprom[ address      & (DEFAULT_EEPROM_SIZE - 1)])) << 24) |
+        (((uint32)(eeprom[(address + 1) & (DEFAULT_EEPROM_SIZE - 1)])) << 16) |
+        (((uint32)(eeprom[(address + 2) & (DEFAULT_EEPROM_SIZE - 1)])) << 8) |
+        (((uint32)(eeprom[(address + 3) & (DEFAULT_EEPROM_SIZE - 1)])));
+      return true;
+    case eFlashMode::FlashMode_ProductID:
+      if(address & 0x02)
+      {
+        value = (eepromDeviceID << 24);
+      }
+      else
+      {
+        value = (eepromManufacturerCode << 24);
+      }
+      return true;
+    default:
+      return false;
+  }
+}
+
+
 FlashEEPROM::Protocol FlashEEPROM::CaptureProtocol() const
 {
   Protocol p{state, errorState, uint32(mode), uint32(errorMode), {}};
@@ -392,7 +427,6 @@ void FlashEEPROM::RestoreState(const Protocol &p, const uint8 *bytes)
   std::copy_n(p.locks, DEFAULT_NUM_SECTORS, sectorLockStatus);
   if (memcmp(bytes, eeprom, sizeof(eeprom)) != 0) {
     memcpy(eeprom, bytes, sizeof(eeprom));
-    saveDirty = true;
+    bDirty = true;
   }
 }
-#endif
