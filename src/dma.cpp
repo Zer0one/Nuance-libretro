@@ -8,6 +8,12 @@
 #include "bdma_type12.h"
 #include "byteswap.h"
 #include "dma.h"
+#ifdef LIBRETRO
+#include "comm.h"
+#include <cstdio>
+#include <cstdlib>
+#endif
+#include "BduBitstream.h"
 #include "mpe.h"
 #include "NuonMemoryMap.h"
 #include "NuonEnvironment.h"
@@ -364,7 +370,7 @@ constexpr BilinearDMAHandler BilinearDMAHandlers[] =
   //Horizontal, A = 0, B = 0
   BDMA_Type5_Write_0,
   //Horizontal, A = 1, B = 0
-  UnimplementedBilinearDMAHandler,
+  BDMA_Type5_Write_1,
   //Vertical, A = 0, B = 0
   UnimplementedBilinearDMAHandler,
   //Vertical, A = 1, B = 0
@@ -399,7 +405,7 @@ constexpr BilinearDMAHandler BilinearDMAHandlers[] =
   //Horizontal, A = 0, B = 0
   BDMA_Type5_Write_0,
   //Horizontal, A = 1, B = 0
-  UnimplementedBilinearDMAHandler,
+  BDMA_Type5_Write_1,
   //Vertical, A = 0, B = 0
   UnimplementedBilinearDMAHandler,
   //Vertical, A = 1, B = 0
@@ -434,7 +440,7 @@ constexpr BilinearDMAHandler BilinearDMAHandlers[] =
   //Horizontal, A = 0, B = 0
   BDMA_Type5_Write_0,
   //Horizontal, A = 1, B = 0
-  UnimplementedBilinearDMAHandler,
+  BDMA_Type5_Write_1,
   //Vertical, A = 0, B = 0
   UnimplementedBilinearDMAHandler,
   //Vertical, A = 1, B = 0
@@ -614,8 +620,72 @@ void UnimplementedBilinearDMAHandler(MPE& mpe, const uint32 flags, const uint32 
   return;
 }
 
+static bool MainSdramDisabled(uint32 address)
+{
+  return (address >> 28) == (MAIN_BUS_BASE >> 28) &&
+         !(nuonEnv.busConfig.mainDma.memory & MainDmaConfig::EnableMemory);
+}
+
+#ifdef LIBRETRO
+// NIC11's uartsally driver accesses the board's CS0 through scalar DMA.
+// Its write-side acknowledgements and read-side event flags share an address.
+// With no serial traffic pending, writing the acknowledgement bits leaves
+// the status clear. CS0 is not a mirror of system RAM in the player.
+static void SamsungCs0Dma(MPE &mpe, uint32 flags, uint32 address, uint32 local)
+{
+  extern bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint32 &value, bool scalar);
+  const bool read = (flags & (1u << 13)) != 0;
+  uint32 *word = nullptr;
+  if((flags & ~(1u << 13)) == (1u << 16) && (local & 0xfff00000u) == MPE_DTRAM_BASE)
+    word = static_cast<uint32*>(nuonEnv.GetPointerToMemory(mpe.mpeIndex, local & ~3u));
+  uint32 value = word && !read ? SwapBytes(*word) : 0;
+  if(SamsungCs0Access(mpe.mpeIndex, mpe.pcexec, flags, address, value, word != nullptr) && read)
+    *word = SwapBytes(value);
+}
+#endif
+
+void DMAOtherBus(MPE &requester, uint32 flags, uint32 base, uint32 internal)
+{
+  const uint32 remote = 1u << 28;
+  if(!(flags & remote) || (internal >= MPE_ADDR_SPACE_BASE && internal < MPE4_ADDR_BASE))
+  {
+    DMALinear(requester, flags, base, internal);
+    return;
+  }
+  // REMOTE makes the internal endpoint a system address. When that end
+  // is system RAM, the base identifies the MPE bank, independently of
+  // the requester. Normalize to the ordinary RAM <-> local MPE transfer.
+  if((internal >> 24) != (SYSTEM_BUS_BASE >> 24) ||
+     base < MPE_ADDR_SPACE_BASE || base >= MPE4_ADDR_BASE)
+    return;
+  const uint32 bank = (base - MPE_ADDR_SPACE_BASE) / MPE_LOCAL_MEMORY_SIZE;
+  uint32 local = base & MPE_VALID_MEMORY_MASK & ~3u;
+  uint32 ram = internal & SYSTEM_BUS_VALID_MEMORY_MASK & ~3u;
+  uint32 count = (flags >> 16) & 255;
+  if(local + count * 4 > MPE_CTRL_REG_OFFSET) return;
+  while(count)
+  {
+    const uint32 available = (SYSTEM_BUS_SIZE - ram) / 4;
+    const uint32 chunk = count < available ? count : available;
+    const uint32 direction = (flags ^ (1u << 13)) & (1u << 13);
+    DMALinear(nuonEnv.mpe[bank], (chunk << 16) | direction,
+              SYSTEM_BUS_BASE + ram, MPE_ADDR_SPACE_BASE + local);
+    count -= chunk;
+    local += chunk * 4;
+    ram = 0;
+  }
+}
+
 void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32 intaddr)
 {
+#ifdef LIBRETRO
+  if((baseaddr >> 24) == 0x90 && nuonEnv.executePlayerFlash)
+  {
+    SamsungCs0Dma(mpe, flags, baseaddr, intaddr);
+    return;
+  }
+#endif
+  if(MainSdramDisabled(baseaddr)) return;
   const bool bRemote = flags & (1U << 28);
   const bool bDirect = flags & (1U << 27);
   const bool bDup = (flags & (3U << 26)); //bDup = dup | direct
@@ -627,7 +697,10 @@ void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32
   {
     if((baseaddr & 0xF0700000) != MPE_CTRL_BASE) // this is the standard case here for the vast majority of linear DMAs and the only path that continues with the different copy cases below
     {
-      baseMemory = nuonEnv.GetPointerToMemory((baseaddr >> 23) & 0x1Fu, (baseaddr & 0xFFFFFFFC));
+      // System DMA uses an absolute MPE bank address. The memory lookup takes a bank and a local address.
+      const bool mpeBank = baseaddr >= MPE_ADDR_SPACE_BASE && baseaddr < MPE4_ADDR_BASE;
+      const uint32 address = mpeBank ? baseaddr & MPE_LOCAL_MEMORY_MASK : baseaddr;
+      baseMemory = nuonEnv.GetPointerToMemory((baseaddr >> 23) & 0x1Fu, address & ~3u);
     }
     else // handle control register read/write and exit
     {
@@ -678,19 +751,34 @@ void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32
   }
   else // handle flashEEPROM read/write and exit
   {
-    //internal address is: bRemote ? system address (but still in MPE memory) : local to MPE
-    uint32* const intMemory = (uint32*)nuonEnv.GetPointerToMemory(bRemote ? (intaddr >> 23) & 0x1Fu : mpe.mpeIndex, (intaddr & 0x207FFFFC));
-
+    const uint32 target = bRemote ? (intaddr >> 23) & 0x1Fu : mpe.mpeIndex;
+    if(target >= 4 || !length)
+      return;
+    const bool oneByte = (nuonEnv.romCtrl & NuonEnvironment::RomCtrlOneByte) != 0;
+    if(oneByte)
+      length = 1;
+    const uint32 localOffset = intaddr & MPE_VALID_MEMORY_MASK & ~3u;
     if(bRead)
     {
-      uint32* const pDest32 = intMemory;
-      nuonEnv.flashEEPROM.ReadData(baseaddr - 0xF0000000,pDest32);
-      SwapScalarBytes(pDest32);
+      // The ODMA count is in 32-bit scalars. Each read goes through the flash
+      // protocol so array data and device identification keep their own semantics.
+      for(uint32 i = 0; i < length; ++i)
+      {
+        const uint32 offset = i * sizeof(uint32);
+        uint32 value;
+        if(!nuonEnv.flashEEPROM.ReadData(baseaddr - ROM_BIOS_BASE + offset, value))
+          break;
+        const uint32 dest = MPE_ADDR_SPACE_BASE + ((localOffset + offset) & MPE_VALID_MEMORY_MASK);
+        auto *word = static_cast<uint32*>(nuonEnv.GetPointerToMemory(target, dest));
+        *word = SwapBytes(oneByte ? value & 0xff000000u : value);
+        if(dest >= MPE_IRAM_BASE && dest < MPE_DTAGS_BASE)
+          nuonEnv.mpe[target].UpdateInvalidateRegion(dest, sizeof(value));
+      }
     }
     else
     {
-      const uint32* const pSrc32 = intMemory;
-      nuonEnv.flashEEPROM.WriteData(baseaddr - 0xF0000000, SwapBytes(*pSrc32));
+      const auto *word = static_cast<const uint32*>(nuonEnv.GetPointerToMemory(target, MPE_ADDR_SPACE_BASE + localOffset));
+      nuonEnv.flashEEPROM.WriteData(baseaddr - ROM_BIOS_BASE, SwapBytes(*word));
     }
     return;
   }
@@ -721,7 +809,25 @@ void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32
       pSrc32++;
       pDest32++;
     }
-
+#ifdef LIBRETRO
+    // Trace the destination after a single vector has actually been copied.
+    if(onMissingCommDevice && ((flags >> 16) & 0xffu) == 4 &&
+       (baseaddr >> 28) == (MAIN_BUS_BASE >> 28))
+    {
+      static const bool traceVectors = std::getenv("NUANCE_PERF_EVENTS") != nullptr;
+      if(traceVectors)
+      {
+        extern void libretro_log_info(const char *);
+        const uint32 *v = pDest32 - 4;
+        char line[160];
+        std::snprintf(line, sizeof(line),
+                      "N501 MDMA %s MPE%u PC=%08x main=%08x local=%08x copied=%08x %08x %08x %08x",
+                      bRead ? "read" : "write", mpe.mpeIndex, mpe.pcexec, baseaddr, intaddr,
+                      SwapBytes(v[0]), SwapBytes(v[1]), SwapBytes(v[2]), SwapBytes(v[3]));
+        libretro_log_info(line);
+      }
+    }
+#endif
     return;
   }
   // continue with more complicated non-specialized DMA cases:
@@ -975,8 +1081,64 @@ void DMALinear(MPE &mpe)
   DMALinear(mpe,flags,baseaddr,intaddr);
 }
 
+// Type 6 stores a 32-bit color followed by a 32-bit depth for each pixel.
+// Type 7 addresses only the depth word of that same framebuffer.
+static void Transfer32BitColorDepth(MPE& mpe, uint32 flags, uint32 base, uint32 xinfo, uint32 yinfo, uint32 internal)
+{
+  const unsigned pitch = ((flags >> 16) & 255u) * 8;
+  const unsigned width = (xinfo >> 16) & 1023, height = (yinfo >> 16) & 1023;
+  const unsigned left = xinfo & 2047, top = yinfo & 2047;
+  const bool read = (flags & (1u << 13)) != 0;
+  const bool direct = !read && (flags & (1u << 27));
+  const bool repeat = !read && (flags & (3u << 26));
+  const bool vertical = (flags & (1u << 8)) != 0;
+  const bool backwardsA = (flags & 1) != 0, backwardsB = (flags & (1u << 9)) != 0;
+  const bool depthOnly = ((flags >> 4) & 15) == 7;
+  const unsigned compare = (flags >> 1) & 7;
+  const bool pair = !depthOnly && compare != 7;
+  const unsigned target = (flags & (1u << 28)) ? (internal >> 23) & 3 : mpe.mpeIndex;
+  auto *local = reinterpret_cast<uint32*>(nuonEnv.mpe[target].dtrom);
+  auto *dram = reinterpret_cast<uint32*>(nuonEnv.mainBusDRAM);
+  const unsigned mask = MAIN_BUS_VALID_MEMORY_MASK >> 2;
+  const unsigned dramStart = (base & MAIN_BUS_VALID_MEMORY_MASK & ~1u) >> 2;
+  const unsigned cursor = (internal & MPE_VALID_MEMORY_MASK) >> 2;
+  const uint32 immediate = SwapBytes(internal);
+
+  for (unsigned row = 0; row < height; ++row)
+  {
+    for (unsigned col = 0; col < width; ++col)
+    {
+      const unsigned x = left + ((vertical ? backwardsB : backwardsA) ? width - 1 - col : col);
+      const unsigned y = top + ((vertical ? backwardsA : backwardsB) ? height - 1 - row : row);
+      const unsigned pixel = (dramStart + 2 * (y * pitch + x)) & mask;
+      const unsigned depth = (pixel + 1) & mask;
+      const unsigned order = vertical ? col * height + row : row * width + col;
+      const unsigned word = (cursor + (repeat ? 0 : order * (pair ? 2 : 1))) & mask;
+      const unsigned other = (word + 1) & mask;
+      if (read)
+      {
+        local[word] = dram[depthOnly ? depth : pixel];
+        if (pair) local[other] = dram[depth];
+        continue;
+      }
+
+      const uint32 value = direct ? immediate : local[word];
+      const uint32 z = (!repeat && pair) ? local[other] : value;
+      if (compare && compare != 7)
+      {
+        const uint32 existing = SwapBytes(dram[depth]), incoming = SwapBytes(z);
+        const unsigned relation = existing < incoming ? 1 : existing == incoming ? 2 : 4;
+        if (compare & relation) continue;
+      }
+      if (!depthOnly) dram[pixel] = value;
+      if (depthOnly || pair) dram[depth] = z;
+    }
+  }
+}
+
 void DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint32 xinfo, const uint32 yinfo, const uint32 intaddr)
 {
+  if(MainSdramDisabled(baseaddr & 0x7fffffffu)) return;
   // T3K special cases to optimize perf for these tiny batches (usually overall just ~16-64 values to write)
   // Note that these could be removed again, as also handled with the 'standard' pipeline, its just a much simpler codepath/early-out
   // Note that these obviously also work for all other apps that trigger these
@@ -1086,9 +1248,16 @@ void DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
       }
       break;
     case 6:
-      BilinearDMAHandlers[whichRoutine](mpe,flags,baseaddr,xinfo,yinfo,intaddr);
+    case 7:
+      if (flags & (1u << 29))
+      {
+#ifdef ENABLE_EMULATION_MESSAGEBOXES
+        MessageBox(NULL,"Chained DMA not supported","DMABiLinear Error",MB_OK);
+#endif
+        return;
+      }
+      Transfer32BitColorDepth(mpe,flags,baseaddr,xinfo,yinfo,intaddr);
       return;
-      break;
     case 8:
       BilinearDMAHandlers[whichRoutine](mpe,flags,baseaddr,xinfo,yinfo,intaddr);
       return;
@@ -1717,6 +1886,7 @@ void DMADo(MPE &mpe)
       //clear all bits except bits 13, 16 - 23, and 28
       dmaflags &= ((1U << 13) | (0xFFU << 16) | (1U << 28));
       DMALinear(mpe,dmaflags,baseaddr,intaddr);
+      mpe.TriggerInterrupt(INT_ODMADONE | INT_ODMAREADY);
     }
   }
   else if(ctrl == 0x20500600)
@@ -1725,7 +1895,7 @@ void DMADo(MPE &mpe)
     mpe.mdmacptr = cmdBlock;
 
     while(true) {
-    const uint32* const cmdptr = (uint32 *)nuonEnv.GetPointerToMemory(mpe.mpeIndex,cmdBlock,false);
+    const uint32* const cmdptr = (uint32 *)nuonEnv.GetPointerToMemory(mpe.mpeIndex,mpe.mdmacptr,false);
     const uint32 dmaflags = SwapBytes(cmdptr[0]);
     const uint32 baseaddr = SwapBytes(cmdptr[1]);
           uint32 intaddr = SwapBytes(cmdptr[2]);
@@ -1735,6 +1905,11 @@ void DMADo(MPE &mpe)
       case 0:
         //linear DMA
         DMALinear(mpe,dmaflags,baseaddr,intaddr);
+        if (!(dmaflags & (1u << 30))) mpe.TriggerInterrupt(INT_MDMADONE);
+        break;
+      case 2:
+        BduMotionDma(dmaflags,baseaddr,intaddr,SwapBytes(cmdptr[3]));
+        if (!(dmaflags & (1u << 30))) mpe.TriggerInterrupt(INT_MDMADONE | INT_MCUMBDONE);
         break;
       case 3:
       {

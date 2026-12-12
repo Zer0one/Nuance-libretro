@@ -14,6 +14,13 @@ public:
   void Free(uint32 address);
   void Init();
 
+#ifdef LIBRETRO
+  void SwapState(NuonMemoryManager &other) noexcept {
+    mainBusMemoryManager.SwapState(other.mainBusMemoryManager);
+    otherBusMemoryManager.SwapState(other.otherBusMemoryManager);
+  }
+  void TransferState(class StateIO &io);
+#endif
 private:
   MemoryManager mainBusMemoryManager;
   MemoryManager otherBusMemoryManager;

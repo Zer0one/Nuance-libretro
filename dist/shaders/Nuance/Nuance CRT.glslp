@@ -1,0 +1,4 @@
+shaders = "1"
+shader0 = "nuance-crt.glsl"
+filter_linear0 = "true"
+wrap_mode0 = "clamp_to_edge"

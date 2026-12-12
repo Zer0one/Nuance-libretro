@@ -1,8 +1,16 @@
 #include "basetypes.h"
+#ifdef LIBRETRO
+#include "DiscBios.h"
+#endif
 #include "byteswap.h"
 #include "Bios.h"
 #include "mpe.h"
 #include "NuonEnvironment.h"
+#ifdef NUANCE_DVD_PLAYBACK
+#include "DvdPresentation.h"
+#include "joystick.h"
+extern ControllerData *controller;
+#endif
 
 extern NuonEnvironment nuonEnv;
 extern void NullBiosHandler(MPE &mpe);
@@ -27,8 +35,11 @@ void API_FindDiskType(MPE &mpe)
 
 void API_IsPresenting(MPE &mpe)
 {
-  //Return "not presenting" for now
+#ifdef NUANCE_DVD_PLAYBACK
+  mpe.regs[0] = DvdPresentation::IsPlaying();
+#else
   mpe.regs[0] = 0;
+#endif
 }
 
 void API_GetFieldCounter(MPE &mpe)
@@ -64,8 +75,23 @@ void API_ForwardSpeed(MPE &mpe)
 
 void API_PresentVOB(MPE &mpe)
 {
-  //mpe.regs[0] = 1;
+#ifdef NUANCE_DVD_PLAYBACK
+  if (mpe.regs[0] == 0)
+    DvdPresentation::StartDiscCell(0, mpe.regs[1], mpe.regs[2]);
+#endif
 }
+
+#ifdef NUANCE_DVD_PLAYBACK
+static void API_PauseOn(MPE &) { DvdPresentation::SetPaused(true); }
+static void API_PauseOff(MPE &) { DvdPresentation::SetPaused(false); }
+static void API_Paused(MPE &mpe) { mpe.regs[0] = DvdPresentation::IsPaused(); }
+
+static void API_StopDVD(MPE &mpe)
+{
+  DvdPresentation::Stop();
+  mpe.regs[0] = 0;
+}
+#endif
 
 void API_StartCellStill(MPE &mpe)
 {
@@ -84,8 +110,19 @@ void API_PresentCell(MPE &mpe)
 
 void API_CellReadDone(MPE &mpe)
 {
-  //mpe.regs[0] = 1;
+#ifdef NUANCE_DVD_PLAYBACK
+  // The host presents one cell at a time. Let the guest poll for input
+  // until the last picture and audio samples have been presented.
+  mpe.regs[0] = !DvdPresentation::IsPlaying();
+#endif
 }
+
+#ifdef NUANCE_DVD_PLAYBACK
+static void API_JoyPoll(MPE &mpe)
+{
+  mpe.regs[0] = controller ? SwapBytes(controller[1].buttons) : 0;
+}
+#endif
 
 void API_ProgramChange(MPE &mpe)
 {
@@ -118,7 +155,11 @@ NullBiosHandler, //_API_IsCDA
 NullBiosHandler, //_API_IsVLM
 NullBiosHandler, //_API_IsSVR
 NullBiosHandler, //_API_JoyReset
+#ifdef NUANCE_DVD_PLAYBACK
+API_JoyPoll, //_API_JoyPoll
+#else
 NullBiosHandler, //_API_JoyPoll
+#endif
 NullBiosHandler, //_API_IsSet
 NullBiosHandler, //_API_WasSet
 NullBiosHandler, //_API_WasReleased
@@ -241,12 +282,22 @@ API_ForwardSpeed, //_API_ForwardSpeed
 NullBiosHandler, //_API_BackwardSpeed
 NullBiosHandler, //_API_IsForward
 NullBiosHandler, //_API_IsReverse
+#ifdef NUANCE_DVD_PLAYBACK
+API_PauseOn,
+API_PauseOff,
+API_Paused,
+#else
 NullBiosHandler, //_API_PauseOn
 NullBiosHandler, //_API_PauseOff
 NullBiosHandler, //_API_Paused
+#endif
 NullBiosHandler, //_API_ReleaseVOBU_Still
 NullBiosHandler, //_API_StillOff
+#ifdef NUANCE_DVD_PLAYBACK
+API_StopDVD, //_API_StopDVD
+#else
 NullBiosHandler, //_API_StopDVD
+#endif
 NullBiosHandler, //_API_SetButton
 API_PresentCell, //_API_PresentCell
 API_CellReadDone, //_API_CellReadDone
@@ -307,6 +358,9 @@ NullBiosHandler //_API_ButtonOffsetNo
 
 void InitDVDJumpTable()
 {
+#ifdef LIBRETRO
+  DiscBios::InstallDriveHandlers();
+#endif
   for(uint32 i = 0; i < 1024; i++)
   {
     PatchJumptable(DVD_JUMPTABLE_START + (i << 3U), ROM_PE_BASE + (i << 3));
@@ -315,12 +369,18 @@ void InitDVDJumpTable()
 
 void CallPEHandler(MPE &mpe, const uint32 address)
 {
+#ifdef LIBRETRO
+  if (DiscBios::HandleDrive(mpe, address)) return;
+#endif
   if(((address & 0x8FFFFFFFU) < SVC_API_JUMPTABLE_START) || ((address & 0x8FFFFFFFU) >= PTR_API_JUMPTABLE_START))
   {
     return;
   }
   else
   {
+#ifdef LIBRETRO
+    if (DiscBios::HandlePresentation(mpe, address)) return;
+#endif
     const uint32 offset = (address >> 3) & 0x7FU;
     NuonBiosHandler* table;
     switch((address >> 10) & 0x7U)
@@ -366,6 +426,8 @@ void CallPEHandler(MPE &mpe, const uint32 address)
         break;
     }
   
-    table[offset](mpe);
+    if ((table == SVC_API_Table && offset < sizeof(SVC_API_Table) / sizeof(*table)) ||
+        (table == DVD_API_Table && offset < sizeof(DVD_API_Table) / sizeof(*table)))
+      table[offset](mpe);
   }
 }

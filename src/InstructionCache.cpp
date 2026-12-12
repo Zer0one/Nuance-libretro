@@ -31,25 +31,43 @@ void InstructionCache::Invalidate()
 
 void InstructionCache::InvalidateRegion(const uint32 start, const uint32 end)
 {
-  uint32 mask = 0x80000000U;
-  uint32 validBitmapIndex = 0;
+  if (end < start)
+    return;
 
-  for(uint32 i = 0; i < numEntries; i++)
+  // Mirror the direct-mapped lookup. Small writes can only hit these
+  // slots, even if another address has the same index.
+  const uint32 first = start >> 1;
+  const uint32 count = (end >> 1) - first + 1;
+  if (count < numEntries)
   {
-    const uint32 tag = cacheEntries[i].pcexec;
-    if((tag >= start) && (tag <= end))
+    for (uint32 offset = 0; offset < count; ++offset)
     {
-      validBitmap[validBitmapIndex] &= ~mask;
+      const uint32 index = (first + offset) & (numEntries - 1);
+      const uint32 tag = cacheEntries[index].pcexec;
+      if (tag >= start && tag <= end)
+        validBitmap[index >> 5] &= ~(0x80000000U >> (index & 31));
     }
-    if(mask == 0x01)
+    return;
+  }
+
+  // A large range can reach every slot. Skip empty groups, and retain
+  // entries whose address tag lies outside the write.
+  for (uint32 firstIndex = 0; firstIndex < numEntries; firstIndex += 32)
+  {
+    uint32 bits = validBitmap[firstIndex >> 5];
+    if (!bits)
+      continue;
+    for (uint32 bit = 0; bit < 32 && firstIndex + bit < numEntries; ++bit)
     {
-      validBitmapIndex++;
-      mask = 0x80000000U;
+      const uint32 mask = 0x80000000U >> bit;
+      if (bits & mask)
+      {
+        const uint32 tag = cacheEntries[firstIndex + bit].pcexec;
+        if (tag >= start && tag <= end)
+          bits &= ~mask;
+      }
     }
-    else
-    {
-      mask >>= 1;
-    }
+    validBitmap[firstIndex >> 5] = bits;
   }
 }
 

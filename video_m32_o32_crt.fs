@@ -43,9 +43,19 @@ precision highp float;
 #define NUON_TEXEL4(t) (t).bgra
 #endif
 
-varying vec2 v_texcoord0;
-varying vec2 v_texcoord1;
-varying vec2 v_texcoord2;
+#ifdef NUON_GLSL_CORE
+#define NUON_VARYING in
+#define NUON_TEXTURE texture
+out vec4 nuonColor;
+#else
+#define NUON_VARYING varying
+#define NUON_TEXTURE texture2D
+#define nuonColor gl_FragColor
+#endif
+
+NUON_VARYING vec2 v_texcoord0;
+NUON_VARYING vec2 v_texcoord1;
+NUON_VARYING vec2 v_texcoord2;
 
 uniform sampler2D mainChannelSampler;
 uniform sampler2D overlayChannelSampler;
@@ -55,6 +65,7 @@ uniform float structOverlayChannelAlpha;
 uniform float mainIs16bit;
 
 uniform float resy;
+uniform vec3 displayBorder;
 
 uniform vec2 windowRes;
 
@@ -72,6 +83,11 @@ vec3 ycrcb2rgb(vec3 ycrcb)
 
 vec3 texture2D_main(vec2 uv_org)
 {
+  vec2 size = vec2(720., resy) * scaleInternal.xy;
+  vec2 center = uv_org + vec2(0.499);
+  if (any(lessThan(center, vec2(0.))) || any(greaterThanEqual(center, size)))
+    return clamp(ycrcb2rgb(clamp(displayBorder*expansion-preBiasExpansion, 0.0, 1.0)), 0.0, 1.0);
+
   vec2 LUT[4];
   if(mainIs16bit != 0.)
   for(int i = 0; i < 4; ++i)
@@ -81,10 +97,10 @@ vec3 texture2D_main(vec2 uv_org)
       uv.x += 1.;
     if(i > 1)
       uv.y += 1.;
-    uv = clamp(uv,vec2(0.,0.),vec2((720.0-1.0)*scaleInternal.x,(resy-1.)*scaleInternal.y));
+    uv = clamp(uv,vec2(0.,0.),size - vec2(1.));
     uv *= vec2(0.0013888889,1./resy); // 1./720
 
-    LUT[i] = texture2D(mainChannelSampler, uv).yx;
+    LUT[i] = NUON_TEXTURE(mainChannelSampler, uv).yx;
   }
 
   vec3 bilerp[4];
@@ -92,7 +108,7 @@ vec3 texture2D_main(vec2 uv_org)
   {
     vec3 mainColor;
     if(mainIs16bit != 0.)
-      mainColor = texture2D(LUTSampler, LUT[i]).xyz;
+      mainColor = NUON_TEXTURE(LUTSampler, LUT[i]).xyz;
     else
     {
       vec2 uv = uv_org;
@@ -100,10 +116,10 @@ vec3 texture2D_main(vec2 uv_org)
         uv.x += 1.;
       if(i > 1)
         uv.y += 1.;
-      uv = clamp(uv,vec2(0.,0.),vec2((720.0-1.0)*scaleInternal.x,(resy-1.)*scaleInternal.y));
+      uv = clamp(uv,vec2(0.,0.),size - vec2(1.));
       uv *= vec2(0.0013888889,1./resy); // 1./720
 
-      mainColor = NUON_TEXEL3(texture2D(mainChannelSampler, uv)); //!! throws away alpha, but should not matter as this is the final displayed buffer anyway!
+      mainColor = NUON_TEXEL3(NUON_TEXTURE(mainChannelSampler, uv)); //!! throws away alpha, but should not matter as this is the final displayed buffer anyway!
     }
 
     mainColor = clamp(mainColor*expansion-preBiasExpansion, 0.0, 1.0);
@@ -121,6 +137,11 @@ vec3 texture2D_main(vec2 uv_org)
 
 vec4 texture2D_overlay(vec2 uv_org)
 {
+  vec2 size = vec2(720., resy) * scaleInternal.zw;
+  vec2 center = uv_org + vec2(0.499);
+  if (any(lessThan(center, vec2(0.))) || any(greaterThanEqual(center, size)))
+    return vec4(0.0, 0.0, 0.0, 1.0);
+
   vec2 LUT[4];
   if(structOverlayChannelAlpha >= 0.)
   for(int i = 0; i < 4; ++i)
@@ -130,10 +151,10 @@ vec4 texture2D_overlay(vec2 uv_org)
       uv.x += 1.;
     if(i > 1)
       uv.y += 1.;
-    uv = clamp(uv,vec2(0.,0.),vec2((720.0-1.0)*scaleInternal.z,(resy-1.)*scaleInternal.w));
+    uv = clamp(uv,vec2(0.,0.),size - vec2(1.));
     uv *= vec2(0.0013888889,1./resy); // 1./720
 
-    LUT[i] = texture2D(overlayChannelSampler, uv).yx;
+    LUT[i] = NUON_TEXTURE(overlayChannelSampler, uv).yx;
   }
 
   vec4 bilerp[4];
@@ -141,7 +162,7 @@ vec4 texture2D_overlay(vec2 uv_org)
   {
     vec4 overlayColor;
     if(structOverlayChannelAlpha >= 0.)
-      overlayColor = vec4(texture2D(LUTSampler, LUT[i]).xyz,structOverlayChannelAlpha);
+      overlayColor = vec4(NUON_TEXTURE(LUTSampler, LUT[i]).xyz,structOverlayChannelAlpha);
     else
     {
       vec2 uv = uv_org;
@@ -149,10 +170,10 @@ vec4 texture2D_overlay(vec2 uv_org)
         uv.x += 1.;
       if(i > 1)
         uv.y += 1.;
-      uv = clamp(uv,vec2(0.,0.),vec2((720.0-1.0)*scaleInternal.z,(resy-1.)*scaleInternal.w));
+      uv = clamp(uv,vec2(0.,0.),size - vec2(1.));
       uv *= vec2(0.0013888889,1./resy); // 1./720
 
-      overlayColor = NUON_TEXEL4(texture2D(overlayChannelSampler, uv));
+      overlayColor = NUON_TEXEL4(NUON_TEXTURE(overlayChannelSampler, uv));
     }
 
     if(overlayColor.xyz == vec3(0.0,0.0,0.0)) // invalid overlay pixel -> fully transparent overlay pixel //!! should this also be interpolated??
@@ -179,7 +200,7 @@ vec3 texture2D_composite(vec2 mainuv, vec2 overlayuv)
   if(mainIs16bit >= 0.) // main buffer enabled?
     mainColor = texture2D_main(mainuv*vec2(720.,resy)-0.499);  //!! 0.499 because of precision problems if src width/height is rather small (Space Invaders XL)
   else
-    mainColor = vec3(0.,0.,0.); //!! ?? or disable mixing with it completely then?
+    mainColor = clamp(ycrcb2rgb(clamp(displayBorder*expansion-preBiasExpansion, 0.0, 1.0)), 0.0, 1.0);
 
   if(structOverlayChannelAlpha == 1.0) // overlay buffer not enabled? or fully transparent?
     return mainColor;
@@ -240,7 +261,7 @@ void main()
 
   col *= 1.0 - 0.23*clamp(2.0*uvw.x - (4.0*floor(uvw.x*0.5) + 2.0), 0.0,1.0); // mask pattern
 
-  gl_FragColor = vec4(col,1.0);
+  nuonColor = vec4(col,1.0);
 }
 
 #ifdef EMBED_HLSL

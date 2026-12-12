@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "Bios.h"
+#include "BduBitstream.h"
 #include "byteswap.h"
 #include "EmitMisc.h"
 #include "EmitECU.h"
@@ -765,6 +766,14 @@ NativeEmitHandler emitHandlers[] =
 static FILE *logfile = NULL;
 #endif
 
+// The flash mirrors every 2 MiB. All other fast-path banks mirror every 8 MiB.
+const std::array<uint32, 16> MPE::bankOffsetMasks = [] {
+  std::array<uint32, 16> masks{};
+  masks.fill(MPE_VALID_MEMORY_MASK);
+  masks[ROM_BIOS_BASE >> 28] = DEFAULT_EEPROM_SIZE - 1;
+  return masks;
+}();
+
 void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8* flashEEPROMPtr)
 {
   numInterpreterCacheFlushes = 0;
@@ -772,6 +781,16 @@ void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8
   numNonCompilablePackets = 0;
   assert(index < 4);
   mpeIndex = index;
+#ifdef LIBRETRO
+  // Cold boot (including a new program selected from a disc menu). Reset()
+  // also serves guest hardware resets and preserves these register values.
+  memset(reg_union, 0, sizeof(reg_union));
+  memset(tempreg_union, 0, sizeof(tempreg_union));
+  excepclr = intvec1 = intvec2 = intclr = inten1set = inten1clr = 0;
+  xybase = uvbase = linpixctl = clutbase = dabreak = 0;
+  odmacptr = mdmacptr = comminfo = dcachectl = icachectl = 0;
+  bInterpretedBranchTaken = nuances_use_tempreg_union = false;
+#endif
   InitMPELocalMemory();
   //nativeCodeCache = new NativeCodeCache(5U*1024U*1024U/*, numTLBEntries[mpeIndex]*/);
   delete instructionCache;
@@ -854,6 +873,8 @@ void MPE::InitMPELocalMemory()
 
 void MPE::Reset()
 {
+  if (mpeIndex == 2) BduReset();
+  vdmactla = vdmactlb = vdmaptra = vdmaptrb = 0;
   //Explicitly clear CSTATE bits to zero so that code works in debug mode
   dcachectl &= ~0xF0000000;
   icachectl &= ~0xF0000000;
@@ -931,12 +952,40 @@ bool MPE::LoadBinaryFile(uchar *filename, bool bIRAM)
 }
 #endif
 
+static constexpr uint32 PacketByteLimit = 128;
+
+static bool IsPlayerFlashCode(uint32 pc)
+{
+  return pc - ROM_BIOS_BASE < DEFAULT_EEPROM_SIZE && nuonEnv.executePlayerFlash;
+}
+
+void MPE::DecodeMappedPacket(InstructionCacheEntry &entry, uint32 options)
+{
+  const uint8 *bytes = GetPointerToMemoryBank(entry.pcexec);
+  if((entry.pcexec >> 28) == (ROM_BIOS_BASE >> 28))
+  {
+    // A branch decoder can look ahead through two delay packets. Assemble
+    // a contiguous window if that lookahead crosses the flash bank boundary.
+    constexpr uint32 windowSize = 3 * (PacketByteLimit + sizeof(uint32));
+    const uint32 remaining = DEFAULT_EEPROM_SIZE - (entry.pcexec & (DEFAULT_EEPROM_SIZE - 1));
+    if(remaining < windowSize)
+    {
+      alignas(uint32) uint8 window[windowSize];
+      memcpy(window, bytes, remaining);
+      memcpy(window + remaining, GetPointerToMemoryBank(ROM_BIOS_BASE), windowSize - remaining);
+      DecompressPacket(window, entry, options);
+      return;
+    }
+  }
+  DecompressPacket(bytes, entry, options);
+}
+
 inline uint32 MPE::GetPacketDelta(const uint8 *iPtr, uint32 numLevels)
 {
   bool bTerminating;
 
   uint8 packetBytes = 0;
-  uint8 deltaBytes = 0;
+  uint32 deltaBytes = 0;
 
   while(numLevels != 0)
   {
@@ -990,7 +1039,7 @@ inline uint32 MPE::GetPacketDelta(const uint8 *iPtr, uint32 numLevels)
       }
     }
 
-    if(bTerminating || (packetBytes >= 128))
+    if(bTerminating || (packetBytes >= PacketByteLimit))
     {
       numLevels--;
       packetBytes = 0;
@@ -1026,13 +1075,10 @@ void MPE::DecompressPacket(const uint8 *iBuffer, InstructionCacheEntry &pICacheE
 
     pICacheEntry.pcroute += iLength;
 
-    if(packetByteCount >= 128)
-    {
-      pICacheEntry.pcroute = pICacheEntry.pcexec + 128;
-      break;
-    }
-
     iBuffer += iLength;
+    packetByteCount += iLength;
+    if(packetByteCount >= PacketByteLimit)
+      break;
   }
   while(!bTerminating);
 
@@ -1856,6 +1902,7 @@ bool MPE::FetchDecodeExecute()
   cycleCounter = 0;
   if(mpectl & MPECTRL_MPEGO)
   {
+    if (mpeIndex == 2) BduRefreshFlags(*this);
     //StartPerformanceTimer();
 
     //uint32 blockExecuteCount = 100;
@@ -2010,6 +2057,7 @@ bool MPE::FetchDecodeExecute()
       }
     }
 
+    const bool executeMappedCode = pcexec < ROM_BIOS_BASE || IsPlayerFlashCode(pcexec);
     bool bCacheEntryValid;
     InstructionCacheEntry* const pInstructionCacheEntry = !skip_to_execute_block ? instructionCache->FindInstructionCacheEntry(pcexec,bCacheEntryValid) : 0;
     if(!skip_to_execute_block && bCacheEntryValid && (pcexec == pInstructionCacheEntry->pcexec))
@@ -2091,9 +2139,9 @@ bool MPE::FetchDecodeExecute()
     {
       pInstructionCacheEntry->pcexec = pcexec;
       pInstructionCacheEntry->frequencyCount = 1;
-      if(pcexec < ROM_BIOS_BASE)
+      if(executeMappedCode)
       {
-        DecompressPacket(GetPointerToMemoryBank(pcexec),*pInstructionCacheEntry,DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
+        DecodeMappedPacket(*pInstructionCacheEntry,DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
         if(((pcexec >= BIOS_JUMPTABLE_START) && (pcexec <= BIOS_JUMPTABLE_END)) || (pInstructionCacheEntry->packetInfo & PACKETINFO_BREAKPOINT))
         {
           pInstructionCacheEntry->packetInfo |= PACKETINFO_NEVERCOMPILE;
@@ -2163,14 +2211,18 @@ bool MPE::FetchDecodeExecute()
         {
 #ifdef USE_A64_JIT
           // Where the emulation is, for the NUANCE_A64_WATCHDOG report (libretro.cpp).
-          a64DebugBlockPc = pcexec;
-          a64DebugBlockMpe = mpeIndex;
-          a64DebugBlockRunning = 1;
-          a64PerfNativeBlocks[mpeIndex & 3]++;
+          static const bool traceBlocks = getenv("NUANCE_A64_WATCHDOG") || getenv("NUANCE_A64_DIFFTEST");
+          if (traceBlocks) {
+            a64DebugBlockPc = pcexec;
+            a64DebugBlockMpe = mpeIndex;
+            a64DebugBlockRunning = 1;
+          }
+          if (a64PerfSampleInterpreted)
+            a64PerfNativeBlocks[mpeIndex & 3]++;
 #endif
           nativeCodeCacheEntryPoint();
 #ifdef USE_A64_JIT
-          a64DebugBlockRunning = 0;
+          if (traceBlocks) a64DebugBlockRunning = 0;
 
           // Chaining: when the block that follows is already compiled, run it
           // from here instead of going back out through the scheduler and in
@@ -2229,11 +2281,14 @@ bool MPE::FetchDecodeExecute()
               pcexec = nextPc;
               cycleCounter += pNext->numPackets;
               packetsRun += pNext->numPackets;
-              a64DebugBlockPc = pcexec;
-              a64DebugBlockRunning = 1;
-              a64PerfNativeBlocks[mpeIndex & 3]++;
+              if (traceBlocks) {
+                a64DebugBlockPc = pcexec;
+                a64DebugBlockRunning = 1;
+              }
+              if (a64PerfSampleInterpreted)
+                a64PerfNativeBlocks[mpeIndex & 3]++;
               pNext->entryPoint();
-              a64DebugBlockRunning = 0;
+              if (traceBlocks) a64DebugBlockRunning = 0;
             }
           }
 #endif
@@ -2244,18 +2299,21 @@ bool MPE::FetchDecodeExecute()
     }
     else
     {
-      if(pcexec < ROM_BIOS_BASE)
+      if(executeMappedCode)
       {
         cycleCounter++;
 #ifdef USE_A64_JIT
-        a64PerfInterpreted[mpeIndex & 3]++;
-        if(pInstructionCacheEntry->packetInfo & PACKETINFO_NEVERCOMPILE)
-          a64PerfNeverCompile[mpeIndex & 3]++;
-        else
-          a64PerfWhy[mpeIndex & 3][only_find_icache_entry ? 0 : a64FreshDecode ? 1 : (pInstructionCacheEntry->packetInfo & PACKETINFO_COMPILED) ? 2 : 3]++;
-        // One in sixteen, so that looking does not slow down what is being looked at.
-        if(a64PerfSampleInterpreted && ((a64PerfInterpreted[mpeIndex & 3] & 15) == 0))
-          A64_NoteInterpretedPacket(mpeIndex, pcexec, pInstructionCacheEntry->packetInfo);
+        if (a64PerfSampleInterpreted)
+        {
+          a64PerfInterpreted[mpeIndex & 3]++;
+          if(pInstructionCacheEntry->packetInfo & PACKETINFO_NEVERCOMPILE)
+            a64PerfNeverCompile[mpeIndex & 3]++;
+          else
+            a64PerfWhy[mpeIndex & 3][only_find_icache_entry ? 0 : a64FreshDecode ? 1 : (pInstructionCacheEntry->packetInfo & PACKETINFO_COMPILED) ? 2 : 3]++;
+          // One in sixteen, so that looking does not slow down what is being looked at.
+          if((a64PerfInterpreted[mpeIndex & 3] & 15) == 0)
+            A64_NoteInterpretedPacket(mpeIndex, pcexec, pInstructionCacheEntry->packetInfo);
+        }
 #endif
 
         //prevPcexec = pcexec;
@@ -2465,7 +2523,7 @@ void MPE::PrintInstructionCachePacket(char *buffer, size_t bufSize, const Instru
   {
     sprintf_s(buffer, bufSize, "nop\n");
   }
-  else if(entry.pcexec >= ROM_BIOS_BASE && pcexec < ROM_PE_BASE)
+  else if(entry.pcexec >= ROM_BIOS_BASE && entry.pcexec < ROM_PE_BASE && !IsPlayerFlashCode(entry.pcexec))
   {
     const unsigned char idx = (entry.pcexec >> 1) & 0xFF;
     sprintf_s(buffer, bufSize, "BIOS: %s (%s)\n", BiosRoutineNames[idx], BiosJumpTable[idx] == AssemblyBiosHandler ? "ASM" : (BiosJumpTable[idx] == UnimplementedCacheHandler ? "Unimpl. Cache Handler" : (BiosJumpTable[idx] == UnimplementedMediaHandler ? "Unimpl. Media Handler" : (BiosJumpTable[idx] == NullBiosHandler ? "Null Handler" : (BiosJumpTable[idx] == WillNotImplement ? "Will not impl." : "C")))));
@@ -2484,7 +2542,7 @@ void MPE::PrintInstructionCachePacket(char *buffer, size_t bufSize, const uint32
   {
     InstructionCacheEntry entry;
     entry.pcexec = address;
-    DecompressPacket(GetPointerToMemoryBank(address),entry);
+    DecodeMappedPacket(entry);
     PrintInstructionCachePacket(buffer, bufSize, entry);
   }
 }

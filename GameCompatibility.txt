@@ -11,19 +11,16 @@ Playable.
 
 The Next Tetris
 ---------------
-Playable, very distorted music/speech.
+The original US compilation CHD reaches a timed Next Tetris match in RetroArch on Apple silicon. Press Start during the DVD presentation, select The Next Tetris with the D-pad and press A. Direct loading of tnt.cof with the disc assets also works. Fixed periodic audio corruption in the Libretro core. Completing the timed Rank 2 round plays the original Congratulations voice in RetroArch. Both opening movies in tnt.dat play to completion after selecting the game from the Toshiba disc menu. Classic Tetris also reaches a Level 1 match. In the Toshiba Games menu, the Merlin Racing and Tempest 3000 demos start and the Tetris instructions can be paged. All eight Clips entries play their videos inside the menu preview. About NUON plays full-screen and Start returns to the main menu.
 
 Merlin Racing
 -------------
-Playable, BUT some screen corruption when watching the Adventure intro, 
-and minor gfx glitches during the race.
-Also some sporadic hangs or crashes (regression??).
+Apple silicon Libretro: the Adventure intro plays through to the castle greeting. On lap one of Sunny Farms and Frozen Falls, the reported race graphics glitches and sporadic hangs or crashes did not reproduce with the ARM64 JIT and OpenGL Core. Verified pause, track changes and a race restart. A separate three-lap Arcade race on Sunny Farms reached the finish and results screen with the software renderer.
 
 Tempest 3000
 ------------
-Playable.
-(hangs, if dynamic compilation enabled and MPE3PacketHack disabled, on entering level select.
- WORKAROUND: Just enter 'options'->'vector test' first, before doing anything else)
+Playable. Apple silicon Libretro: level selection and level one verified with the JIT and MPE3PacketHack disabled.
+Older builds: if the JIT hangs on level selection, enable MPE3PacketHack or enter Options -> Vector Test first.
 
 Ballistic
 ---------
@@ -39,8 +36,8 @@ Unreleased so far, but exists. Thus not tested.
 
 Freefall 3050 A.D.
 ------------------
-Unplayable.  Will require MPEG playback, and proper reloading of code, etc.
+Apple silicon Libretro: the USA/Europe CHD plays the opening MPEG movies with audio and returns to the main menu. Start skips the second movie. Mission 1 (Skyfall) was verified through descent, movement and a homing missile pickup.
 
 Iron Soldier 3
 --------------
-Unplayable.  Will require MPEG playback, and proper reloading of code, etc.
+US retail CHD: two cold starts in RetroArch on Apple silicon reached the Hit and Run cockpit, including a run with A pressed repeatedly from the first logo. An earlier intermittent black screen during startup did not recur in these checks.

@@ -135,8 +135,8 @@ endif()
 #target_include_directories(murmurhash PUBLIC external)
 #set_property(TARGET murmurhash PROPERTY POSITION_INDEPENDENT_CODE ON)
 
-# Dear ImGui (vendored, Linux standalone uses it for the live status overlay)
-if(NOT WIN32 AND NOT BUILD_LIBRETRO)
+# Dear ImGui supplies the standalone status overlay and the Libretro timing panel.
+if(NOT WIN32 OR BUILD_LIBRETRO)
     add_library(imgui_static STATIC
         external/imgui/imgui.cpp
         external/imgui/imgui_draw.cpp
@@ -148,6 +148,7 @@ if(NOT WIN32 AND NOT BUILD_LIBRETRO)
         external/imgui
         external/imgui/backends
     )
+    target_compile_definitions(imgui_static PRIVATE $<$<BOOL:${NUANCE_GLES}>:IMGUI_IMPL_OPENGL_ES3>)
     set_property(TARGET imgui_static PROPERTY POSITION_INDEPENDENT_CODE ON)
 endif()
 
@@ -193,6 +194,7 @@ set(NUANCE_SOURCES
     src/memory.cpp
     src/MemoryManager.cpp
     src/mpe.cpp
+    src/BduBitstream.cpp
     src/MPEControlRegisters.cpp
     src/mpe_alloc.cpp
     src/nativecodecache.cpp
@@ -239,13 +241,29 @@ if(BUILD_LIBRETRO)
     # the core uses its ResolveGameFile() to resolve ISO/ZIP/CHD inputs and to
     # read data files straight from the ISO at runtime (no whole-disc extraction),
     # so libchdr + miniz are linked in below for the libretro build too.
-    # imgui_impl_x11 belongs with the other standalone-only files: the libretro
-    # build has no imgui (imgui_static is standalone-only) and pulling it in
-    # dragged X11 headers into a build that has none on macOS.
+    # The Libretro panel uses the renderer backend only.
     list(FILTER NUANCE_SOURCES EXCLUDE REGEX "NuanceMain|GLWindow|InputManager|NuanceUI|imgui_impl")
-    add_library(nuance_libretro SHARED ${NUANCE_SOURCES} src/libretro.cpp)
+    add_library(nuance_libretro SHARED ${NUANCE_SOURCES} src/libretro.cpp src/TimingHud.cpp src/TimingHudPanel.cpp src/SamsungFrontPanel.cpp src/DiscBios.cpp src/LibretroMachineState.cpp src/LibretroSlot.cpp)
     set_target_properties(nuance_libretro PROPERTIES PREFIX "" OUTPUT_NAME "nuance_libretro")
+    if(NOT NUANCE_GLES)
+        target_sources(imgui_static PRIVATE external/imgui/backends/imgui_impl_opengl2.cpp)
+    endif()
+    target_link_libraries(nuance_libretro PRIVATE imgui_static ${CMAKE_DL_LIBS})
     target_compile_definitions(nuance_libretro PRIVATE LIBRETRO)
+    option(NUANCE_DVD_PLAYBACK "Enable DVD MPEG playback through FFmpeg" OFF)
+    if(NUANCE_DVD_PLAYBACK)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(NUANCE_DVD REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
+        if(APPLE AND NUANCE_DVD_LDFLAGS_OTHER)
+            # Keep each framework paired with its name during CMake option deduplication.
+            string(REGEX REPLACE "(^|;)-framework;([^;]+)" "\\1SHELL:-framework \\2"
+                dvd_link_options "${NUANCE_DVD_LDFLAGS_OTHER}")
+            set_property(TARGET PkgConfig::NUANCE_DVD PROPERTY INTERFACE_LINK_OPTIONS "${dvd_link_options}")
+        endif()
+        target_sources(nuance_libretro PRIVATE src/DvdPresentation.cpp)
+        target_compile_definitions(nuance_libretro PRIVATE NUANCE_DVD_PLAYBACK)
+        target_link_libraries(nuance_libretro PRIVATE PkgConfig::NUANCE_DVD)
+    endif()
     set(NUANCE_TARGET nuance_libretro)
 else()
  if(NOT WIN32)

@@ -17,6 +17,8 @@ extern "C" {
 #define RETRO_DEVICE_JOYPAD   1
 #define RETRO_DEVICE_MOUSE    2
 #define RETRO_DEVICE_KEYBOARD 3
+#define RETROK_0 48
+#define RETROK_KP0 256
 #define RETRO_DEVICE_LIGHTGUN 4
 #define RETRO_DEVICE_ANALOG   5
 
@@ -65,6 +67,7 @@ enum retro_hw_context_type {
    RETRO_HW_CONTEXT_OPENGL_CORE = 3,
    RETRO_HW_CONTEXT_OPENGLES3  = 4,
    RETRO_HW_CONTEXT_OPENGLES_VERSION = 5,
+   RETRO_HW_CONTEXT_VULKAN     = 6,
    RETRO_HW_CONTEXT_DUMMY = INT32_MAX
 };
 
@@ -82,6 +85,13 @@ enum retro_hw_context_type {
 #define RETRO_ENVIRONMENT_SET_HW_RENDER              14
 #define RETRO_ENVIRONMENT_GET_VARIABLE               15
 #define RETRO_ENVIRONMENT_SET_VARIABLES              16
+#define RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE      (47 | 0x10000)
+#define RETRO_AV_ENABLE_VIDEO                         (1 << 0)
+#define RETRO_ENVIRONMENT_GET_THROTTLE_STATE           (71 | 0x10000)
+struct retro_throttle_state { unsigned mode; float rate; };
+#define RETRO_THROTTLE_FAST_FORWARD                   2
+
+#define RETRO_ENVIRONMENT_GET_FASTFORWARDING          (49 | 0x10000)
 #define RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE         17
 #define RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME        18
 #define RETRO_ENVIRONMENT_GET_LIBRETRO_PATH          19
@@ -93,9 +103,11 @@ enum retro_hw_context_type {
 #define RETRO_ENVIRONMENT_GET_PERF_INTERFACE         28
 #define RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY  30
 #define RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY         31
+#define RETRO_ENVIRONMENT_SET_CONTROLLER_INFO        35
 #define RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO         32
 #define RETRO_ENVIRONMENT_SET_GEOMETRY               37
 #define RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION    52
+#define RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER      56
 #define RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2        67
 
 typedef bool (*retro_environment_t)(unsigned cmd, void *data);
@@ -124,8 +136,8 @@ struct retro_hw_render_callback {
    unsigned version_major;
    unsigned version_minor;
    bool cache_context;
-   bool debug_context;
    retro_hw_context_reset_t context_destroy;
+   bool debug_context;
 };
 
 struct retro_system_info {
@@ -161,6 +173,17 @@ struct retro_game_info {
    const char *meta;
 };
 
+
+struct retro_disk_control_callback {
+   bool (*set_eject_state)(bool);
+   bool (*get_eject_state)(void);
+   unsigned (*get_image_index)(void);
+   bool (*set_image_index)(unsigned);
+   unsigned (*get_num_images)(void);
+   bool (*replace_image_index)(unsigned, const struct retro_game_info *);
+   bool (*add_image_index)(void);
+};
+
 #define RETRO_NUM_CORE_OPTION_VALUES_MAX 128
 
 struct retro_core_option_value {
@@ -193,6 +216,16 @@ struct retro_core_options_v2 {
 struct retro_variable {
    const char *key;
    const char *value;
+};
+
+struct retro_controller_description {
+    const char *desc;
+    unsigned id;
+};
+
+struct retro_controller_info {
+    const struct retro_controller_description *types;
+    unsigned num_types;
 };
 
 struct retro_input_descriptor {

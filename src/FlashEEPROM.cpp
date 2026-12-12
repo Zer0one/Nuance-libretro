@@ -1,15 +1,11 @@
 #include "basetypes.h"
 #include <cstdio>
 #include "FlashEEPROM.h"
+#include <algorithm>
 #ifdef LIBRETRO
 #include <cerrno>
-#include <filesystem>
 #include <vector>
-#ifdef _WIN32
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
+#include "LibretroSaveFile.h"
 #endif
 
 void FlashEEPROM::WriteData(uint32 address, uint32 data1)
@@ -194,31 +190,29 @@ void FlashEEPROM::WriteData(uint32 address, uint32 data1)
   }
 }
 
-void FlashEEPROM::ReadData(uint32 address, uint32 *buffer)
+bool FlashEEPROM::ReadData(uint32 address, uint32 &value)
 {
   switch(mode)
   {
     case eFlashMode::FlashMode_Read:
-      buffer[0] = 
+      value =
         (((uint32)(eeprom[ address      & (DEFAULT_EEPROM_SIZE - 1)])) << 24) |
         (((uint32)(eeprom[(address + 1) & (DEFAULT_EEPROM_SIZE - 1)])) << 16) |
         (((uint32)(eeprom[(address + 2) & (DEFAULT_EEPROM_SIZE - 1)])) << 8) |
         (((uint32)(eeprom[(address + 3) & (DEFAULT_EEPROM_SIZE - 1)])));
-      break;
+      return true;
     case eFlashMode::FlashMode_ProductID:
       if(address & 0x02)
       {
-        buffer[0] = (eepromDeviceID << 24);
+        value = (eepromDeviceID << 24);
       }
       else
       {
-        buffer[0] = (eepromManufacturerCode << 24);
+        value = (eepromManufacturerCode << 24);
       }
-      break;
-    case eFlashMode::FlashMode_CFI:
-      break;
+      return true;
     default:
-      break;
+      return false;
   }
 }
 
@@ -333,26 +327,8 @@ bool FlashEEPROM::SaveIfChanged()
   if(!saveDirty || saveFilePath.empty())
     return true;
 
-#ifdef _WIN32
-  const int pid = _getpid();
-#else
-  const auto pid = getpid();
-#endif
-  const std::string pending = saveFilePath + ".tmp-" + std::to_string(pid);
-  FILE* output = fopen(pending.c_str(), "wb");
-  if(!output)
+  if(!WriteLibretroSaveFile(saveFilePath, eeprom, sizeof(eeprom)))
     return false;
-
-  const bool complete = fwrite(eeprom, 1, sizeof(eeprom), output) == sizeof(eeprom);
-  const bool closed = fclose(output) == 0;
-  std::error_code error;
-  if(complete && closed)
-    std::filesystem::rename(pending, saveFilePath, error);
-  if(!complete || !closed || error)
-  {
-    std::filesystem::remove(pending, error);
-    return false;
-  }
 
   saveDirty = false;
   return true;
@@ -398,3 +374,25 @@ void FlashEEPROM::SaveToFile(const char * const fileName)
     fclose(outFile);
   }
 }
+
+#ifdef LIBRETRO
+FlashEEPROM::Protocol FlashEEPROM::CaptureProtocol() const
+{
+  Protocol p{state, errorState, uint32(mode), uint32(errorMode), {}};
+  std::copy_n(sectorLockStatus, DEFAULT_NUM_SECTORS, p.locks);
+  return p;
+}
+
+void FlashEEPROM::RestoreState(const Protocol &p, const uint8 *bytes)
+{
+  state = p.state;
+  errorState = p.errorState;
+  mode = eFlashMode(p.mode);
+  errorMode = eFlashMode(p.errorMode);
+  std::copy_n(p.locks, DEFAULT_NUM_SECTORS, sectorLockStatus);
+  if (memcmp(bytes, eeprom, sizeof(eeprom)) != 0) {
+    memcpy(eeprom, bytes, sizeof(eeprom));
+    saveDirty = true;
+  }
+}
+#endif

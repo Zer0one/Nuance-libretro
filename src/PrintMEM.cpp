@@ -193,15 +193,20 @@ static const char *GetControlRegister(const uint32 which)
       return "vdmaptra";
     case 0x1130:
       return "vdmaptrb";
-    default:
-      if((which >= 0x1200) && (which <= 0x1320))
-      {
-        return "vld-bdu???";
-      }
-      else
-      {
-        return "???";
-      }
+    case 0x1200: return "vldcmd";
+    case 0x1210: return "vldmode";
+    case 0x1220: return "vldmblock";
+    case 0x1230: return "vlcbp";
+    case 0x1240: return "vldbits";
+    case 0x1250: return "vldctrl";
+    case 0x1260: return "vldresetiqvalid";
+    case 0x1300: return "vldstatus";
+    case 0x1310: return "vlddata";
+    case 0x1320: return "vldzeros";
+    case 0x1330: return "vlddebug1";
+    case 0x1340: return "vlddebug2";
+    case 0x1350: return "vlddebug3";
+    default: return "???";
   }
 }
 

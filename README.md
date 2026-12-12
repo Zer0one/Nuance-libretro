@@ -80,22 +80,26 @@ cp build-libretro/nuance_libretro.dylib "$RA/cores/"
 cp dist/nuance_libretro.info "$RA/info/"
 mkdir -p ~/Documents/RetroArch/system/nuance
 cp bios.cof minibios.cof minibiosX.cof nuance.cfg ~/Documents/RetroArch/system/nuance/
+# On an existing installation, also update bios.cof in the active RetroArch system/nuance directory.
 
-# The core needs RetroArch's compatibility-profile "gl" driver. With the default
-# driver RetroArch picks a core-profile context and the core fails to start.
+# Optional RetroArch core override. Automatic can also select glcore if driver switching is enabled.
 mkdir -p "$RA/config/Nuance"
-echo 'video_driver = "gl"' > "$RA/config/Nuance/Nuance.cfg"
+echo 'video_driver = "glcore"' > "$RA/config/Nuance/Nuance.cfg"
 ```
 
 Use a universal RetroArch build (Homebrew: `brew install --cask retroarch-metal`);
 the plain `retroarch` cask is Intel-only. Then Load Core -> "VM Labs - NUON (Nuance)"
 and Load Content.
 
+For disc images, the Libretro core accepts CHD and ISO9660 images with
+2048-byte sectors (`.iso` or `.img`). For a compatible single-data-track
+BIN/CUE image, use a CD CHD. The core also opens NUON program files
+(`.run`, `.cof`, `.nuon` and `.cd`).
+
 On Apple silicon the core has its own Arm64 dynamic compiler (see
 [docs/arm64-jit-plan.md](docs/arm64-jit-plan.md)), and it is on by default:
-`[Arm64NativeCode]` in `nuance.cfg` is `Auto`. With it Tempest 3000 runs at the
-speed of the original hardware on an M4 Pro; interpreted, it manages about
-5 fps. The core checks at start-up that it is allowed to run generated code
+`[Arm64NativeCode]` in `nuance.cfg` is `Auto`. With it Tempest 3000 is playable on an M4 Pro; interpreted, it manages
+about 5 fps. The core checks at start-up that it is allowed to run generated code
 (RetroArch is) and falls back to the interpreter if not. With the compiler on,
 the emulation runs on its own thread, and each processor is held to the speed
 of the real one.
@@ -104,9 +108,6 @@ Options that matter here:
 
 - `[Arm64NativeCode]`: `Enabled`, `Disabled` or `Auto`. `NUANCE_ARM64_JIT=0`
   in the environment switches the compiler off for one run.
-- `[MaxFrameRate]`: a cap on how fast a game draws, for example `30`. Tempest
-  3000 does not wait for the display and plays faster when it draws faster,
-  so 30 is the setting to use for it. `Disabled` by default.
 - `NUANCE_PERF=1` logs emulation speed, stalls and what the compiler could
   not compile; `NUANCE_LOG_FILE=<path>` writes the core's log to a file.
 
@@ -115,18 +116,204 @@ asked for.
 
 ### Libretro Core Options and Save Files
 
-The Video options apply on the next running frame. **CRT Filter** selects the built-in shader. **Maximum Game Frame Rate** limits the game’s own drawing cadence, which affects the play speed of titles such as Tempest 3000. **Configuration File** uses the value loaded at game startup.
+**CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. The ARM64 JIT still runs its startup check.
+
+**Renderer (Reload Content)** is under **Video**. **Automatic** (the default)
+on macOS tries `gl` first only when that driver is configured in RetroArch.
+If RetroArch rejects it and allows driver switching, the core tries `glcore`.
+With any other configured driver, the first choice is `glcore`. If a switch
+would be needed, RetroArch must allow it. If OpenGL is unavailable, **Automatic**
+uses **Software** with the current driver and shows a notification. Software
+composes the NUON main and overlay channels on the CPU and uses nearest-neighbor
+scaling. Close and reopen content after changing the renderer.
+
+**CRT Filter** selects the built-in shader for the OpenGL renderer and can be
+changed while content is running. **Configuration File** uses the value loaded
+at game startup. For the RetroArch display effect, copy the [Nuance shader folder](dist/shaders/Nuance) into the frontend shader directory. With the `gl` video driver, set **CRT Filter** to **Disabled**, then select **Quick Menu → Shaders → Load Preset → Nuance → Nuance CRT.glslp**.
+
+**Tempest 3000: Frame Rate Hack** is always visible and defaults to **Disabled**.
+It can slow gameplay in the retail Tempest 3000 (USA, Europe) release. The core
+identifies the game by its boot program, so the hack applies to that release
+regardless of the disc image format or filename.
+
+**Quick Menu → Core Options → Video → Timing / FPS Overlay** uses the Model2EmuEx timing panel. Off is the default. Auto uses 13 px. Sizes from 11 to 14 px apply on resume. Each sample covers 61 frontend callbacks. **Actual** measures their wall-clock cadence. **Machine**, **Video**, **Audio** and **Audio Submit** show where callback time goes. **Worst** is the longest callback in the window. **Engine cap** estimates capacity from machine plus video time, and **Callback cap** uses total callback time. Both include any waits inside the measured code.
+
+The title shows the nominal NUON field rate. **Output** counts completed fields per wall-clock second. **Speed** expresses output as a percentage of the nominal rate. **Repeats** counts submissions that reuse a field or omit a picture. **Game** counts observed full-screen game buffer switches per second. A dash means the core could not identify frame boundaries, including during interlaced output, in-place drawing or DVD playback.
 
 The Input options select a D-pad, a native NUON analog stick, or a spinner driven by the left stick or mouse. In spinner mode, movement temporarily advertises a quadrature spinner to the game. D-pad input takes priority immediately. Sensitivity, inertia and direction apply to spinner mode. Changing the profile updates the emulated controller, which a game may report as a controller change.
 
+Use **Quick Menu → Save State / Load State** to save and resume the NUON machine. Slots work by capturing the active devices, including MPEG playback when the core is built with DVD support. The core compares the mounted program and disc with the slot before restoring it. Renaming a file does not change its identity. Older gameplay and Toshiba DVD slots remain readable. On Tempest 3000, a slot saved with the CHD has been reopened from its equivalent ISO in a fresh RetroArch session. The first frame after loading shows the captured picture.
+
+Low-level CD transfers resume at the saved packet and emulated cycle, including during lead-out. Open BIOS files keep their NUON descriptor, access mode and byte position. Loading reopens regular files relative to the mounted program and checks their contents. Missing, changed or unreadable files prevent restoration. Loading a slot never recreates or truncates a backing file. The core can still decline a slot during a disc program switch. When restoring MPEG playback, the decoder replays the saved cell up to the captured position. Later positions in long cells can take longer to load.
+
 The core keeps the emulated flash in a `.nuonsave` file per game in the frontend’s save directory. It reads a legacy `FlashEEPROM.bin` from the BIOS directory when starting a game without its own save and keeps that file as the migration source. The core writes changes when content closes. With no save directory, it uses `FlashEEPROM.bin` in the BIOS directory.
+
+**Tempest 3000: High Score Save Hack** is always available under **System**
+and defaults to **Disabled**. When enabled, it preserves the game's high
+scores between sessions. The setting takes effect when content is loaded.
+The hack stores the table in a `.hiscores` file in RetroArch's save directory
+and accepts existing files in Jake Smith's `T3KSCR01` format. The core leaves
+rejected files intact.
+
+### DVD presentation in Libretro
+
+Enable `NUANCE_DVD_PLAYBACK` at configure time to build the experimental DVD
+path with FFmpeg. CMake finds `libavformat`, `libavcodec`, `libavutil` and
+`libswresample` through pkg-config. A reduced FFmpeg build needs the MPEG-PS
+and MPEG-video demuxers, MPEG-2 and AC-3 decoders, and their parsers.
+This path plays contiguous DVD cells from the mounted disc. The Libretro core reads DVD CHDs and single-track cooked MODE1 CD CHDs on demand with libchdr. Only the boot executable is extracted. Other CHD layouts retain the existing ISO extraction path.
+
+A NUON-enhanced disc needs a boot program that the core can find in the root or the NUON directory. A standard DVD-Video image containing only VIDEO_TS has no such program. Starting it would require ordinary DVD player navigation and playback.
+
+On the US *The Next Tetris* compilation, the Toshiba main menu opens when the
+DVD presentation ends. Press Start to open it early. Use the D-pad to highlight *The Next Tetris*
+and press A. The menu loads the game from the mounted disc.
+
+On port 1, L3 sends DVD Display and R3 sends DVD Setup. The Samsung controller
+chords also work. Hold L and press NUON for Display, or hold R and press NUON
+for Setup. On the Interactive Sampler, Display switches a clip to full screen,
+and Setup opens the prompt to leave Enhanced Mode.
+
+
+With the Samsung DVD-N501 firmware, use the number row or numeric keypad to
+enter a title in Movie information and press A to confirm. During DVD playback,
+press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can
+also use **Quick Menu → Disc Control → Eject Disc / Insert Disc** to operate
+the same tray during DVD playback.
 
 ## Roadmap
 
-- **RetroArch CRT shader preset (optional).** Evaluate a GLSL preset (`.glslp`)
-  that applies scanlines, a mask pattern, and ghosting after the core
-  composites the NUON main and overlay channels. Compare the preset with the
-  built-in effect in Tempest 3000 using RetroArch's `gl` driver.
+🟢 Complete · 🟡 Partial · 🔵 Pending or deferred · ⚪ Optional
+
+Discuss any proposed game-specific behavior with the maintainer before implementing it. Record the affected title, the observed need and why a shared emulation change would be insufficient.
+
+For timing and performance fixes, compare the affected subsystem with a mature core before changing it. The NUON timing references are [Dolphin VI scheduling](https://github.com/libretro/dolphin/blob/ef51acdf9160/Source/Core/Core/HW/SystemTimers.cpp#L124) and [ParaLLEl-PS2 VSync](https://github.com/libretro/parallel-ps2/blob/868307a28ae615b64cf451f9f3550919c88bc235/pcsx2/Counters.c#L730).
+
+**Open work in priority order**
+
+| Status | Integration | Acceptance | Recommended AI |
+| --- | --- | --- | --- |
+| 🔵 | **14. Forward and reverse search in NUON Enhanced Mode** | Bedazzled (USA, NUON), title 1, chapter 2: the Enhanced player implements both scan directions and the chapter permits them. The Samsung firmware reads the DVD-9 lead-in, receives LBA 256, presents the Enhanced Mode prompt and reads the NUON executable after selection. Movie playback remains unverified. Nuance BIOS produced no main video with JIT or interpreter. Once the scene plays, compare normal, forward and reverse from the same position. The movie contains scrambled video packs. | Astra / High |
+
+**Completed integrations**
+
+| Status | Integration | Verified outcome |
+| --- | --- | --- |
+| 🟢 | **1. Emulation timing and RetroArch Fast Forward** | Unlimited advances BIOS time and device timers from scheduled MPE cycles. In Space Invaders XL Classic on Apple M4, the same first-wave formation crossed three rows in 11.0 s at normal speed and 10.0 s on Unlimited (1.10×). The installed core produced 66.7 NUON fields/s on Unlimited and returned to 60 fields/s and about 32,000 stereo PCM frames/s on release. Fixed 2× was previously verified with the match clock in The Next Tetris and with DVD field progression. |
+| 🟢 | **2. Second controller and local multiplayer** | RetroArch ports 1 and 2 drive [NUON BIOS slots 1 and 5](https://github.com/cubanismo/nuon-sdk/blob/main/vmlabs/doc/bios.pdf). Verified each player moved only their own cannon in Space Invaders XL Battle Mode using two virtual RetroPads. Also verified independent digital and analog input and disconnecting and reconnecting port 2. The Toshiba edition of [The Next Tetris](https://www.nuon-dome.com/tntinterview.html) supports one player. |
+| 🟢 | **3. RetroArch Restart** | Restart reboots the mounted content and preserves its flash. On Apple silicon, Space Invaders XL returned to the title screen and started a new match. Restarting during the Tempest 3000 demo rebooted the Interactive Sampler DVD and the demo reached level 1 again. A direct core check verified that pending flash writes survive Restart, the guest clock resets and system timer 2 re-arms. |
+| 🟢 | **4. Core information** | Updated the distributed and installed RetroArch information and verified the rebuilt cache. The extension list matches the core, and the description covers ARM64 JIT and software rendering. Space Invaders XL reached the title menu from ISO and IMG on Apple silicon, using OpenGL and Software respectively. |
+| 🟢 | **5. Save States** | One shared machine-state implementation passed the RetroArch save/load checks for all 10 CHDs in the acceptance set. Gameplay resumed in Tempest 3000, Space Invaders XL, Merlin Racing, The Next Tetris, Ballistic, Freefall 3050 A.D., Iron Soldier 3, Crayon Shin-Chan 3 and Doom shareware. The Interactive Sampler disc menu and the Freefall movie also resumed. Regression coverage includes Toshiba disc demos, direct programs, older slots, MPEG playback, CD packet delivery after content reload and BIOS open-file positions. |
+| 🟢 | **6. Direct CHD reading — feasibility** | A sector-reader prototype on Apple M4 prepared the same boot file in 23 ms for Freefall DVD and 11 ms for Doom CD. Full extraction took 7.77 s and 77 ms respectively. The Doom WAD, sampled game data and DVD movie sectors matched the extracted ISO. On-demand decompression is viable. The core integration is tracked separately in item 9. |
+| 🟢 | **7. DVD playback controls** | Verified the [Samsung DVD-N2000 mapping](https://www.nuon-dome.com/files/n2000manual.pdf#page=27), Display, Setup, Toshiba Start, DVD pause/resume and Save States. Of ten supported CHDs, two have DVD chapter tables. The Toshiba Clips menu played chapters 3 → 5 → 3 in RetroArch. Both chapter buttons skipped its intro and showed the prohibited-operation icon in the full-screen preview. Search inputs reached the player. Forward and reverse scan remain unverified in Enhanced Mode. |
+| 🟢 | **8. Timing / FPS Overlay** | Ported the Model2EmuEx timing panel with the same layout, thresholds and 61-frame averages. NUON counters show completed fields/s, speed, repeats and measurable game FPS. Tested normal speed, slow motion and 2× Fast Forward in Tempest 3000 on Apple silicon. Whole-picture comparisons matched main-buffer changes in the normal and Fast Forward trials. Verified software, OpenGL and OpenGL Core presentation. |
+| 🟢 | **9. Direct CHD reading** | DVD and single-track cooked MODE1 CD CHDs share a seekable disc source across boot, BIOS media access, CD transfers, DVD playback and Save States. Verified Doom E1M1 and Freefall movies, audio and Mission 1 in the installed ARM64 core. A previous Toshiba DVD slot resumed from CHD, ISO and IMG. A newly saved CHD slot restored the exact 720 × 480 frame. |
+| 🟢 | **10. The Next Tetris in-game speech** | Completing the timed Rank 2 round in RetroArch plays “Congratulations”. A recording of the final placement on the installed ARM64 core matched the original 24 kHz voice from the Toshiba disc (full-waveform correlation 0.848 with the game music present). |
+| 🟢 | **11. Interactive Sampler demo exit destination** | Both demos on the US disc return to Games with the demo just left selected. The core preserves the DVD player’s warm-restart cookie across program changes. The disc script selects the page and focus. An older slot without a cookie returned to the root menu. |
+| 🟢 | **12. Save States during disc program changes** | On the Interactive Sampler, RetroArch restored the Games menu immediately before launching Tempest 3000, the game immediately after launch, and the correct Merlin Racing selection from both sides of the return. Pending changes rejected save and load requests. A rejected save preserved the previous buffer. |
+| 🟢 | **13. Merlin Racing race finish and results** | Completed all three laps of Arcade on Sunny Farms in RetroArch with virtual RetroPad input. The player crossed the line and placed seventh in Race Results (10:34.1). No hang or repeatable visual glitch appeared in the inspected frames. |
+| 🟢 | **Content switching and CHD support** | RetroArch loaded Tempest 3000 → Merlin Racing → Tempest 3000 in one process. The CHD images made with `createcd` and `createdvd` yielded byte-identical ISO data. |
+| 🟢 | **Per-game flash saves** | Verified migration from `FlashEEPROM.bin` and retry after a failed write. |
+| 🟢 | **Controls and video options** | Integrated the spinner, D-pad priority, the built-in CRT filter and the optional Tempest 3000 frame rate hack. Verified the spinner-to-D-pad handoff with virtual input in the starting-level selector and high-score initials screen. Verified live CRT filter switching. |
+| 🟢 | **Tempest 3000 timing check on Apple silicon** | The JIT and interpreter each produced 402 visual updates over 8.33 seconds of emulated level-one gameplay on the same single-thread scheduler with the frame rate limit disabled. |
+| 🟢 | **WizzardSK interpreter optimizations** | Integrated the interpreter cache and the fast path for empty media callback queues. |
+| 🟢 | **Tempest 3000 high-score save hack** | Optional and disabled by default. When enabled, the core saves to `.hiscores` and can restore existing upstream files. Verified saving on close and restoring after a fresh RetroArch launch, plus leaving existing files untouched with the hack disabled. |
+| 🟢 | **OM3GAZX / Silvergun08 software renderer** | Added Automatic, OpenGL and Software. The CPU path uses the upstream XRGB8888 approach (`93639d2`, `fdbf346`) and studio-range color conversion (`347ba47`), and composes the NUON main and overlay channels. |
+| 🟢 | **OpenGL Core renderer** | Verified `glcore` on macOS with Tempest 3000 and the built-in CRT filter, and the Automatic switch from Vulkan to `glcore`. Verified the Software fallback with driver switching disabled. |
+| 🟢 | **Freefall 3050 A.D. DVD stream analysis** | Traced the `PresentVOB` sector range to `NUON/nuon.dat` and decoded the complete 16.75-second DVD cell as MPEG-2 video and stereo AC-3. |
+| 🟢 | **Freefall 3050 A.D. DVD presentation** | In RetroArch on Apple silicon with glcore, both opening movies ran to completion with the controller idle. The game ignores Start during the first logo and accepts it to skip the second movie. Non-silent PCM was verified through Libretro. |
+| 🟢 | **Freefall 3050 A.D. return to the game** | Restored auxiliary MPE availability and cleared stale communication handlers on return from DVD playback. Verified the main menu after natural playback and the mission HUD after synthetic Start input. The in-mission DMA findings are covered by the gameplay entry below. |
+| 🟢 | **Iron Soldier 3 startup** | Implemented MPEG macroblock decoding and motion-compensation DMA. The US retail CHD displayed the NUON logo, title, intro and main menu in RetroArch on Apple silicon. A virtual D-pad moved the selection from New Game to Load Game. |
+| 🟢 | **Iron Soldier 3 MPEG picture quality** | Fixed green blocks in predicted pictures, VLD DMA channel ordering and quantization matrix ordering. Compared 172 logo frames and 36 intro frames with the disc MPEG stream decoded by FFmpeg. The largest sample difference was 3 levels out of 255. Verified the NUON logo in RetroArch on Apple silicon. |
+| 🟢 | **Iron Soldier 3 first mission and selector** | Fixed the black screen after Start Game by implementing programmable system timer 2. Implemented 32-bit color/depth DMA for the 3D scene and clipped the video channels at the selector borders. In RetroArch on Apple silicon, Hit and Run shows terrain and buildings, responds to turning and consumes ammunition when firing. |
+| 🟢 | **Iron Soldier 3 in-game compatibility** | Fixed the freeze when moving or firing in Hit and Run. The replacement BIOS now preserves the interrupted sender’s settings when a receive callback transmits another packet. Verified movement and firing in RetroArch on Apple silicon, continued play with JIT and interpreter, and two separate supply-crate pickups through Libretro. |
+| 🟢 | **Freefall 3050 A.D. in-game compatibility** | Implemented right-to-left pixel writes to all three color buffers and corrected the MPE bank address passed by linear DMA. Verified Mission 1 in RetroArch on Apple silicon with glcore: left and right movement during descent, target approach and a pickup of eight homing missiles. Neither DMA diagnostic recurred. |
+| 🟢 | **Merlin Racing Adventure intro** | Gave receive callbacks a separate C stack on each MPE. The first audio refill had overwritten the castle renderer’s work memory. In RetroArch on Apple silicon with glcore, the castle and subtitles remained visible across audio refills. The intro finished without input and Athena greeted Paulie in the castle. |
+| 🟢 | **The Next Tetris audio** | Fixed the BIOS allocator losing track of freed logo buffers. Video DMA had overwritten the sound buffer. Compared 35.84 seconds of music and one original voice sample against the disc assets. The voice was triggered diagnostically through the game mixer. |
+| 🟢 | **Tempest 3000 JIT level selection** | Scheduled the four MPEs by executed packet count. With MPE3PacketHack disabled, the ARM64 JIT and interpreter now supply the same graphics address at the selector. Verified entry into level one and scoring in RetroArch on Apple silicon with the workaround disabled. |
+| 🟢 | **The Next Tetris compilation disc launcher** | Booted the original US CHD in RetroArch on Apple silicon with OpenGL Core. Opened the Toshiba menu, selected The Next Tetris with the D-pad and A, switched between Classic and Next in the game menu, and reached a timed Next Tetris match with the ARM64 JIT. |
+| 🟢 | **Ambient Monsters and Snake startup** | Fixed the extended immediate used in the libSYNTH reply and serviced the DAC sample interrupt. Ambient Monsters advances through the ocean scene and produces PCM. Snake reaches its title, main menu and single-player board. |
+| 🟢 | **Doom Original and Yaroze Classics CD reads** | The N50x CD interface delivers Mode 1 sectors to the guest reader on MPE 1. In RetroArch on Apple silicon, Doom loaded its complete shareware WAD and accepted fire in E1M1. Yaroze read bootload.dat and launched BreakDown from its menu into the arena. |
+| 🟢 | **Snake single-player gameplay** | The first NUON C-button direction draws the snake and the food. In RetroArch on Apple silicon, used the C buttons to start moving, turn and collect a pellet. The score rose from 0 to 100 and a new pellet appeared. |
+| 🟢 | **Iron Soldier 3 intermittent black screen during startup** | Two cold starts from the US CHD in RetroArch on Apple silicon reached the Hit and Run cockpit. The first repeated the original input schedule. The second pressed A from the first logo with the ARM64 JIT worker thread enabled. The earlier black screen did not recur. |
+| 🟢 | **The Next Tetris opening video** | Fixed the media BIOS discarding the requested offset within tnt.dat. Both opening movies played to completion from the Toshiba launcher in RetroArch on Apple silicon. Both delivered non-silent stereo PCM through Libretro. |
+| 🟢 | **Toshiba DVD intro completion** | Implemented the DVD player BIOS query for the still time following a cell. On the retail US CHD, the intro finished without input, the menu appeared on the Mac display, and selecting The Next Tetris launched the game. |
+| 🟢 | **Toshiba compilation menu video** | Verified all eight Clips previews in their menu window on the original US CHD in RetroArch on Apple silicon. About NUON plays full-screen and Start returns to the main menu. |
+| 🟢 | **Merlin Racing race graphics and stability check** | Tested lap one of Sunny Farms (Time Trial and Arcade) and Frozen Falls (Arcade) on Apple silicon with the ARM64 JIT and OpenGL Core. The Arcade races reached 2:01 and 3:53. Pause, track changes and race restart worked. The reported glitches, hangs and crashes did not reproduce in these runs. |
+| 🟢 | **RetroArch OpenGL video output** | Restored the active texture unit before presenting each frame. With the macOS `gl` driver and the crt-geom-mini preset, the Toshiba disc menu and its selection are visible over the animated background. The NUON and Eclipse logos from Iron Soldier 3 appear in color on the display. |
+| 🟢 | **CPU engine selection** | Added Automatic, Interpreter and JIT to the System core options. Verified both explicit settings in RetroArch on Apple silicon. |
+| 🟢 | **Interactive Sampler return to DVD menu** | Implemented the DVD-game exit path for `_BiosExit`. The first integration returned Tempest 3000 to the disc root and launched Merlin Racing from there in the same session. Item 11 restores the disc-authored Games selection. |
+| 🟢 | **RetroArch CRT shader preset** | Installed and compared the GLSL preset with the built-in filter on the same saved Tempest 3000 scene in the macOS gl driver. |
+| 🟢 | **RetroArch Rewind check** | On Tempest 3000, a 0.9-second rewind moved the guest field counter from 397 to 360 with a 256 MiB history and granularity 6. The current uncompressed state is 64 MiB. |
+| 🟢 | **Samsung DVD-N501 reset and BIOS selection** | In RetroArch, select **Quick Menu → Core Options → System → BIOS (Restart)**. Nuance BIOS loads games by default. Samsung DVD-N501 reads the 2 MiB XAA v1.2 dump from `system/nuance/dvd-n501_xaa_ver1.2.nic11`. Restart or reopen the content to apply. An emulated internal loader starts MPE0 with the first 128 bytes from flash. Original code loads stage two and reaches the board communication bus. Execution pauses at the first unimplemented device. |
+| 🟢 | **Samsung DVD-N501 serial bus and board initialization** | The original XAA v1.2 firmware clears and reads the SPB master status, transmits commands to the front panel and drive through Sally, and reaches the boot image service. |
+| 🟢 | **Samsung DVD-N501 programmable video interrupt** | The original firmware programs a 3,432-tick line and a 525-line raster. The installed core delivers adjacent requested interrupts one scanline apart and preserves field presentation. The Samsung splash remains visible after 106 wraps. Space Invaders XL reaches the Classic playfield with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 indexed video overlay** | Both planes are active in installed RetroArch. The aligned 720×480 overlay uses 8-bit palette indices, two per DMA unit. The original boot displays the Samsung logo with a transparent overlay. OpenGL and software checks verify opaque, transparent and partially transparent pixels. Space Invaders XL reaches the Classic playfield with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 main audio DMA and direct sample writes** | Verified the 16 KiB ring, initial and boundary interrupts, direct writes to the eight sample words during DMA and replacement by the next frame. The installed core boots NIC11 and runs Space Invaders XL Classic with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 NIC5 settings reads** | Original firmware advances through 140 settings bytes starting at 0x10 in the optional 256-byte serial EEPROM image. Sequential reads and address rollover are supported. |
+| 🟢 | **Samsung DVD-N501 packed video fields and initial controller queries** | Verified the single-source field pair, Samsung splash, paired controller transfers and initial discovery replies. With both controllers disconnected the firmware proceeds to its first overlay field list. |
+| 🟢 | **Samsung DVD-N501 digital audio initialization** | The firmware sets both IEC 958 channel status words, prepares the 16 KiB audio buffer at 0x40000000 and arms raw 32-bit output with the framing counters held in reset. In installed RetroArch MPE0 reaches the first active audio DMA request. Space Invaders XL reaches the Classic playfield with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 board output configuration** | MPE3 programs main DMA control and the GPIO 7 output latch. MPE2 asserts and releases the motion compensation unit reset. The original boot completes both sequences. DMA arbitration timing and external pin wiring remain unverified. |
+| 🟢 | **Samsung DVD-N501 CDI configuration** | The firmware selects MPEG Program Stream while the interface is held in reset. MPE3 returns from the configuration write at 0x805E524A. |
+| 🟢 | **Samsung DVD-N501 audio input to CDI** | The firmware programs audio input 2 for an external clock, selects delivery to the CDI and returns from both writes. The next request initializes IEC 958 output channel status. |
+| 🟢 | **Samsung DVD-N501 CDI reset** | The original firmware writes 1 to CDI CtrlReg 4 with TX status 0xA0, holding the CSS subunit in reset. In installed RetroArch MPE3 returns and issues the separate cdiConfig write. Space Invaders XL reaches the Classic playfield with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 DMA control read** | The firmware reads the previously programmed zero DMA control value from target 0x47, stores the reply at 0x20100DC8 and reaches the Coded Data Interface in installed RetroArch. Space Invaders XL reaches the Classic playfield with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 system timer initialization** | The original firmware sets the 54 MHz prescaler to zero and timer 0 to 599, producing a 90 kHz period after rollover. The installed ARM64 core reached the next main DMA request in RetroArch with the logo still visible. Space Invaders XL reached the Classic playfield with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 post-logo video fields** | RetroArch kept the 720 × 480 Samsung image visible across both 240-line field programs. MPE3 passed the 0x5800000F full-mask writes and ran the next stage in system RAM. Space Invaders XL reached the Classic playfield with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 boot image** | The installed ARM64 core displays the original Samsung startup image in RetroArch. The firmware returns from DisplayBootImage with R0=1. The main video channel scans the two fields from main RAM at 0x401BA800. Remote Other Bus DMA between MPE memory and system RAM uses the actual system endpoint. Space Invaders XL reaches its Classic playfield with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 external audio input clock** | The installed core completed the ain1Clock write. MPE3 then wrote 0x0D to GPIO 0x23 and reached the Serial Peripheral Bus at PC 0x807610C4. The pending packet writes zero to spbMasterStatus. Space Invaders XL reached Classic gameplay with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 audio input disable** | The NIC11 loader disabled capture on audio input 1 (ain1Data 0x104). Installed RetroArch then recorded its write of 0x40000000 to ain1Clock at 0x100. |
+| 🟢 | **Samsung DVD-N501 execution from NIC11** | MPE3 executed the loader in the original flash at 0xF0004200. In installed RetroArch it reached its first audio write at PC 0xF0004590 (target 0x43, register 0x104, value 0x3F000000). Space Invaders XL reached table selection with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 GPIO and flash handoff** | MPE3 completed the write to GPIO 0x23. Two successive RetroArch debugger stops showed the interpreter dispatching the NIC11 loader entry at 0xF0004200 to BIOS service zero and returning to the same jump at 0x2030005A. |
+| 🟢 | **Samsung DVD-N501 SDRAM readback** | In installed RetroArch, the original XAA v1.2 firmware completed DREG_INIT=0, wrote its 16-byte pattern to main RAM at 0x4000FFF0 and read the same bytes back into MPE0. MPE3 subsequently issued a GPIO request. |
+| 🟢 | **Samsung DVD-N501 main SDRAM configuration** | The installed core decoded the four operations in the first packet to 0x47 and the twelve following direct SDRAM command packets. The firmware reached DREG_INIT. Main SDRAM enable controls DMA access. Refresh and precharge use a synchronous memory model. |
+| 🟢 | **Samsung DVD-N501 boot to the first DMA controller request** | In installed RetroArch, the original XAA v1.2 firmware issued 22 packets from reset through memory, GPIO and audio setup. The first request to 0x47 matched the diagnostic trace and remained pending. The core retains bus configuration and completes SDRAM initialization commands synchronously. |
+| 🟢 | **Aries debugCtrl configuration during boot** | MPEs can program and read the debug control configuration. The installed ARM64 core accepted the original Samsung firmware write of zero and traced its next write to sysSdramCtrl. System reset, freeze, debug disable and MCU reset requests still require their device effects. |
+| 🟢 | **Aries ROM interface control** | Shared bus register romCtrl supports write/readback and single-byte flash transfers. With the installed ARM64 core, the N501 firmware programmed 0x10000009 and issued its next packet to the debug controller at 0x44. ROM bus pin timing is abstracted. |
+| 🟢 | **Shared flash DMA reads** | Original N501 code copied all 6,016 bytes and executed stage two after a diagnostic IRAM handoff. The installed ARM64 core passed Tempest 3000, Space Invaders XL and a per-game flash write/reopen check. |
+| 🟢 | **Samsung DVD-N501 miniBIOS receive query** | The N501 version 51 update and the Nuance miniBIOS contain the same non-blocking packet receive routine. Both returned identical results for an empty queue, one packet and ring wraparound in the MPE interpreter. |
+| 🟢 | **Samsung DVD-N501 first DVD position** | The installed ARM64 core read the first three data sectors of the Space Invaders XL DVD CHD. NIC11 acknowledged position 0x030002 and sent drive command 04 00 in RetroArch. The Samsung logo remained visible. Nuance BIOS reached Classic gameplay. |
+| 🟢 | **Samsung DVD-N501 drive command 04 00** | On the modeled DVD profile, original MIC2 consumes the command without a drive reply. NIC11 acknowledged transmission. RetroArch then reached a write of zero to CDI register 1. |
+| 🟢 | **Samsung DVD-N501 CDI key input initialization** | The installed ARM64 core completed the reset-state low 24-bit and high 16-bit clears. NIC11 returned to 0x805E4346. RetroArch then reached the disabled CDI reset release, and Nuance BIOS reached Space Invaders XL Classic. |
+| 🟢 | **Samsung DVD-N501 CDI reset release** | NIC11 released reset with reception disabled and MPE1 selected. The installed ARM64 core reached the subsequent Program Stream enable request in RetroArch. Reset-held, released and zero configurations passed readback and save/restore checks. |
+| 🟢 | **Samsung DVD-N501 first sector request** | In installed RetroArch, NIC11 enabled Program Stream reception, selected continuous mode, sector 0x02F200 and a four-byte postfilter, then issued rdSector. A diagnostic with no input data observed the matching drive command 05 00 02 F2 00. Nuance BIOS reached Space Invaders XL Classic. |
+| 🟢 | **Samsung DVD-N501 Toshiba command 05** | Original MIC2 queued the requested physical address when ready. Installed RetroArch armed the CDI and sent 05 00 02 F2 00. Without physical-format data NIC11 retried the same request twice in 2,400 observed callbacks. |
+| 🟢 | **Samsung DVD-N501 line-21 configuration** | NIC11 programmed the Philips SAA7128 for both fields and wrote 94 2C to each caption pair. SPB command readback and EEPROM regression passed. Nuance BIOS reached Space Invaders XL Classic. |
+| 🟢 | **Samsung DVD-N501 reconstructed DVD lead-in** | The drive generates physical-format data from a single-layer DVD profile and the mounted image length. In RetroArch MPE1 received sector 0x02F200, reported 0x02F211 to MPE3, and NIC11 reached CDI command 6. The same build passed Space Invaders XL Classic with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 CDI command 6** | NIC11 consumes a five-byte intermediate result for bank A, requests bank B, then reads the DVD data area through physical sector 0x030240 on Space Invaders XL. The installed core models both results as zero for the reconstructed DVD profile. Nuance BIOS reached Classic gameplay. |
+| 🟢 | **Samsung DVD-N501 NIC5 page programming** | NIC11 commits 140 settings bytes at 0x10–0x9B in 18 writes. After a RetroArch reset, the firmware reads back all 140 bytes from the in-session EEPROM. The original NIC5 image is preserved. |
+| 🟢 | **Samsung DVD-N501 active digital audio** | Original NIC11 enables 16-bit normal IEC 958 output, stops the running DMA and changes the serial mute controls. Device checks verified the independent digital pair, channel status, block rollover and main DMA interrupts. |
+| 🟢 | **Samsung DVD-N501 continuous sector read on MPE0** | With CDI descrambling disabled, MPE0 receives sector 0x02F200 and sends completion message 0xD1. The expected physical-format bytes reach MPE3 RAM. |
+| 🟢 | **Samsung DVD-N501 encoder and disc completion** | NIC11 initializes the Philips encoder over SPB, reaches Samsung Loading and dispatches the MPE3 completion callback for the lead-in. The optical pickup advances while the CDI filter is closed. A new read starts at a sector boundary. The original firmware reads the Space Invaders XL executable through sector 0x030650. |
+| 🟢 | **Samsung DVD-N501 packed stereo and scaled video** | Aries audio DMA mode 0 clocks packed stereo samples to the front and IEC 958 outputs. The original firmware displays the 272 × 260 Space Invaders XL title screen in RetroArch with both controller ports disconnected. The same core reaches Classic gameplay with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 RetroPad discovery and game input** | NIC11 enumerates the pad, assigns its address and reads its switches over Polyface. In RetroArch, Start opens the Space Invaders XL menu, A selects Classic, and Right and A move and fire in the first wave. Unassigned logical MPE targets honor transmit failure and retry. Classic gameplay also passed with Nuance BIOS. |
+| 🟢 | **Samsung DVD-N501 external host receive mailbox** | The Sampler firmware can send its 0x11 packet to the external host. The mailbox preserves the four words, source and interrupt until read. Its busy behavior and reset passed a device check. |
+| 🟢 | **Samsung DVD-N501 MPEG field display** | Aries DMA presents separate 4:2:0 luma and chroma buffers in the observed full-width mode 16 configuration. The installed core displayed the Sampler logo and Enhanced Mode prompt. A software-renderer test verified independent plane addresses and chroma sharing. |
+| 🟢 | **Samsung DVD-N501 Exit Enhanced Mode** | On Interactive Sampler (USA), NUON + R opened the exit prompt. Confirming Yes triggered the firmware's Aries system reset. After NIC11 restarted, the same chord opened the ordinary Samsung Setup sidebar. The Setup window is covered below. |
+| 🟢 | **Samsung DVD-N501 ordinary DVD Setup** | On Interactive Sampler (USA), all six Setup categories appear beside the live 540 × 360 MPEG preview. The RetroPad selects Movie, opens its information panel and returns to full-screen playback. Verified after the firmware's Exit Enhanced Mode reset. |
+| 🟢 | **Samsung DVD-N501 ordinary DVD search and chapter commands** | On title 3 of Interactive Sampler (USA), C-Right and C-Left select forward and reverse search. RetroArch showed the speed indicators and the drive sought in each direction. C-Down restarted chapter 1 at LBA 819832. C-Up reached chapter 2 at LBA 872231 and the firmware proceeded to title 4. |
+| 🟢 | **Samsung DVD-N501 title transition and DVD menu highlights** | On Interactive Sampler (USA), advancing through the last chapter of title 3 reaches the title 4 menu. The Aries sub-picture plane displays the authored highlight. The RetroPad moves it between Clips and About NUON and opens the Clips submenu. |
+| 🟢 | **Samsung DVD-N501 numeric title selection** | In Movie information, entering 04 and pressing A changes title 03 of 11 to 04 of 11 and opens the title 4 menu. The Samsung panel receive latch accepts all ten digits. |
+| 🟢 | **Samsung DVD-N501 tray commands** | During Sampler playback, NUON + L + R opens the tray through Toshiba MIC2 command 07. Start closes it through command 08. The firmware rereads the lead-in and returns to Play Enhanced Mode. |
+| 🟢 | **Samsung DVD-N501 RetroArch Disc Control** | During Interactive Sampler playback, eject and insert use the Samsung panel command. The firmware opens and closes the tray, reads the lead-in again and returns to Play Enhanced Mode. The mounted image and an empty tray are supported, including changes requested while paused. |
+| 🟢 | **Samsung DVD-N501 front-panel protocol** | Traced title, chapter, time, player and tray state with Interactive Sampler in RetroArch. Isolated firmware inputs identify the audio, angle, repeat, speed and intensity commands. |
+| 🟢 | **Samsung DVD-N501 front-panel display** | Video offers Off (default), full or half size, four corners and background opacity. Samsung firmware updates the nine-character display and indicators. Verified in RetroArch with Software, OpenGL and OpenGL Core, including Timing / FPS in the same corner. [Samsung panel diagram](https://www.nuon-dome.com/files/n501manual.pdf#page=5) · [Lit front view](https://www.nuon-dome.com/pix/n501front.jpg) |
+
+**Final checks and optional evaluations**
+
+| Status | Integration | Scope |
+| --- | --- | --- |
+| 🔵 | **Final checks** | **Tempest 3000** — Switch from spinner to D-pad on a physical controller in the starting-level selector and during high-score initials entry.<br>**Space Invaders XL** — Move each cannon in Battle Mode using two physical gamepads.<br>**Samsung DVD-N501** — Review the proposed remote keyboard assignments in the workbook. |
+| ⚪ | **ARM64 performance comparison** | The emulation-thread and JIT delay-slot optimizations are integrated. Merlin Racing reached the track. Compare race performance with the standalone port after both ports share the same engine updates. |
+| ⚪ | **Samsung DVD-N501 original firmware and ordinary DVD playback** | Keep the current Nuance BIOS and miniBIOS as the default game path with its existing features. Space Invaders XL reaches Classic gameplay with one RetroPad. A physical Polyface capture could further characterize the internal effect of discovery command 0xB0. Share Aries emulation between both paths. Use the original player firmware to handle DVD-Video and NUON Enhanced discs. Ordinary Setup, chapter commands and search are verified on the Interactive Sampler. |
+| ⚪ | **Samsung DVD-N501 display protocol details** | The media refresh sends command 05 with a disc-class flag. Command 09 sends F0 during boot and 04 during Sampler recognition. The firmware maps video-field bit 20 (hex) to indicator bit 01 of command 03. Identify the corresponding physical indications. Compare segment shapes and brightness with an original panel if one becomes available. |
+| ⚪ | **Samsung DVD-N501 remote control** | The two-column keyboard mapping for all 49 physical controls is ready for maintainer review. Digits already work on the number row and keypad. Implement the reviewed player mappings after the workbook is returned. TV Power, TV/Video, Volume and Channel are proposed as unassigned. |
+| ⚪ | **Tempest 3000 comparison with original NUON hardware (optional)** | Compare distinct frame updates and gameplay pacing in the same scenes and settings with the uncapped core. Use an original NUON player or a direct capture that preserves individual video fields. Use the results to assess which settings of the optional frame rate hack, if any, bring gameplay pacing closer to the original. |
+| ⚪ | **State transfer cost and Run-Ahead** | Median save and restore times were each 90–99 ms on Apple M4. Reduce state-transfer cost for finer Rewind and one-frame Run-Ahead. For Run-Ahead, also make frame advancement repeatable after restore. Verify matching video, PCM and guest state in Tempest 3000 and Space Invaders XL. |
+| ⚪ | **Netplay** | Two fresh instances restored the same state and received the same two-pad inputs. The first different picture occurred at callback index 5 in Tempest 3000 and 13 in Space Invaders XL. Once local replay and rollback cost meet the requirements, verify a two-player session in Space Invaders XL. |
+| ⚪ | **Further Samsung DVD-N501 BIOS routines** | Compare additional original flash routines when a specific compatibility discrepancy points to one. The packet receive query has been checked against the Samsung update. |
+| ⚪ | **Original DVD lead-in comparison** | If a pressed Space Invaders XL disc or a matching layer-zero PFI capture becomes available, compare physical sector 0x02F200 with the modeled response and document any firmware-visible differences. |
+| ⚪ | **CSS-protected DVD images** | Evaluate optional playback using title keys supplied by the user for the mounted disc. Assess which disc metadata each image format preserves and whether to deliver clear video sectors or emulate the original N501 CDI key-bank exchange. |
 
 ## Project structure
 
@@ -325,9 +512,7 @@ The configuration entries applicable to dynamic compilation are:
   Note that these files can grow in size very quickly.  It is not uncommon for the files to
   grow beyond 500 megabytes or even wrap around the maximum file size of 4 GB, recommended: `Disabled`
 
-- **`[MPE3PacketHack]`** `Enabled`/`Disabled`: toggles a dynamic compiler hack that avoids e.g. a hang in T3K, recommended: `Enabled`
-  (otherwise (Disabled), for T3K please use the recommendation in GameCompatibility.txt instead)
-  (one can also choose `T3K` for the minimal subset needed to make T3Ks level select hang go away)
+- **`[MPE3PacketHack]`** controls single-packet compilation for MPE3 system-bus code. `Enabled` applies it to that address space, `T3K` limits it to the historical Tempest 3000 workaround range, and `Disabled` uses normal blocks. The default is `Enabled`. Tempest 3000 reaches level one on the Apple silicon Libretro core with this option disabled.
 
 ## Flash ROM Support
 
@@ -392,9 +577,7 @@ The constant propagation optimizations are still being debugged.  Most programs 
 be safely run with constant propagation turned on while others may not.  Dead code
 elimination is extremely buggy.  Some programs will appear to be working smoothly only
 to freeze unexpectedly later on.  Play around with compiler options to determine the best
-setting for a particular program.  The MPE3PacketHack is an option to enable in order to
-resolve e.g. T3K to hang during level selection. It may also fix (yet unknown) hangs
-in other apps/games.
+setting for a particular program.  For reports of a Tempest 3000 level-selection hang on older builds, see the compatibility notes in GameCompatibility.txt.
 
 ### Pixel shader issues
 
@@ -421,10 +604,10 @@ game as the "player died" sound never "finishes" causing a wait loop to execute 
 
 ### SYNTH support
 
-At this point in time, libSYNTH is not supported.  Unlike libNISE, the synth code
-configures the audio DAC to interrupt after each sample.  This is impossible to
-emulate using a timer based approach.  It may be possible to use a performance timer
-(e.g. timestamp counter) but this method of timing is not currently supported.
+In the Libretro core, libSYNTH uses the audio DMA sample interrupt. In the
+tested stereo configuration the guest advances eight frames per interrupt.
+The core transfers those samples at the selected output rate. Ambient Monsters
+uses this path for its soundtrack, and Snake uses it during startup.
 
 ### Sound support
 

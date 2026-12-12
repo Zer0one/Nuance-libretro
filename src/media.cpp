@@ -1,5 +1,10 @@
+#include "LibretroMediaState.h"
+#include <algorithm>
 #include <chrono>
 #include "basetypes.h"
+#ifdef LIBRETRO
+#include "DiscBios.h"
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <string>
@@ -73,16 +78,6 @@ static bool   s_cbReturnPending = false;
 
 #ifdef MEDIA_ASYNC_CALLBACKS
 // Asynchronous (delayed-FIFO) state
-struct PendingMediaCB
-{
-  uint32 callback;           // 0 = "delivery only", no user callback fires
-  uint32 cbR0;               // reg0 handed to the callback (MCB_END/MCB_EVERY/MCB_ERROR)
-  uint32 cbR1;               // reg1 handed to the callback (block index / -1 / count)
-  uint64 fireAtCycle;        // s_tickCounter threshold at which to act
-  uint32 destAddr;           // NUON RAM address to copy data to (0 = no copy)
-  std::vector<uint8_t> data; // intermediate buffer slice; empty = no copy
-};
-
 static std::deque<PendingMediaCB> s_cbFifo[4]; // queue per MPE
 
 // Per-MPE step counter for callback scheduling. Using mpe.cycleCounter
@@ -515,16 +510,10 @@ static uint32 ReadDiscBlocks(const std::string &fileName, const uint32 startbloc
         uint32_t lba, fsize;
         if(isoReader.findFile(isoPath.c_str(), lba, fsize))
         {
-          FILE* isoFp = ISO_FOPEN(g_ISOPath.c_str(), "rb");
-          if(isoFp)
-          {
-            // int64_t rather than off64_t: the latter is a glibc type that
-            // macOS does not have (its off_t is already 64-bit), and ISO_FSEEK
-            // casts to whatever the platform's seek function takes anyway.
-            const int64_t byteOffset = (int64_t)lba * 2048 + (int64_t)startblock * BLOCK_SIZE_DVD;
-            ISO_FSEEK(isoFp, byteOffset, SEEK_SET);
-            readCount = (uint32)fread(dst, BLOCK_SIZE_DVD, blockcount, isoFp);
-            fclose(isoFp);
+          const uint64_t offset = uint64_t(lba) * 2048 + uint64_t(startblock) * BLOCK_SIZE_DVD;
+          const size_t count = size_t(blockcount) * BLOCK_SIZE_DVD;
+          if (count / BLOCK_SIZE_DVD == blockcount) {
+            readCount = uint32(isoReader.readBytes(offset, dst, count) / BLOCK_SIZE_DVD);
             ioAttempted = true;
           }
         }
@@ -554,8 +543,138 @@ struct ReadAhead
 } g_readAhead;
 }
 
+#ifdef LIBRETRO
+void MediaAdvanceVideoWait(const uint64 fieldUs)
+{
+#ifdef MEDIA_ASYNC_CALLBACKS
+  // MPE3 executes no packets while VidSync waits. The disc still transfers
+  // data at its advertised rate. Leave callback dispatch to the next safe
+  // instruction boundary, just as for a read issued by a running MPE.
+  if(g_mediaCbPending[3])
+    s_tickCounter[3] += fieldUs * DATA_RATE_DVD * MEDIA_CYCLES_PER_BLOCK /
+                        (1000000ULL * BLOCK_SIZE_DVD);
+#endif
+}
+#endif
+
+#ifdef LIBRETRO
+// Rebuild DVD handles under the currently mounted image's extraction directory.
+static bool RelativeMediaName(const std::string &name)
+{
+  if (name.empty()) return true;
+  if (name.front() == '/' || name.front() == '\\' ||
+      name.find(':') != std::string::npos || name.find('\0') != std::string::npos) return false;
+  size_t start = 0;
+  while (start < name.size()) {
+    const size_t end = name.find_first_of("/\\", start);
+    if (name.compare(start, end - start, "..") == 0) return false;
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return true;
+}
+
+bool CaptureMediaState(LibretroMediaState &s)
+{
+  static_assert(LAST_DVD_FD - FIRST_DVD_FD + 1 == std::tuple_size_v<decltype(s.handles)>);
+  const std::string base = nuonEnv.GetDVDBase();
+  for (int i = FIRST_DVD_FD; i <= LAST_DVD_FD; ++i) {
+    const auto &path = fileNameArray[i];
+    auto &handle = s.handles[i - FIRST_DVD_FD];
+    handle.open = !path.empty();
+    if (handle.open && !path.starts_with(base)) return false;
+    handle.relativeName = path.empty() ? "" : path.substr(base.size());
+    if (!RelativeMediaName(handle.relativeName)) return false;
+    handle.mode = fileModeArray[i];
+  }
+  s.processor = media_mpe;
+  s.allocated = media_mpe_allocated != 0;
+  s.calling = bCallingMediaCallback;
+  s.returnPending = s_cbReturnPending;
+  s.savedRz = s_cbSavedRz;
+  s.returnR0 = s_cbReturnR0;
+  s.returnR1 = s_cbReturnR1;
+  s.shimInstalled = BiosJumpTable[MEDIA_CB_SHIM_INDEX] == MediaCallbackReturnShim;
+#ifdef MEDIA_ASYNC_CALLBACKS
+  std::copy_n(s_cbFifo, 4, s.requests.begin());
+  std::copy_n(s_tickCounter, 4, s.ticks.begin());
+  std::copy_n(s_asyncSavedRegUnion, s.interruptedRegs.size(), s.interruptedRegs.begin());
+  s.interruptedPc = s_asyncSavedPc;
+  s.interruptedSp = s_asyncSavedSp;
+  s.asyncActive = s_asyncCbActive;
+#endif
+  return true;
+}
+
+bool PrepareMediaState(LibretroMediaState &s)
+{
+  if (s.processor >= 4) return false;
+  const std::string base = nuonEnv.GetDVDBase();
+  for (auto &handle : s.handles) {
+    if (!RelativeMediaName(handle.relativeName)) return false;
+    if (!handle.open && !handle.relativeName.empty()) return false;
+    if (handle.open) handle.relativeName.insert(0, base);
+  }
+  for (const auto &queue : s.requests) {
+    for (const auto &request : queue) {
+      if (request.data.empty()) continue;
+      const uint32 addr = request.destAddr;
+      if (addr < MPE_ADDR_SPACE_BASE || addr >= SRAM_0_BASE) return false;
+      const uint32 mask = addr < MAIN_BUS_BASE ? MPE_VALID_MEMORY_MASK :
+                          addr < SYSTEM_BUS_BASE ? MAIN_BUS_VALID_MEMORY_MASK : SYSTEM_BUS_VALID_MEMORY_MASK;
+      if (request.data.size() > 1ULL + mask - (addr & mask)) return false;
+    }
+  }
+
+  return true;
+}
+
+void InstallPreparedMediaState(LibretroMediaState &&s)
+{
+  // Prefetched bytes have not reached the guest. The current disc can supply
+  // them again. Join the outstanding host read before replacing its storage.
+  if (g_readAhead.task.valid()) g_readAhead.task.wait();
+  g_readAhead = {};
+  for (int i = FIRST_DVD_FD; i <= LAST_DVD_FD; ++i) {
+    auto &handle = s.handles[i - FIRST_DVD_FD];
+    fileNameArray[i].swap(handle.relativeName);
+    fileModeArray[i] = handle.mode;
+  }
+  media_mpe = s.processor;
+  media_mpe_allocated = s.allocated;
+  bCallingMediaCallback = s.calling;
+  s_cbReturnPending = s.returnPending;
+  s_cbSavedRz = s.savedRz;
+  s_cbReturnR0 = s.returnR0;
+  s_cbReturnR1 = s.returnR1;
+  extern void NullBiosHandler(MPE &);
+  BiosJumpTable[MEDIA_CB_SHIM_INDEX] = s.shimInstalled ? MediaCallbackReturnShim : NullBiosHandler;
+#ifdef MEDIA_ASYNC_CALLBACKS
+  for (unsigned i = 0; i < 4; ++i) {
+    s_cbFifo[i].swap(s.requests[i]);
+    g_mediaCbPending[i] = !s_cbFifo[i].empty();
+  }
+  std::copy(s.ticks.begin(), s.ticks.end(), s_tickCounter);
+  std::copy(s.interruptedRegs.begin(), s.interruptedRegs.end(), s_asyncSavedRegUnion);
+  s_asyncSavedPc = s.interruptedPc;
+  s_asyncSavedSp = s.interruptedSp;
+  s_asyncCbActive = s.asyncActive;
+#endif
+}
+
+bool RestoreMediaState(LibretroMediaState s)
+{
+  if (!PrepareMediaState(s)) return false;
+  InstallPreparedMediaState(std::move(s));
+  return true;
+}
+#endif
+
 void MediaResetForReload()
 {
+#ifdef LIBRETRO
+  DiscBios::Reset();
+#endif
   // The read-ahead task can still be using the previous game's disc image.
   if(g_readAhead.task.valid())
     g_readAhead.task.wait();
@@ -973,17 +1092,38 @@ void MediaIoctl(MPE &mpe)
           break;
         case eMedia::MEDIA_IOCTL_SET_END:
           break;
-        case eMedia::MEDIA_IOCTL_GET_PHYSICAL: //!! Ballistic and Tetris trigger this
+        case eMedia::MEDIA_IOCTL_GET_PHYSICAL:
           if(value)
           {
-            uint32* const ptr = (uint32 *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, value);
-            //!! For now, return physical sector zero, but in the future there needs to be some sort
-            //of TOC to allow for loading from image files in which case the base file sector will
-            //be non-zero
-            *ptr = SwapBytes(0u);
+            void* const ptr = nuonEnv.GetPointerToMemory(mpe.mpeIndex, value);
+            uint32 physical = 0;
+#ifdef LIBRETRO
+            // The same guest word supplies a file-relative block and receives
+            // its address on the mounted disc. The return register is the layer.
+            extern std::string g_ISOPath, g_ISOPrefix;
+            if(!g_ISOPath.empty())
+            {
+              const auto& file = fileNameArray[handle];
+              const auto name = file.substr(file.find_last_of("/\\") + 1);
+              ISO9660Reader reader;
+              uint32 relative, first, bytes;
+              memcpy(&relative, ptr, sizeof(relative));
+              relative = SwapBytes(relative);
+              if(!reader.open(g_ISOPath.c_str()) ||
+                 !reader.findFile((g_ISOPrefix + '/' + name).c_str(), first, bytes) ||
+                 uint64(relative) * BLOCK_SIZE_DVD >= bytes ||
+                 uint64(first) + relative > UINT32_MAX)
+              {
+                mpe.regs[0] = uint32(-1);
+                break;
+              }
+              physical = first + relative;
+            }
+#endif
+            physical = SwapBytes(physical);
+            memcpy(ptr, &physical, sizeof(physical));
           }
-          //return DVD layer 0 (should this be zero-based or one-based?)
-          mpe.regs[0] = 0;
+          mpe.regs[0] = 0; // single-layer image
           break;
         case eMedia::MEDIA_IOCTL_OVERWRITE:
           break;

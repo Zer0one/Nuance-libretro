@@ -90,7 +90,7 @@ void AudioSetChannelMode(MPE &mpe)
 
   nuonEnv.nuonAudioChannelMode = newMode;
   nuonEnv.nuonAudioBufferSize = nuonEnv.GetBufferSize(newMode);
-  if(newMode & ENABLE_SAMP_INT)
+  if((newMode & ENABLE_SAMP_INT) && nuonEnv.nuonAudioPlaybackRate)
     nuonEnv.cyclesPerAudioInterrupt = 54000000/nuonEnv.nuonAudioPlaybackRate;
 
   nuonEnv.RestartAudio();

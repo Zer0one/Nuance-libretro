@@ -72,3 +72,31 @@ void NuonMemoryManager::Init()
     otherBusMemoryManager.Add(BIOS_FUNCTIONS_BASE + BIOS_FUNCTIONS_SIZE, SYSTEM_BUS_SIZE - (8U*1024U*1024U));
   }
 }
+
+#ifdef LIBRETRO
+#include "LibretroStateIO.h"
+
+void MemoryManager::TransferState(StateIO &io, uint32 base, uint32 bytes)
+{
+  const auto fits = [base, bytes](uint32 first, uint32 count) {
+    return first >= base && first - base < bytes && count && count <= bytes - (first - base);
+  };
+  if (!io.length(freeBlockVector, bytes, 12)) return;
+  for (auto &block : freeBlockVector) {
+    io.fields(block.startAddress, block.endAddress, block.numBytes);
+    if (!fits(block.startAddress, block.numBytes) ||
+        block.endAddress != block.startAddress + block.numBytes - 1) io.reject();
+  }
+  if (!io.length(allocatedBlockVector, bytes, 8)) return;
+  for (auto &block : allocatedBlockVector) {
+    io.fields(block.startAddress, block.numBytes);
+    if (!fits(block.startAddress, block.numBytes)) io.reject();
+  }
+}
+
+void NuonMemoryManager::TransferState(StateIO &io)
+{
+  mainBusMemoryManager.TransferState(io, MAIN_BUS_BASE, MAIN_BUS_SIZE);
+  otherBusMemoryManager.TransferState(io, SYSTEM_BUS_BASE, SYSTEM_BUS_SIZE);
+}
+#endif

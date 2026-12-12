@@ -7,12 +7,25 @@
 extern NuonEnvironment nuonEnv;
 ControllerData *controller;
 #ifdef LIBRETRO
+bool nuonGamepadConnected[NUON_GAMEPAD_PORTS] = {true, true};
 uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
 #else
 static constexpr uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
 #endif
 
 #define NUM_CONTROLLER_ENTRIES (9)
+
+static bool GamepadConnected(uint32 slot)
+{
+#ifdef LIBRETRO
+  for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port)
+    if (slot == NuonGamepadSlot(port))
+      return nuonGamepadConnected[port];
+  return false;
+#else
+  return slot == 1;
+#endif
+}
 
 void ControllerInitialize(MPE &mpe)
 {
@@ -21,54 +34,39 @@ void ControllerInitialize(MPE &mpe)
   controller = (ControllerData *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex, CONTROLLER_ADDRESS));
   for(uint32 i = 0; i < NUM_CONTROLLER_ENTRIES; i++)
   {
-    controller[i].config = 0;
-    controller[i].buttons = 0;
-    controller[i].remote_buttons = 0;
-    controller[i].d1.xAxis = 0;
-    controller[i].d2.yAxis = 0;
-    controller[i].d3.xAxis2 = 0;
-    controller[i].d4.yAxis2 = 0;
-    controller[i].d5.quadjoyX = 0;
-    controller[i].d6.quadjoyY = 0;
+    controller[i] = {};
+    if (GamepadConnected(i))
+      controller[i].config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT | nuonControllerProperties);
   }
-
-  controller[1].config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT | nuonControllerProperties);
 }
 
 void DeviceDetect(MPE &mpe)
 {
   const uint32 slot = mpe.regs[0];
-
-  if(slot == 1)
+  if (!controller || slot >= NUM_CONTROLLER_ENTRIES)
   {
-    uint32 config = SwapBytes(controller[1].config);
-
-    if((config & CONTROLLER_CHANGED_BIT) == 0)
-    {
-      mpe.regs[0] = 0xFFFFFFFFU; //unchanged: -1
-      return;
-    }
-
-    if(controller)
-    {
-      config = SwapBytes((uint32)CONTROLLER_STATUS_BIT | nuonControllerProperties);
-
-      controller[1].config = config;
-    }
-
-    mpe.regs[0] = 1;
+    mpe.regs[0] = 0;
+    return;
   }
-  else
+#ifndef LIBRETRO
+  if (slot != 1)
   {
-    controller[slot].config = 0;
-    controller[slot].buttons = 0;
-    controller[slot].d1.xAxis = 0;
-    controller[slot].d2.yAxis = 0;
-    controller[slot].d3.xAxis2 = 0;
-    controller[slot].d4.yAxis2 = 0;
-    controller[slot].d5.quadjoyX = 0;
-    controller[slot].d6.quadjoyY = 0;
-
-    mpe.regs[0] = 0; //No controller, for now
+    controller[slot] = {};
+    mpe.regs[0] = 0;
+    return;
   }
+#endif
+  if (!(SwapBytes(controller[slot].config) & CONTROLLER_CHANGED_BIT))
+  {
+    mpe.regs[0] = 0xFFFFFFFFU; // unchanged
+    return;
+  }
+  if (!GamepadConnected(slot))
+  {
+    controller[slot] = {};
+    mpe.regs[0] = 0; // acknowledge removal
+    return;
+  }
+  controller[slot].config = SwapBytes((uint32)CONTROLLER_STATUS_BIT | nuonControllerProperties);
+  mpe.regs[0] = 1;
 }

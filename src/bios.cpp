@@ -1,4 +1,7 @@
 #include "basetypes.h"
+#ifdef LIBRETRO
+#include "DiscBios.h"
+#endif
 #ifdef ENABLE_EMULATION_MESSAGEBOXES
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -14,10 +17,14 @@
 #include "file.h"
 #include "joystick.h"
 #include "memory.h"
+#include "coff.h"
 #include "mpe_alloc.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 #include "PresentationEngine.h"
+#ifdef NUANCE_DVD_PLAYBACK
+#include "DvdPresentation.h"
+#endif
 #include "timer.h"
 #include "video.h"
 
@@ -343,9 +350,52 @@ void IntSetVector(MPE &mpe)
   }
 }
 
+#ifdef NUANCE_DVD_PLAYBACK
+static void SecureForPE(MPE &mpe)
+{
+  MediaShutdownMPE(mpe);
+  const uint32 savedR0 = mpe.regs[0];
+  for(uint32 i = 0; i < 3; ++i)
+  {
+    mpe.regs[0] = i;
+    MPEFree(mpe);
+  }
+  mpe.regs[0] = savedR0;
+}
+
+static void BiosResume(MPE &mpe)
+{
+  if(mpe.mpeIndex != 3)
+    return;
+
+  if(DvdPresentation::IsPlaying())
+  {
+    extern void libretro_log_info(const char *);
+    libretro_log_info("DVD presentation: game ended playback before the end of the cell");
+    DvdPresentation::Stop();
+  }
+
+  // The BIOS stops the auxiliary MPEs and reinitializes their allocation
+  // flags when it takes control back from the presentation engine.
+  MediaShutdownMPE(mpe);
+  for(uint32 i = 0; i < 3; ++i)
+    nuonEnv.mpe[i].Halt();
+  nuonEnv.bProcessorStartStopChange = true;
+  ResetMPEFlags(mpe);
+
+  // A repeated IntSetVector(CommRecv, handler) removes the handler. The
+  // returning game registers its callbacks anew, including its audio reply.
+  void *count = nuonEnv.GetPointerToMemory(mpe.mpeIndex, NUM_INSTALLED_COMMRECV_HANDLERS_ADDRESS);
+  memset(count, 0, sizeof(uint32));
+  MediaInitMPE(0);
+}
+#endif
+
 void BiosExit(MPE &mpe)
 {
-  //const uint32 return_value = mpe.regs[0];
+#if defined(LIBRETRO) && defined(NUANCE_DVD_PLAYBACK)
+  DiscBios::ExitDvdGame(mpe);
+#endif
   mpe.Halt();
 }
 
@@ -438,7 +488,11 @@ WillNotImplement, //_MemAdd (42)
 MemAlloc, //_MemAlloc (43)
 MemFree, //_MemFree (44)
 MemLocalScratch, //_MemLocalScratch (45)
+#ifdef LIBRETRO
+MemLoadCoffX, //_MemLoadCoffX (46)
+#else
 NullBiosHandler, //_MemLoadCoffX (46)
+#endif
 NullBiosHandler, //_DownloadCoff (47)
 NullBiosHandler, //_StreamLoadCoff (48)
 DMALinear, //_DMALinear (49)
@@ -490,12 +544,20 @@ MediaWrite, //_MediaWrite (94)
 MediaIoctl, //_MediaIoctl (95)
 SpinWait, //_spinwait (96)
 UnimplementedCacheHandler, //_CacheConfigX (97)
+#ifdef LIBRETRO
+DiscBios::LoadGame, //_LoadGame (98)
+#else
 NullBiosHandler, //_LoadGame (98)
+#endif
 NullBiosHandler, //_LoadPE (99)
 DMAWait, //_Dma_wait (100)
 DMADo, //_Dma_do (101)
 PatchJumptable, //_PatchJumptable (102)
+#ifdef NUANCE_DVD_PLAYBACK
+BiosResume, //_BiosResume (103)
+#else
 NullBiosHandler, //_BiosResume (103)
+#endif
 MPEStop, //_MPEStop (104)
 MPERun, //_MPERun (105)
 AssemblyBiosHandler, //_MPEWait (106)
@@ -509,11 +571,19 @@ MPELoad, //_MPELoad (113)
 NullBiosHandler, //_MPEAllocThread (114)
 MediaInitMPE, //_MediaInitMPE (115)
 MediaShutdownMPE, //_MediaShutdownMPE (116)
+#ifdef NUANCE_DVD_PLAYBACK
+SecureForPE, //_SecureForPE (117)
+#else
 NullBiosHandler, //_SecureForPE (117)
+#endif
 NullBiosHandler, //_StartImageValid (118)
 NullBiosHandler, //_SetStartImage (119)
 NullBiosHandler, //_GetStartImage (120)
+#ifdef LIBRETRO
+DiscBios::FindName, //_FindName (121)
+#else
 NullBiosHandler, //_FindName (121)
+#endif
 DeviceDetect, //_DeviceDetect (122)
 MPERunThread, //_MPERunThread (123)
 NullBiosHandler, //_BiosIRMask (124)
@@ -663,6 +733,9 @@ void InitBios(MPE &mpe)
   //TIMER INITIALIZATION
   TimerInit(0,1000*1000/200);      // triggers sys0 int at 200Hz (according to BIOS doc)
   TimerInit(1,0);
+#ifdef LIBRETRO
+  SetSystemTimer2Period(0);
+#endif
   TimerInit(2,1000*1000/VIDEO_HZ); // triggers video int at ~50 or 60Hz
 }
 

@@ -38,6 +38,7 @@
 #include "InstructionCache.h"
 #include "NativeCodeCache.h"
 #include "NuonMemoryMap.h"
+#include <array>
 #include "OverlayManager.h"
 #include "Syscall.h"
 #include "SuperBlock.h"
@@ -400,6 +401,7 @@ public:
   NativeCodeCache nativeCodeCache;
   OverlayManager overlayManager;
 
+  static const std::array<uint32, 16> bankOffsetMasks;
   uint8 *bankPtrTable[16];
 
   static constexpr uint32 numCacheEntries[] = { 4096,2048,2048,262144 };
@@ -409,6 +411,7 @@ public:
 
   void InitMPELocalMemory();
   uint8 DecodeSingleInstruction(const uint8 * const iPtr, InstructionCacheEntry * const entry, uint32 * const immExt, bool &bTerminating);
+  void DecodeMappedPacket(InstructionCacheEntry &entry, uint32 options = 0);
   uint32 GetPacketDelta(const uint8 *iPtr, uint32 numLevels);
   void DecompressPacket(const uint8 *iBuffer, InstructionCacheEntry &pICacheEntry, const uint32 options = 0);
   bool ChooseInstructionPairOrdering(const InstructionCacheEntry &entry, const uint32 slot1, const uint32 slot2);
@@ -567,7 +570,8 @@ public:
 
   inline uint8 *GetPointerToMemoryBank(const uint32 address) const
   {
-    return bankPtrTable[address >> 28] + (address & MPE_VALID_MEMORY_MASK);
+    const uint32 bank = address >> 28;
+    return bankPtrTable[bank] + (address & bankOffsetMasks[bank]);
   }
 
   void UpdateInvalidateRegion(const uint32 start, const uint32 length);

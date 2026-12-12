@@ -111,7 +111,7 @@ void ShaderProgram::PrintInfoLog(GLuint obj, const char *msg)
   }
 }
 
-bool ShaderProgram::InstallShaderSourceFromFile(const char * const filename, GLenum type)
+bool ShaderProgram::InstallShaderSourceFromFile(const char * const filename, GLenum type, bool coreProfile)
 {
   bool bStatus = false;
 
@@ -181,13 +181,15 @@ bool ShaderProgram::InstallShaderSourceFromFile(const char * const filename, GLe
 
   if(buffer)
   {
-    const GLchar **pBuffer = (const GLchar **)(&buffer);
+    const GLchar *preamble = coreProfile ? "#version 150\n#define NUON_GLSL_CORE 1\n" : "";
+    const GLchar *sources[] = { preamble, buffer };
+    const GLint lengths[] = { (GLint)strlen(preamble), length };
 
     if(type == GL_FRAGMENT_SHADER)
     {
       if(hFragmentShaderObject)
       {
-        glShaderSource(hFragmentShaderObject,1,pBuffer,&length);
+        glShaderSource(hFragmentShaderObject,2,sources,lengths);
         bFragmentShaderCodeLoaded = true;
         bStatus = true;
       }
@@ -196,7 +198,7 @@ bool ShaderProgram::InstallShaderSourceFromFile(const char * const filename, GLe
     {
       if(hVertexShaderObject)
       {
-        glShaderSource(hVertexShaderObject,1,pBuffer,NULL);
+        glShaderSource(hVertexShaderObject,2,sources,lengths);
         bVertexShaderCodeLoaded = true;
         bStatus = true;
       }

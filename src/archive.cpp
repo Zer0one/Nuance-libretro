@@ -1,6 +1,7 @@
 #include "archive.h"
 #include "iso9660.h"
 
+#include <mutex>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -34,6 +35,119 @@ extern std::string g_ISOPrefix;
 
 namespace {
 
+class FlatDisc final : public DiscSource {
+public:
+  explicit FlatDisc(FILE* input) : file(input) {}
+  uint64_t byteSize() const override
+  {
+    if (ISO_FSEEK(file, 0, SEEK_END)) return 0;
+#if defined(_MSC_VER)
+    const auto end = _ftelli64(file);
+#elif defined(__i386__) || defined(_M_IX86)
+    const auto end = ftello64(file);
+#else
+    const auto end = ftello(file);
+#endif
+    return end > 0 ? uint64_t(end) : 0;
+  }
+  ~FlatDisc() override { fclose(file); }
+
+  size_t readAt(uint64_t offset, void* dest, size_t count, bool& eof) override
+  {
+    eof = false;
+    if (offset > INT64_MAX || ISO_FSEEK(file, offset, SEEK_SET)) return 0;
+    clearerr(file);
+    const size_t done = fread(dest, 1, count, file);
+    eof = feof(file) && !ferror(file);
+    return done;
+  }
+
+private:
+  FILE* file;
+};
+
+#ifdef LIBRETRO
+class ChdDisc final : public DiscSource {
+public:
+  ChdDisc(chd_file* input, const chd_header& header, bool cd)
+    : file(input), hunk(header.hunkbytes), cdFrames(cd),
+      length(cd ? header.logicalbytes / 2448 * 2048 : header.logicalbytes) {}
+  uint64_t byteSize() const override { return length; }
+  ~ChdDisc() override { chd_close(file); }
+
+  size_t readAt(uint64_t offset, void* dest, size_t count, bool& eof) override
+  {
+    // MediaRead prefetch can overlap DVD decoding on the emulation thread.
+    std::lock_guard<std::mutex> guard(lock);
+    eof = false;
+    size_t done = 0;
+    while (done < count && offset < length) {
+      const uint64_t raw = cdFrames ? offset / 2048 * 2448 + offset % 2048 : offset;
+      const uint32_t index = uint32_t(raw / hunk.size());
+      const size_t within = size_t(raw % hunk.size());
+      if (cached != index) {
+        cached = UINT32_MAX;
+        if (chd_read(file, index, hunk.data()) != CHDERR_NONE) return done;
+        cached = index;
+      }
+      const size_t available = cdFrames ? 2048 - size_t(offset % 2048) : hunk.size() - within;
+      const size_t bytes = size_t(std::min<uint64_t>(length - offset, std::min(count - done, available)));
+      memcpy(static_cast<uint8_t*>(dest) + done, hunk.data() + within, bytes);
+      offset += bytes;
+      done += bytes;
+    }
+    eof = done < count;
+    return done;
+  }
+
+private:
+  chd_file* file;
+  std::vector<uint8_t> hunk;
+  bool cdFrames;
+  uint64_t length;
+  uint32_t cached = UINT32_MAX;
+  std::mutex lock;
+};
+
+struct ChdMount {
+  std::string path;
+  std::shared_ptr<DiscSource> source;
+};
+ChdMount mountedChd;
+
+// Direct support covers DVD and single-track cooked MODE1. Older or different
+// CD layouts keep the existing extractor, including its raw-frame handling.
+bool DirectLayout(chd_file* file, const chd_header& header)
+{
+  if (!header.logicalbytes || !header.hunkbytes || !header.hunkcount ||
+      (header.logicalbytes - 1) / header.hunkbytes >= header.hunkcount)
+    return false;
+  if (header.unitbytes == 2048)
+    return header.hunkbytes % 2048 == 0;
+  if (header.unitbytes != 2448 || header.hunkbytes % 2448 || header.logicalbytes % 2448)
+    return false;
+
+  unsigned tracks = 0;
+  char metadata[256];
+  for (uint32_t tag : {CDROM_TRACK_METADATA_TAG, CDROM_TRACK_METADATA2_TAG}) {
+    uint32_t size = 0;
+    chd_error status = chd_get_metadata(file, tag, 0, metadata, sizeof(metadata)-1, &size, nullptr, nullptr);
+    if (status == CHDERR_METADATA_NOT_FOUND) continue;
+    if (status != CHDERR_NONE || size >= sizeof(metadata)) return false;
+    metadata[size] = 0;
+    int number = 0;
+    char type[32] = {};
+    if (sscanf(metadata, "TRACK:%d TYPE:%31s", &number, type) != 2 ||
+        number != 1 || strcmp(type, "MODE1") != 0)
+      return false;
+    if (chd_get_metadata(file, tag, 1, metadata, sizeof(metadata), nullptr, nullptr, nullptr) != CHDERR_METADATA_NOT_FOUND)
+      return false;
+    ++tracks;
+  }
+  return tracks == 1;
+}
+#endif
+
 // Boot file names we look for (case-insensitive)
 // The in-archive directory prefix (NUON/, nuon/, Nuon/) is handled by callers
 static const char* const kBootFileNames[] = { "nuon.run", "NUON.CD", "cd_app.cof", nullptr };
@@ -43,6 +157,7 @@ static const char* const kIsoBootPaths[] = {
   "NUON/nuon.run", "NUON/NUON.CD", "NUON/cd_app.cof",
   "nuon/nuon.run", "nuon/NUON.CD", "nuon/cd_app.cof",
   "Nuon/nuon.run", "Nuon/NUON.CD", "Nuon/cd_app.cof",
+  "nuon.run", "NUON.CD", "cd_app.cof",
   nullptr
 };
 
@@ -115,17 +230,17 @@ std::string ExtractIsoBootAndArmDataReads(const char* isoPath, const std::string
   }
 
   std::string ff(foundPath);
-  const std::string subdir   = ff.substr(0, ff.find('/'));
-  const std::string bootName = ff.substr(ff.find('/') + 1);
-
-  const std::string nuonDir = tempDir + PATH_SEP + subdir;
+  const size_t separator = ff.rfind('/');
+  const std::string subdir = separator == std::string::npos ? "" : ff.substr(0, separator);
+  const std::string dstPath = tempDir + PATH_SEP + ff;
+  if (!subdir.empty()) {
+    const std::string nuonDir = tempDir + PATH_SEP + subdir;
 #ifdef _WIN32
-  CreateDirectoryA(nuonDir.c_str(), NULL);
+    CreateDirectoryA(nuonDir.c_str(), NULL);
 #else
-  mkdir(nuonDir.c_str(), 0755);
+    mkdir(nuonDir.c_str(), 0755);
 #endif
-
-  const std::string dstPath = nuonDir + PATH_SEP + bootName;
+  }
   const bool ok = reader.extractFile(foundPath, dstPath.c_str());
   reader.close();
   if (!ok) return std::string();
@@ -479,19 +594,68 @@ std::string MountAndFind(const char* archivePath)
 
 //
 
+std::shared_ptr<DiscSource> DiscSource::open(const char* path)
+{
+#ifdef LIBRETRO
+  if (mountedChd.source && mountedChd.path == path) return mountedChd.source;
+#endif
+  FILE* file = ISO_FOPEN(path, "rb");
+  return file ? std::make_shared<FlatDisc>(file) : nullptr;
+}
+
+#ifdef LIBRETRO
+std::shared_ptr<DiscSource> DiscSource::openDvd(const char* path)
+{
+  if (!path || !*path) return {};
+  if (IsChdPath(path)) {
+    chd_file* file = nullptr;
+    if (chd_open(path, CHD_OPEN_READ, nullptr, &file) != CHDERR_NONE) return {};
+    const chd_header* header = chd_get_header(file);
+    char tag;
+    if (header && header->unitbytes == 2048 && header->logicalbytes % 2048 == 0 &&
+        DirectLayout(file, *header) &&
+        chd_get_metadata(file, DVD_METADATA_TAG, 0, &tag, sizeof(tag), nullptr, nullptr, nullptr) == CHDERR_NONE)
+      return std::make_shared<ChdDisc>(file, *header, false);
+    chd_close(file);
+    return {};
+  }
+
+  // Flat images have no physical medium tag. Recognize a DVD-Video manager
+  // on the ISO bridge rather than treating an arbitrary data CD as a DVD.
+  if (!IsIsoPath(path)) return {};
+  ISO9660Reader iso;
+  uint32_t sector, size;
+  char signature[12];
+  if (!iso.open(path) || !iso.findFile("VIDEO_TS/VIDEO_TS.IFO", sector, size) ||
+      size < sizeof(signature) || !iso.readAt(sector, signature, sizeof(signature)) ||
+      memcmp(signature, "DVDVIDEO-VMG", sizeof(signature)) != 0)
+    return {};
+  return open(path);
+}
+#endif
+
 std::string ResolveGameFile(const char* inputPath)
 {
   if (!inputPath || !*inputPath) return std::string();
   const std::string input(inputPath);
 
-  // CHD: decompress to a temp ISO with the vendored libchdr and then handle
-  // the produced ISO exactly like a regular ISO input. Same code path on
-  // Windows and Linux; on Linux we deliberately skip the FUSE-mount path (no
-  // point mounting a flat ISO we just produced).
   if (IsChdPath(input)) {
     const std::string tempDir = MakeTempDir();
     if (tempDir.empty()) return std::string();
     g_tempPaths.push_back(tempDir);
+#ifdef LIBRETRO
+    chd_file* file = nullptr;
+    if (chd_open(inputPath, CHD_OPEN_READ, nullptr, &file) != CHDERR_NONE) return {};
+    const chd_header* header = chd_get_header(file);
+    if (header && DirectLayout(file, *header)) {
+      mountedChd = {input, std::make_shared<ChdDisc>(file, *header, header->unitbytes == 2448)};
+      const auto boot = ExtractIsoBootAndArmDataReads(inputPath, tempDir);
+      if (boot.empty()) mountedChd = {};
+      else fprintf(stderr, "Mounted CHD directly: %s\n", inputPath);
+      return boot;
+    }
+    chd_close(file);
+#endif
     const std::string iso = ExtractChdToIso(inputPath, tempDir);
     if (iso.empty()) return std::string();
     g_tempPaths.push_back(iso);
@@ -540,6 +704,9 @@ std::string ResolveGameFile(const char* inputPath)
 
 void CleanupArchives()
 {
+#ifdef LIBRETRO
+  mountedChd = {};
+#endif
 #ifdef _WIN32
   for (auto it = g_tempPaths.rbegin(); it != g_tempPaths.rend(); ++it) {
     // SHFileOperationA needs a double-NUL-terminated source string.

@@ -12,6 +12,17 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
+#ifdef LIBRETRO
+#include <filesystem>
+#include <algorithm>
+#include <array>
+#include <utility>
+#include "LibretroStateIO.h"
+#include "miniz.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#endif
 #include "byteswap.h"
 #include "file.h"
 #include "mpe.h"
@@ -57,9 +68,144 @@ struct stat
 
 static int fileDescriptors[16] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
 
+#ifdef LIBRETRO
+struct GuestFileInfo {
+  std::string path; // Relative to the loaded program, including after extraction.
+  uint8 mode = 0;   // Read only, write only, read/write.
+  bool append = false;
+};
+static std::array<GuestFileInfo, 16> guestFileInfo;
+
+static bool GuestFilePath(const std::string &name, std::string &native)
+{
+  namespace fs = std::filesystem;
+  if (name.empty() || name.size() > 4096 || name.find('\0') != std::string::npos ||
+      name.find_first_of("\\:") != std::string::npos) return false;
+  const fs::path rel(name);
+  if (rel.is_absolute() || rel.has_root_name()) return false;
+  std::error_code ec;
+  const auto base = fs::canonical(nuonEnv.GetDVDBase(), ec);
+  if (ec) return false;
+  const auto path = fs::weakly_canonical(base / rel, ec);
+  if (ec) return false;
+  const auto within = path.lexically_relative(base);
+  if (within.empty() || within == "." || *within.begin() == "..") return false;
+  native = path.string();
+  return true;
+}
+
+#ifdef _WIN32
+static auto GuestSeek = _lseeki64;
+#else
+static auto GuestSeek = lseek;
+#endif
+
+// Check the bytes of the actual open file without disturbing its guest offset.
+// An independent read handle also works for files originally opened write-only.
+static bool FileFingerprint(int fd, const std::string &path, uint64 &size, uint32 &crc)
+{
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec)) return false;
+  std::unique_ptr<FILE, decltype(&fclose)> reader(fopen(path.c_str(), "rb"), fclose);
+  if (!reader) return false;
+#ifdef _WIN32
+  BY_HANDLE_FILE_INFORMATION live{}, source{};
+  if (!GetFileInformationByHandle(reinterpret_cast<HANDLE>(_get_osfhandle(fd)), &live) ||
+      !GetFileInformationByHandle(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(reader.get()))), &source) ||
+      live.dwVolumeSerialNumber != source.dwVolumeSerialNumber ||
+      live.nFileIndexHigh != source.nFileIndexHigh || live.nFileIndexLow != source.nFileIndexLow) return false;
+#else
+  struct stat live{}, source{};
+  if (::fstat(fd, &live) || ::fstat(fileno(reader.get()), &source) ||
+      !S_ISREG(live.st_mode) || live.st_dev != source.st_dev || live.st_ino != source.st_ino) return false;
+#endif
+  std::array<uint8, 65536> block;
+  mz_ulong sum = MZ_CRC32_INIT;
+  size = 0;
+  while (const size_t n = fread(block.data(), 1, block.size(), reader.get())) {
+    sum = mz_crc32(sum, block.data(), n);
+    size += n;
+  }
+  crc = uint32(sum);
+  return !ferror(reader.get());
+}
+
+bool WriteGuestFiles(StateIO &io)
+{
+  for (size_t i = 0; i < guestFileInfo.size(); ++i) {
+    const int fd = fileDescriptors[i];
+    bool open = fd >= 0;
+    io.scalar(open);
+    if (!open) continue;
+    auto &info = guestFileInfo[i];
+    int64_t offset = GuestSeek(fd, 0, SEEK_CUR);
+    uint64 size;
+    uint32 crc;
+    std::string path;
+    if (offset < 0 || !GuestFilePath(info.path, path) || !FileFingerprint(fd, path, size, crc)) return false;
+    io.blob(info.path, 4096);
+    io.fields(info.mode, info.append, offset, size, crc);
+  }
+  return io.good();
+}
+
+class PreparedGuestFiles {
+public:
+  std::array<int, 16> descriptors;
+  std::array<GuestFileInfo, 16> info;
+  PreparedGuestFiles() { descriptors.fill(-1); }
+  ~PreparedGuestFiles() { for (int fd : descriptors) if (fd >= 0) _close(fd); }
+};
+
+GuestFiles PrepareGuestFiles(StateIO &io)
+{
+  auto files = std::make_shared<PreparedGuestFiles>();
+  for (size_t i = 0; i < files->info.size(); ++i) {
+    bool open = false;
+    io.scalar(open);
+    if (!io.good()) return {};
+    if (!open) continue;
+    auto &info = files->info[i];
+    int64_t offset = 0;
+    uint64 size = 0, actualSize;
+    uint32 crc = 0, actualCrc;
+    io.blob(info.path, 4096);
+    io.fields(info.mode, info.append, offset, size, crc);
+    std::string path;
+    if (!io.good() || offset < 0 || info.mode > 2 || !GuestFilePath(info.path, path)) return {};
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return {};
+    const int modes[] = {_O_RDONLY, _O_WRONLY, O_RDWR};
+    const int flags = modes[info.mode] | O_BINARY | (info.append ? _O_APPEND : 0);
+    int &fd = files->descriptors[i];
+    if (_sopen_s(&fd, path.c_str(), flags, _SH_DENYNO, 0) != 0 ||
+        !FileFingerprint(fd, path, actualSize, actualCrc) || actualSize != size || actualCrc != crc ||
+        GuestSeek(fd, offset, SEEK_SET) != offset) return {};
+  }
+  return files;
+}
+
+void InstallGuestFiles(GuestFiles files)
+{
+  for (size_t i = 0; i < guestFileInfo.size(); ++i) {
+    if (fileDescriptors[i] >= 0) _close(fileDescriptors[i]);
+    fileDescriptors[i] = files ? std::exchange(files->descriptors[i], -1) : -1;
+    guestFileInfo[i] = files ? std::move(files->info[i]) : GuestFileInfo{};
+  }
+}
+
+bool HasOpenGuestFiles()
+{
+  for (int fd : fileDescriptors)
+    if (fd >= 0) return true;
+  return false;
+}
+#endif
+
 static uint32 ConvertFlags(uint32 nuonFlags)
 {
-  uint32 result = nuonFlags & (_O_RDONLY|_O_WRONLY|O_RDWR|_O_APPEND);
+  uint32 result = nuonFlags & (_O_RDONLY|_O_WRONLY|O_RDWR);
+  if (nuonFlags & _FAPPEND) result |= _O_APPEND;
 
   if(nuonFlags & _FCREAT)
   {
@@ -83,6 +229,9 @@ static uint32 ConvertFlags(uint32 nuonFlags)
 
 static int FindFileDescriptorIndex(const int fd)
 {
+#ifdef LIBRETRO
+  if (fd >= 3 && fd < 19 && fileDescriptors[fd-3] >= 0) return fd-3;
+#else
   for(int i = 0; i < 16; i++)
   {
     if(fileDescriptors[i] == fd)
@@ -91,6 +240,7 @@ static int FindFileDescriptorIndex(const int fd)
     }
   }
 
+#endif
   return -1;
 }
 
@@ -151,11 +301,16 @@ void FileOpen(MPE &mpe)
   const uint32 errnum = mpe.regs[3];
 
   int index;
-  if((index = FindFileDescriptorIndex(-1)) >= 0)
+  for (index = 0; index < 16 && fileDescriptors[index] >= 0; ++index) {}
+  if (index < 16)
   {
     access = ConvertFlags(access);
     //Windows will set the read-only flag after opening the file if _S_IWRITE is not specified within the mode bits
+#ifdef LIBRETRO
+    mode = (mode & _S_IREAD) | _S_IWRITE;
+#else
     mode = ConvertFlags(mode) | _S_IWRITE;
+#endif
 
     char* pPath = (char*)nuonEnv.GetPointerToMemory(mpe.mpeIndex, path);
     if(!strncmp("/iso9660/",pPath,9))
@@ -167,17 +322,39 @@ void FileOpen(MPE &mpe)
       pPath += 5;
     }
 
+#ifdef LIBRETRO
+    GuestFileInfo info;
+    size_t length = 0;
+    while (length <= 4096 && pPath[length]) ++length;
+    if (length <= 4096) info.path.assign(pPath, length);
+    std::replace(info.path.begin(), info.path.end(), '\\', '/');
+    std::string nativePath;
+    if (!GuestFilePath(info.path, nativePath)) {
+      *static_cast<uint32 *>(nuonEnv.GetPointerToMemory(mpe.mpeIndex, errnum)) = SwapBytes(uint32(EINVAL));
+      mpe.regs[0] = uint32(-1);
+      return;
+    }
+    const char *name = nativePath.c_str();
+    info.mode = access & O_RDWR ? 2 : (access & _O_WRONLY ? 1 : 0);
+    info.append = (access & _O_APPEND) != 0;
+#else
     char name[513];
     strcpy_s(name,sizeof(name),nuonEnv.GetDVDBase());
     strcat_s(name,sizeof(name),pPath);
     
     ConvertSeparatorCharacters(name);
 
+#endif
     int fd;
     if(_sopen_s(&fd, name, access, _SH_DENYNO, mode & (_S_IWRITE | _S_IREAD)) == 0 && fd != -1)
     {
       fileDescriptors[index] = fd;
+#ifdef LIBRETRO
+      guestFileInfo[index] = std::move(info);
+      mpe.regs[0] = uint32(index + 3);
+#else
       mpe.regs[0] = fd;
+#endif
       return;
     }
   }
@@ -323,18 +500,18 @@ void FileFstat(MPE &mpe)
   }
   else
   {
-    if((/*index =*/ FindFileDescriptorIndex(fd)) >= 0)
+    if (const int index = FindFileDescriptorIndex(fd); index >= 0)
     {
 #if defined(_MSC_VER)
       struct _stat32 st;
-      int32 result = _fstat32(fd, &st);
+      int32 result = _fstat32(fileDescriptors[index], &st);
 #elif defined(_WIN32)
       // MinGW's msvcrt exports _fstat / _stat (no _fstat32 symbol)
       struct _stat st;
-      int32 result = _fstat(fd, &st);
+      int32 result = _fstat(fileDescriptors[index], &st);
 #else
       struct stat st;
-      int32 result = fstat(fd, &st);
+      int32 result = fstat(fileDescriptors[index], &st);
 #endif
       if(result != -1)
       {
@@ -410,9 +587,9 @@ void FileLseek(MPE &mpe)
   const uint32 whence = mpe.regs[2];
   const uint32 errnum = mpe.regs[3];
 
-  if((/*index =*/ FindFileDescriptorIndex(fd)) >= 0)
+  if (const int index = FindFileDescriptorIndex(fd); index >= 0)
   {
-    int32 result = _lseek(fd, offset, whence);
+    int32 result = _lseek(fileDescriptors[index], int32(offset), whence);
     if(result != -1)
     {
       mpe.regs[0] = result;

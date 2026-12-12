@@ -12,6 +12,7 @@ typedef void BilinearDMAHandlerProto(MPE &mpe, const uint32 flags, const uint32 
 
 void DMALinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint32 intaddr);
 void DMALinear(MPE &mpe);
+void DMAOtherBus(MPE &requester, uint32 flags, uint32 base, uint32 internal);
 void DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint32 xinfo, const uint32 yinfo, const uint32 intaddr);
 void DMABiLinear(MPE &mpe);
 void DMAWait(MPE &mpe);

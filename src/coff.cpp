@@ -6,6 +6,10 @@
 #endif
 #include "mpe.h"
 #include "coff.h"
+#ifdef LIBRETRO
+#include <algorithm>
+#include <vector>
+#endif
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 
@@ -43,6 +47,99 @@ struct SCNHDR
   uint32  s_nlnno;    /* number of line number entries    */
   uint32  s_flags;    /* flags                            */
 };
+
+#ifdef LIBRETRO
+namespace {
+// NUON's in-memory COFF files use 44-byte section headers, with 32-bit
+// relocation and line counts. The data offsets are relative to the image.
+struct GuestCoffSection {
+  char name[8];
+  uint32 physical, virt, size, data, reloc, lines, numRelocs, numLines, flags;
+};
+static_assert(sizeof(GuestCoffSection) == 44);
+static_assert(sizeof(FILHDR) == 20);
+
+uint32 CoffBankRemaining(uint32 address)
+{
+  if(address - SYSTEM_BUS_BASE < SYSTEM_BUS_SIZE)
+    return SYSTEM_BUS_SIZE - (address - SYSTEM_BUS_BASE);
+  if(address - MAIN_BUS_BASE < MAIN_BUS_SIZE)
+    return MAIN_BUS_SIZE - (address - MAIN_BUS_BASE);
+  if(address - MPE_ADDR_SPACE_BASE < MPE_LOCAL_MEMORY_SIZE)
+    return MPE_LOCAL_MEMORY_SIZE - (address - MPE_ADDR_SPACE_BASE);
+  return 0;
+}
+}
+
+uint32 LoadCoffImage(uint32 target, const uint8 *image, uint32 available, bool boot, bool validateOnly)
+{
+  if (available < sizeof(FILHDR) + 4 || target >= 4) return 0;
+  FILHDR header;
+  memcpy(&header, image, sizeof(header));
+  const uint32 optional = bswap16(header.f_opthdr);
+  const uint32 count = bswap16(header.f_nscns);
+  const uint32 table = sizeof(header) + optional;
+  if(bswap16(header.f_magic) != 0x0120 || optional < 4 || !count ||
+     table > available || count > (available - table) / sizeof(GuestCoffSection))
+    return 0;
+  uint32 entry;
+  memcpy(&entry, image + sizeof(header), sizeof(entry));
+  entry = bswap32(entry);
+  if(!CoffBankRemaining(entry) || (entry & 1))
+    return 0;
+
+  struct Copy { uint8 *dest; uint32 offset, size; bool patch; };
+  std::vector<Copy> sections;
+  uint32 imageBytes = 0;
+  for(uint32 i = 0; i < count; ++i)
+  {
+    GuestCoffSection h;
+    memcpy(&h, image + table + i * sizeof(h), sizeof(h));
+    const uint32 size = bswap32(h.size), offset = bswap32(h.data);
+    const uint32 dest = bswap32(h.physical);
+    if(!size || (bswap32(h.flags) & 0x282u))
+      continue;
+    if(!offset || offset > available || size > available - offset || size > CoffBankRemaining(dest))
+      return 0;
+    auto *out = static_cast<uint8 *>(nuonEnv.GetPointerToMemory(target, dest));
+    sections.push_back({out, offset, size, boot && !memcmp(h.name, "PATCH\0", 6)});
+    imageBytes = std::max(imageBytes, offset + size);
+  }
+  if(sections.empty())
+    return 0;
+  if (validateOnly) return entry;
+  // Stage the source once. A destination can overlap another section's source.
+  const std::vector<uint8> original(image, image + imageBytes);
+  for(const auto &s : sections) {
+    memcpy(s.dest, original.data() + s.offset, s.size);
+    if (s.patch) memset(s.dest, 0, std::min(s.size, 16u));
+  }
+  // Shared RAM can contain an overlay previously executed by any processor.
+  // Discard compiled blocks too, including blocks that cross a section edge.
+  for(auto &cpu : nuonEnv.mpe)
+  {
+    cpu.InvalidateICache();
+    cpu.nativeCodeCache.Flush();
+    cpu.UpdateInvalidateRegion(MPE_IRAM_BASE, MPE::overlayLengths[cpu.mpeIndex]);
+  }
+  return entry;
+}
+
+void MemLoadCoffX(MPE &mpe)
+{
+  const uint32 target = mpe.regs[0], source = mpe.regs[1], flags = mpe.regs[2];
+  mpe.regs[0] = 0;
+  // The uncompressed, load-only call needs no decompressor MPE. The caller
+  // retains control and receives the entry point to invoke when ready.
+  if(target >= 4 || (flags & ~0x30u) || mpe.regs[3])
+    return;
+  const uint32 available = CoffBankRemaining(source);
+  if(available < sizeof(FILHDR) + sizeof(uint32))
+    return;
+  const auto *image = static_cast<const uint8 *>(nuonEnv.GetPointerToMemory(mpe.mpeIndex, source));
+  mpe.regs[0] = LoadCoffImage(target, image, available, false, false);
+}
+#endif
 
 bool MPE::LoadCoffFile(const char * const filename, bool bSetEntryPoint, int handle)
 {

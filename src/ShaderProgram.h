@@ -17,7 +17,7 @@ public:
   // touching GL, so the next Initialize() creates them afresh.
   void ContextLost();
 
-  bool InstallShaderSourceFromFile(const char * const filename, GLenum type);
+  bool InstallShaderSourceFromFile(const char * const filename, GLenum type, bool coreProfile = false);
   bool InstallShaderSourceFromMemory(char **sourceStrings, uint32 count, const int *lengths, GLenum type);
   bool CompileShader(GLenum type);
   bool Link();

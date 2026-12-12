@@ -316,6 +316,7 @@
     </ClCompile>
     <ClCompile Include="src\mpe.cpp">
     </ClCompile>
+    <ClCompile Include="src\BduBitstream.cpp" />
     <ClCompile Include="src\MPEControlRegisters.cpp">
     </ClCompile>
     <ClCompile Include="src\mpe_alloc.cpp">

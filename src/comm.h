@@ -1,5 +1,6 @@
 #ifndef commH
 #define commH
+#include "basetypes.h"
 
 #define COMM_RECV_BUFFER_FULL_BIT (1U << 31)
 #define COMM_RECV_DISABLE_BIT (1U << 30)
@@ -13,7 +14,27 @@
 
 #define COMM_ID_VDG (0x41)
 #define COMM_ID_AUDIO (0x43)
+#define COMM_ID_DEBUG (0x44)
+#define COMM_ID_MISC_IO (0x45)
+#define COMM_ID_MAIN_DMA (0x47)
+#define COMM_ID_EXTERNAL_HOST (0x48)
+#define COMM_ID_BDU (0x49)
+#define COMM_ID_CDI (0x4a)
+#define COMM_ID_SPB (0x4b)
 
+#ifdef LIBRETRO
+extern void (*onMissingCommDevice)(uint32 sender, uint32 target);
+bool SamsungDvdHasModeledLeadIn();
+void ResetAriesScanout();
+void WriteAriesRasterTiming(uint32 reg, uint32 data);
+bool StartAriesControllers(uint32 word);
+uint32 AriesControllerStatus();
+bool WriteAriesAudioDma(uint32 reg, uint32 data);
+uint32 ReadAriesAudioPointer();
+bool AccessAriesTimer0(uint32 reg, bool write, uint32 &value);
+uint32 GetCommTransmitter();
+void RestoreCommTransmitter(uint32 id);
+#endif
 void DoCommBusController(void);
 
 #endif

@@ -87,6 +87,9 @@ void MediaRead(MPE &mpe);
 void MediaWrite(MPE &mpe);
 void MediaShutdownMPE(MPE &mpe);
 void MediaResetForReload();
+#ifdef LIBRETRO
+void MediaAdvanceVideoWait(uint64 fieldUs);
+#endif
 void MediaInitMPE(MPE &mpe);
 void MediaInitMPE(const uint32 i);
 void SpinWait(MPE &mpe);

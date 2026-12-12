@@ -98,6 +98,24 @@ struct VidChannel
 void VidConfig(MPE &mpe);
 void VidQueryConfig(MPE &mpe);
 void VidSync(MPE& mpe);
+#ifdef LIBRETRO
+struct LibretroVideoState {
+  VidDisplay display;
+  VidChannel main, overlay;
+  uint32 clut[256];
+  uint8 border[16];
+  uint32 channelMask;
+  bool mainActive, overlayActive, canDisplay, interlaced;
+  uint32 mainLower, mainUpper, overlayLower, overlayUpper;
+  uint64 displayCycle;
+  uint32 limitFps;
+  double limitDue;
+};
+
+void CaptureVideoState(LibretroVideoState &state);
+void RestoreVideoState(const LibretroVideoState &state);
+void SetVideoFrameRateLimit(uint32 fps);
+#endif
 void VidSetup(MPE &mpe);
 void VidChangeScroll(MPE &mpe);
 void VidChangeBase(MPE &mpe);
@@ -106,9 +124,26 @@ void VidSetCLUTRange(MPE &mpe);
 void InitializeColorSpaceTables();
 void RenderVideo(int width, int height);
 #ifdef LIBRETRO
+bool AriesSubPictureVisible();
+void PaintAriesSubPicture(uint32 *frame);
+void RenderSoftwareVideo(uint32 *framebuffer);
+#ifdef NUANCE_DVD_PLAYBACK
+void RenderDvdVideo(int width, int height, const uint8 *pixels, bool playerOSD);
+void RenderSoftwareDvdVideo(uint32 *framebuffer, const uint8 *pixels, bool playerOSD);
+#endif
+#if !defined(NUANCE_GLES)
+void VideoSetCoreProfile(bool enabled);
+#endif
 void VideoDebugState(char *out, size_t size);
 #endif
 void VideoReinstallShaders();
+#ifdef LIBRETRO
+void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height, uint32 chromaBase = 0,
+                           int left = 0, int top = 0, uint32 destWidth = VIDEO_WIDTH, uint32 destHeight = VIDEO_HEIGHT);
+void ShowPresentationMain(bool visible);
+void ShowPresentationOverlay(bool visible);
+void SetPresentationPalette(const void *colors, uint32 count);
+#endif
 void VideoReset();
 void VideoCleanup();
 void IncrementVideoFieldCounter();

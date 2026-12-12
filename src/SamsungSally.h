@@ -1,0 +1,88 @@
+#ifndef SAMSUNG_SALLY_H
+#define SAMSUNG_SALLY_H
+
+#include "basetypes.h"
+#include <array>
+
+// External dual SIO on Aries 2. NIC11 uses a byte in bits 23:16 of each
+// CS0 scalar. Control and transmit registers alias receive registers on reads.
+struct SamsungSally
+{
+  uint8 panelModeRx = 0;
+  uint8 panelDataRx = 0;
+  uint8 status = 0;
+  uint8 count = 0;
+  uint8 frontPanelMode = 0;
+  uint8 receiveCount = 0;
+  uint8 tx[5] = {};
+  uint8 txSize = 0;
+  std::array<uint8, 5> driveStatus{};
+  bool haveDriveStatus = false;
+
+  bool ReceivePanel(uint8 mode, uint8 data)
+  {
+    if ((status & 8) && !(status & 0x20)) return false;
+    panelModeRx = mode & 7;
+    panelDataRx = data;
+    status |= 8;
+    return true;
+  }
+
+  void ReceiveDriveStatus(const std::array<uint8, 5> &reply)
+  {
+    if(receiveCount || (status & 1)) return;
+    driveStatus = reply;
+    haveDriveStatus = true;
+    status |= 1;
+  }
+
+  bool Access(bool read, uint32 offset, uint32 &value)
+  {
+    if(read)
+    {
+      // NIC11 copies CS0 +0x10 to byte 4 and +0x00 to byte 0.
+      if(haveDriveStatus && offset <= 0x10 && !(offset & 3))
+      {
+        value = uint32(driveStatus[offset / 4]) << 16;
+        return true;
+      }
+      if (offset == 0x18 || offset == 0x14) {
+        value = uint32(offset == 0x18 ? panelModeRx : panelDataRx) << 16;
+        return true;
+      }
+      if(offset != 0x20) return false;
+      value = uint32(status) << 16;
+      return true;
+    }
+    const uint8 byte = uint8(value >> 16);
+    switch(offset)
+    {
+      case 0x20:
+        if(byte & 0x10) *this = {};
+        else status = (byte & 0x20) | (status & 0x0f & ~byte);
+        return true;
+      case 0x18: frontPanelMode = byte & 15; return true;
+      case 0x14: count = byte & 15; return true;
+      case 0x1c: receiveCount = byte & 1; return true;
+      case 0x00: case 0x04: case 0x08: case 0x0c:
+        tx[4 - offset / 4] = byte;
+        return true;
+      case 0x10:
+      {
+        const bool panel = (count & 8) != 0;
+        const unsigned length = panel ? (count & 7) + 1 : (count & 7);
+        if(!length || length > sizeof(tx) || (panel && length != 1 && length != 4))
+          return false;
+        tx[0] = byte;
+        txSize = uint8(length);
+        // Outgoing bytes have left Sally. Only a separate incoming message
+        // from the front panel or the drive can set FPReceived or statReady.
+        status |= panel ? 4 : 2;
+        return true;
+      }
+    }
+    return false;
+  }
+};
+
+#endif

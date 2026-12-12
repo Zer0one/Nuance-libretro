@@ -199,6 +199,9 @@ void NuonEnvironment::ResetForReload()
   for(uint32 i = 0; i < 4; i++)
     mpe[i].Reset();
   pendingCommRequests = 0;
+  romCtrl = RomCtrlReset;
+  debugCtrl = DebugCtrlReset;
+  busConfig = {};
 
   // Re-install BIOS dispatch tables
   InitBios();
@@ -272,12 +275,112 @@ void NuonEnvironment::SetAudioVolume(uint32 volume)
 #endif
 }
 
+#ifdef LIBRETRO
+#include "LibretroAudioState.h"
+#include <array>
+#include <memory>
+#include <span>
+
+namespace {
+auto AudioMemoryBanks(NuonEnvironment &machine)
+{
+  return std::array<std::span<uint8>, 6>{
+    machine.mpe[0].dtrom, machine.mpe[1].dtrom, machine.mpe[2].dtrom,
+    machine.mpe[3].dtrom, machine.mainBusDRAM, machine.systemBusDRAM
+  };
+}
+}
+
+bool NuonEnvironment::CaptureAudioState(LibretroAudioState &s)
+{
+  const auto banks = AudioMemoryBanks(*this);
+  s.dmaBank = LibretroAudioState::noDmaBank;
+  s.dmaOffset = 0;
+  if (pNuonAudioBuffer) {
+    for (uint32 i = 0; i < banks.size(); ++i) {
+      const auto offset = uintptr_t(pNuonAudioBuffer) - uintptr_t(banks[i].data());
+      if (offset >= banks[i].size()) continue;
+      if (nuonAudioBufferSize > banks[i].size() - offset) return false;
+      s.dmaBank = i;
+      s.dmaOffset = static_cast<uint32>(offset);
+      break;
+    }
+    if (s.dmaBank == LibretroAudioState::noDmaBank) return false;
+  }
+  s.channelMode = nuonAudioChannelMode;
+  s.previousMode = oldNuonAudioChannelMode;
+  s.bufferBytes = nuonAudioBufferSize;
+  s.sampleRate = nuonAudioPlaybackRate;
+  s.cyclesPerInterrupt = cyclesPerAudioInterrupt;
+  s.interruptCycleCount = audioInterruptCycleCount;
+  s.whichInterrupt = whichAudioInterrupt;
+  s.muted = audioMuted.load();
+  s.periodBytes = audioRingPeriodBytes;
+  s.readPosition = audioRingReadPos.load();
+  const uint32 count = audioRingWritePos.load() - s.readPosition;
+  if (count > audioRingSize) return false;
+  s.queued.resize(count);
+  if (count) {
+    const uint32 start = s.readPosition % audioRingSize;
+    const uint32 first = std::min(count, audioRingSize - start);
+    memcpy(s.queued.data(), audioRing + start, first);
+    memcpy(s.queued.data() + first, audioRing, count - first);
+  }
+  return true;
+}
+
+bool NuonEnvironment::RestoreAudioState(const LibretroAudioState &s)
+{
+  const auto banks = AudioMemoryBanks(*this);
+  uint8 *dma = nullptr;
+  if (s.bufferBytes && (s.bufferBytes < 1024 || s.bufferBytes > 65536 ||
+                        (s.bufferBytes & (s.bufferBytes - 1)))) return false;
+  if (s.dmaBank != LibretroAudioState::noDmaBank) {
+    if (s.dmaBank >= banks.size()) return false;
+    auto bank = banks[s.dmaBank];
+    if (s.dmaOffset >= bank.size() || s.bufferBytes > bank.size() - s.dmaOffset) return false;
+    dma = bank.data() + s.dmaOffset;
+  }
+  if (s.periodBytes && (!s.sampleRate || s.periodBytes != s.bufferBytes / 2)) return false;
+  const uint32 capacity = s.periodBytes * AUDIO_RING_SLOTS;
+  if (s.queued.size() > capacity || (s.queued.size() | s.readPosition) % 4) return false;
+
+  if (capacity != audioRingSize) {
+    std::unique_ptr<uint8[]> ring(capacity ? new (std::nothrow) uint8[capacity] : nullptr);
+    if (capacity && !ring) return false;
+    delete[] audioRing;
+    audioRing = ring.release();
+    audioRingSize = capacity;
+  }
+  if (!s.queued.empty()) {
+    const uint32 start = s.readPosition % capacity;
+    const size_t first = std::min<size_t>(s.queued.size(), capacity - start);
+    memcpy(audioRing + start, s.queued.data(), first);
+    memcpy(audioRing, s.queued.data() + first, s.queued.size() - first);
+  }
+  audioRingReadPos.store(s.readPosition);
+  audioRingWritePos.store(s.readPosition + static_cast<uint32>(s.queued.size()));
+  audioRingPeriodBytes = s.periodBytes;
+  audioDeviceRate = capacity ? s.sampleRate : 0;
+  nuonAudioPlaybackRate = s.sampleRate;
+  nuonAudioBufferSize = s.bufferBytes;
+  nuonAudioChannelMode = s.channelMode;
+  oldNuonAudioChannelMode = s.previousMode;
+  cyclesPerAudioInterrupt = s.cyclesPerInterrupt;
+  audioInterruptCycleCount = s.interruptCycleCount;
+  whichAudioInterrupt = s.whichInterrupt;
+  audioMuted.store(s.muted);
+  pNuonAudioBuffer = dma;
+  return true;
+}
+#endif
+
 bool NuonEnvironment::TryPushAudioPeriod()
 {
   if(!pNuonAudioBuffer || !audioRing)
     return false;
 
-  const uint32 periodBytes = audioRingPeriodBytes;
+  const uint32 periodBytes = AudioTransferBytes();
   const uint32 ringSize    = audioRingSize;
   const uint32 w           = audioRingWritePos.load(std::memory_order_relaxed);
   const uint32 r           = audioRingReadPos.load(std::memory_order_acquire);
@@ -293,12 +396,18 @@ bool NuonEnvironment::TryPushAudioPeriod()
   // second half. The previous formulation stored this for the *next* push,
   // which was off by one cycle in T3K's HALF<->WRAP ping-pong pattern and
   // thus played the inverted half at every push.
-  const uint32 offsetThisPush = (nuonAudioChannelMode & ENABLE_HALF_INT) ? 0 : (nuonAudioBufferSize >> 1); //!! check if Tetris would sound better with ENABLE_WRAP_INT here! (as previously the inversion was better for Tetris)
+  uint32 offsetThisPush = (nuonAudioChannelMode & ENABLE_HALF_INT) ? 0 : (nuonAudioBufferSize >> 1); //!! check if Tetris would sound better with ENABLE_WRAP_INT here! (as previously the inversion was better for Tetris)
 
   // Copy + byte-swap one Nuon period into the ring slot.
-  ConvertNuonAudioData(pNuonAudioBuffer + offsetThisPush,
-                       audioRing + (w % ringSize),
-                       periodBytes);
+#ifdef LIBRETRO
+  if (IsAudioSampleInterruptEnabled())
+    offsetThisPush = w % nuonAudioBufferSize;
+#endif
+  const uint32 ringOffset = w % ringSize;
+  const uint32 first = std::min(periodBytes, ringSize - ringOffset);
+  ConvertNuonAudioData(pNuonAudioBuffer + offsetThisPush, audioRing + ringOffset, first);
+  if (first < periodBytes)
+    ConvertNuonAudioData(pNuonAudioBuffer + offsetThisPush + first, audioRing, periodBytes - first);
   audioRingWritePos.store(w + periodBytes, std::memory_order_release);
 
   oldNuonAudioChannelMode = nuonAudioChannelMode;
@@ -489,10 +598,14 @@ void NuonEnvironment::WriteFile(MPE &MPE, uint32 fd, uint32 buf, uint32 len)
   pBuf[len] = tempChar;
 }
 
-void NuonEnvironment::Init()
+void NuonEnvironment::Init(bool bootMiniBios, bool preserveExternalRam)
 {
-  init_nuon_mem(mainBusDRAM, MAIN_BUS_SIZE);
-  init_nuon_mem(systemBusDRAM, SYSTEM_BUS_SIZE);
+  executePlayerFlash = false;
+  if (!preserveExternalRam)
+  {
+    init_nuon_mem(mainBusDRAM, MAIN_BUS_SIZE);
+    init_nuon_mem(systemBusDRAM, SYSTEM_BUS_SIZE);
+  }
 
   delete[] dvdBase;
   dvdBase = new char[1];
@@ -526,6 +639,9 @@ void NuonEnvironment::Init()
 
   bProcessorStartStopChange = false;
   pendingCommRequests = 0;
+  romCtrl = RomCtrlReset;
+  debugCtrl = DebugCtrlReset;
+  busConfig = {};
 
   memset(&structMainDisplay,0,sizeof(VidDisplay));
   structMainDisplay.dispwidth = VIDEO_WIDTH;
@@ -625,8 +741,8 @@ void NuonEnvironment::Init()
 
   cycleCounter = 0;
 
-  //Initialize the BIOS
-  InitBios();
+  if(bootMiniBios)
+    InitBios();
 }
 
 uint32 NuonEnvironment::GetBufferSize(uint32 channelMode)

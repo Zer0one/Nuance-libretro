@@ -1,5 +1,6 @@
 #include "basetypes.h"
 #include "byteswap.h"
+#include "BduBitstream.h"
 #include "comm.h"
 #include "dma.h"
 #include "mpe.h"
@@ -13,7 +14,9 @@ extern FILE* commLogFile;
 
 uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48])
 {
-  switch(address >> 4)
+  const uint32 reg = address >> 4;
+  if (reg >= 0x120 && reg <= 0x13f) return mpeIndex == 2 ? BduRead(reg) : 0;
+  switch(reg)
   {
     case 0x0:
       //mpectl: bits 0,2,4,6,8,10,12,14 and 23 read as 0
@@ -206,7 +209,12 @@ uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48
 
 void MPE::WriteControlRegister(const uint32 address, const uint32 data)
 {
-  switch(address >> 4)
+  const uint32 reg = address >> 4;
+  if (reg >= 0x120 && reg <= 0x13f) {
+    if (mpeIndex == 2) BduWrite(reg, data);
+    return;
+  }
+  switch(reg)
   {
     case 0x0:
     {
@@ -337,11 +345,17 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
       return;
     case 0x10:
       //inten1
-      inten1 = data & (~((3U << 2) | (3U << 10) | (3U << 14)));
+      // NIC11 uses bit 3 for software dispatch of queued Comm Bus packets.
+      // Preserve its enable across a full-register save/restore, just as
+      // inten1set does when the guest installs its handler.
+      inten1 = data & ~((1U << 2) | (3U << 10) | (3U << 14));
       return;
     case 0x11:
       //inten1set: sets corresponding bits of inten1
       inten1 |= data;
+      if ((data & INT_ODMAREADY) && (odmactl & 0x60)) TriggerInterrupt(INT_ODMAREADY);
+      if (mpeIndex == 1 && (data & INT_VDMAREADY) && !(vdmactla & vdmactlb & (1u << 24)))
+        TriggerInterrupt(INT_VDMAREADY);
       return;
     case 0x12:
       //inten1clr: clears corresponding bits of inten1
@@ -506,7 +520,8 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
           //return;
         //}
 
-        DMALinear(*this,dmaflags,baseaddr,intaddr);
+        DMAOtherBus(*this,dmaflags,baseaddr,intaddr);
+        TriggerInterrupt(INT_ODMADONE | INT_ODMAREADY);
       }
       return;
     case 0x60:
@@ -580,6 +595,15 @@ do_mdmacmd: // for batch commands
 
       switch((dmaflags >> 14) & 0x03U)
       {
+        case 2:
+          BduMotionDma(dmaflags,baseaddr,intaddr,SwapBytes(dmacmd[3]));
+          if (dmaflags & (1u<<30)) {
+            if ((mdmacptr & MPE_VALID_MEMORY_MASK) == 0x7ffff0u) return;
+            mdmacptr += 16;
+            goto do_mdmacmd;
+          }
+          TriggerInterrupt(INT_MDMADONE | INT_MCUMBDONE);
+          return;
         case 0:
           //linear DMA
           switch(baseaddr >> 28)
@@ -593,6 +617,7 @@ do_mdmacmd: // for batch commands
               return;
           }
           DMALinear(*this,dmaflags,baseaddr,intaddr);
+          if (!(dmaflags & (1u << 30))) TriggerInterrupt(INT_MDMADONE);
           if(dmaflags & (1U << 30)) // batch? -> repeat //!! was data before, but this should lead to potentially endless loops?
           {
             mdmacptr += 16;
@@ -736,10 +761,14 @@ do_mdmacmd: // for batch commands
     case 0x110:
       //vdmactla (MPE1 only): bit 24 a_active + bits 19-0 a_count (must be even)
       vdmactla = data & ((1U << 24) | 0xFFFFEU);
+      if (!(vdmactla & 0xffffe)) vdmactla = 0;
+      if (mpeIndex == 1) BduService();
       return;
     case 0x111:
       //vdmactlb (MPE1 only): bit 24 b_active + bits 19-0 b_count (must be even)
       vdmactlb = data & ((1U << 24) | 0xFFFFEU);
+      if (!(vdmactlb & 0xffffe)) vdmactlb = 0;
+      if (mpeIndex == 1) BduService();
       return;
     case 0x112:
       //vdmaptra (MPE1 only): bits 22-4 vector address in MPE memory

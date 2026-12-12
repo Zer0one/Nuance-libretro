@@ -196,9 +196,47 @@ void BDMA_Type5_Write_0(MPE &mpe, const uint32 flags, const uint32 baseaddr, con
 
 void BDMA_Type5_Write_1(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32 xinfo, const uint32 yinfo, const uint32 intaddr)
 {
-#ifdef ENABLE_EMULATION_MESSAGEBOXES
-  MessageBox(NULL, "BDMA_Type5_Write_1", "Error", MB_OK);
-#endif
+  const unsigned pixelType = (flags >> 4) & 15;
+  const unsigned colorPlane = pixelType >= 9 ? pixelType - 9 : 0;
+  const unsigned depthPlane = pixelType >= 9 ? 3 : 1;
+  const unsigned pitch = (flags >> 13) & 0x7F8;
+  const unsigned planeSize = pitch * structMainChannel.src_height;
+  const unsigned width = (xinfo >> 16) & 1023, height = (yinfo >> 16) & 1023;
+  const unsigned xStart = xinfo & 2047, yStart = yinfo & 2047;
+  const unsigned compare = (flags >> 1) & 7;
+  const bool withDepth = compare != 7;
+  const bool direct = (flags & (1u << 27)) != 0;
+  const bool repeat = (flags & (3u << 26)) != 0;
+  const unsigned bank = !direct && (flags & (1u << 28)) ? (intaddr >> 23) & 3 : mpe.mpeIndex;
+  const auto *local = reinterpret_cast<const uint16*>(nuonEnv.mpe[bank].dtrom);
+  auto *dram = reinterpret_cast<uint16*>(nuonEnv.mainBusDRAM);
+  constexpr unsigned localMask = MPE_VALID_MEMORY_MASK >> 1;
+  constexpr unsigned dramMask = MAIN_BUS_VALID_MEMORY_MASK >> 1;
+  unsigned source = (intaddr & MPE_VALID_MEMORY_MASK & ~3u) >> 1;
+  const unsigned base = (baseaddr & MAIN_BUS_VALID_MEMORY_MASK) >> 1;
+
+  for (unsigned y = 0; y < height; ++y)
+  {
+    const unsigned start = base + (yStart + y) * pitch + xStart;
+    for (unsigned x = 0; x < width; ++x)
+    {
+      const uint16 color = direct ? SwapBytes(uint16(intaddr >> 16)) : local[source];
+      const unsigned pixel = start - x;
+      if (withDepth)
+      {
+        const uint16 depth = direct ? SwapBytes(uint16(intaddr)) : local[(source + 1) & localMask];
+        uint16 &target = dram[(depthPlane * planeSize + pixel) & dramMask];
+        if (!repeat) source = (source + 2) & localMask;
+        const unsigned oldZ = SwapBytes(target), newZ = SwapBytes(depth);
+        const unsigned relation = oldZ < newZ ? 1 : oldZ == newZ ? 2 : 4;
+        if (compare & relation) continue;
+        target = depth;
+      }
+      else if (!repeat)
+        source = (source + 1) & localMask;
+      dram[(colorPlane * planeSize + pixel) & dramMask] = color;
+    }
+  }
 }
 
 void BDMA_Type5_Write_2(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32 xinfo, const uint32 yinfo, const uint32 intaddr)

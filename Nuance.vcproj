@@ -602,6 +602,7 @@
 					/>
 				</FileConfiguration>
 			</File>
+			<File RelativePath=".\src\BduBitstream.cpp"/>
 			<File
 				RelativePath=".\src\MPEControlRegisters.cpp"
 				>

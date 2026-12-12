@@ -6,6 +6,8 @@ commxmit2 = $20500808
 commxmit3 = $2050080C
 _TimeElapsed = $80000070
 bios_stack_low = $807FDC80
+; Four downward-growing 4 KiB C stacks immediately below the BIOS interrupt stack.
+bios_recv_stack0_top = bios_stack_low - $3000
 bios_stack_high = $807FFC80
 
 NUMRECVHANDLERS = 68
@@ -1756,6 +1758,18 @@ bra ge, `check_for_commrecv, nop
 st_s #bios_stack_high, sp
 
 `check_for_commrecv:
+; A receive callback may send a packet while the interrupted code is setting
+; up its own transfer. Preserve its transmit target, retry state and tag.
+level2_wait_xmit_clear:
+ld_s commctl, r8
+nop
+btst #15, r8
+bra ne, level2_wait_xmit_clear, nop
+ld_s comminfo, r9
+copy r8, r10
+bits #0, >>#14, r10
+or r10, >>#-5, r8
+push v2
 ;avoid cache bug
 mv_s #commsendrecv_target, r2
 ld_s commctl, r0
@@ -1798,6 +1812,14 @@ or r18, r18
 ;branch to calldefaultrecvhandler if riff_recvhandlercount is zero
 bra eq, calldefaultrecvhandler, nop
 
+; Interrupted assembly can use r31 as a work pointer. The entry push of v7
+; preserves it while a registered receiver runs with its own C stack.
+mv_s #bios_recv_stack0_top, r10
+ld_s configa, r31
+nop
+bits #1, >>#8, r31
+asl #12, r31
+add r10, r31
 recvhandler_loop:
 
 ;call next recv handler
@@ -1821,6 +1843,16 @@ calldefaultrecvhandler:
 jsr t, riff_defaultrecvhandler, nop
 
 level2_epilogue:
+; Allow the callback's last transfer to finish before restoring the sender.
+level2_wait_callback_xmit:
+ld_s commctl, r10
+nop
+btst #15, r10
+bra ne, level2_wait_callback_xmit, nop
+pop v2
+nop
+st_s r8, commctl
+st_s r9, comminfo
 st_s r12, sp
 st_s r13, rc0
 st_s r14, rc1

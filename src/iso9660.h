@@ -3,6 +3,7 @@
 #ifndef ISO9660_H
 #define ISO9660_H
 
+#include <algorithm>
 #include <cstdio>
 #include <cerrno>
 
@@ -32,6 +33,7 @@
 #include <vector>
 
 #include <cstddef>
+#include "DiscSource.h"
 
 using ssize_type = std::make_signed_t<size_t>;
 
@@ -43,7 +45,8 @@ struct ISO9660Entry {
 };
 
 class ISO9660Reader final {
-    FILE* fp;
+    std::shared_ptr<DiscSource> source;
+    bool eof = false;
     uint32_t rootLBA;
     uint32_t rootSize;
 
@@ -51,57 +54,58 @@ class ISO9660Reader final {
 
     std::vector<ISO9660Entry> readDir(uint32_t lba, uint32_t size) {
         std::vector<ISO9660Entry> entries;
-        std::vector<uint8_t> buf(size);
-        ISO_FSEEK(fp, (long long)lba * 2048, SEEK_SET);
-        fread(buf.data(), 1, size, fp);
+        uint64_t offset = uint64_t(lba) * 2048;
+        uint8_t buf[2048];
+        size_t remaining = size;
+        while (remaining) {
+            size_t used = std::min(remaining, sizeof(buf));
+            if (source->readAt(offset, buf, used, eof) != used) return {};
+            offset += used;
+            remaining -= used;
 
-        uint32_t pos = 0;
-        while (pos < size) {
-            uint8_t recLen = buf[pos];
-            if (recLen == 0) { pos = ((pos / 2048) + 1) * 2048; continue; }
-            if (pos + recLen > size) break;
+            size_t pos = 0;
+            while (pos < used) {
+                uint8_t recLen = buf[pos];
+                if (recLen == 0) break;
+                if (recLen < 34 || recLen > used - pos) return {};
 
-            uint8_t nameLen = buf[pos + 32];
-            uint32_t eLBA = read32le(&buf[pos + 2]);
-            uint32_t eSize = read32le(&buf[pos + 10]);
-            bool isDir = (buf[pos + 25] & 0x02) != 0;
+                uint8_t nameLen = buf[pos + 32];
+                if (nameLen > recLen - 33) return {};
+                uint32_t eLBA = read32le(&buf[pos + 2]);
+                uint32_t eSize = read32le(&buf[pos + 10]);
+                bool isDir = (buf[pos + 25] & 0x02) != 0;
 
-            char name[256] = {};
-            memcpy(name, &buf[pos + 33], nameLen);
+                char name[256] = {};
+                memcpy(name, &buf[pos + 33], nameLen);
 
-            // Skip . and ..
-            if (nameLen == 1 && (name[0] == 0 || name[0] == 1)) { pos += recLen; continue; }
+                // Skip . and ..
+                if (nameLen == 1 && (name[0] == 0 || name[0] == 1)) { pos += recLen; continue; }
 
-            // Remove ;1 version suffix
-            char* semi = strchr(name, ';');
-            if (semi) *semi = '\0';
-            // Remove trailing dot only if no extension (e.g. "DIRNAME.")
-            size_t nlen = strlen(name);
-            if (nlen > 0 && name[nlen-1] == '.' && !strchr(name, '.')) name[nlen-1] = '\0';
+                // Remove ;1 version suffix
+                char* semi = strchr(name, ';');
+                if (semi) *semi = '\0';
+                // Remove trailing dot only if no extension (e.g. "DIRNAME.")
+                size_t nlen = strlen(name);
+                if (nlen > 0 && name[nlen-1] == '.') name[nlen-1] = '\0';
 
-            //char o[1024];
-            //sprintf(o, "ISO9660 readDir: entry '%s' (len=%u, bytes=%02x%02x%02x%02x) lba=%u size=%u dir=%d\n",
-            //    name, nameLen, (uint8_t)name[0], nameLen>1?(uint8_t)name[1]:0, nameLen>2?(uint8_t)name[2]:0, nameLen>3?(uint8_t)name[3]:0,
-            //    eLBA, eSize, isDir);
-            //logout(o);
-            entries.push_back({name, eLBA, eSize, isDir});
-            pos += recLen;
+                entries.push_back({name, eLBA, eSize, isDir});
+                pos += recLen;
+            }
         }
         return entries;
     }
 
 public:
-    ISO9660Reader() : fp(nullptr), rootLBA(0), rootSize(0) {}
+    ISO9660Reader() : rootLBA(0), rootSize(0) {}
     ~ISO9660Reader() { close(); }
 
     bool open(const char* isoPath) {
-        fp = ISO_FOPEN(isoPath, "rb");
-        if (!fp) { char o[1024]; sprintf(o, "ISO9660: cannot open %s (errno=%d)\n", isoPath, errno); logout(o); return false; }
+        source = DiscSource::open(isoPath);
+        if (!source) { char o[1024]; sprintf(o, "ISO9660: cannot open %s (errno=%d)\n", isoPath, errno); logout(o); return false; }
 
         // Read primary volume descriptor at sector 16
         uint8_t pvd[2048];
-        ISO_FSEEK(fp, 16 * 2048, SEEK_SET);
-        if (fread(pvd, 1, 2048, fp) != 2048) { char o[1024]; sprintf(o, "ISO9660: cannot read PVD\n"); logout(o); close(); return false; }
+        if (source->readAt(16 * 2048, pvd, 2048, eof) != 2048) { char o[1024]; sprintf(o, "ISO9660: cannot read PVD\n"); logout(o); close(); return false; }
         if (pvd[0] != 1 || memcmp(&pvd[1], "CD001", 5) != 0) { char o[1024]; sprintf(o, "ISO9660: invalid PVD signature\n"); logout(o); close(); return false; }
 
         // Root directory record at offset 156
@@ -113,11 +117,18 @@ public:
         return true;
     }
 
-    void close() { if (fp) { fclose(fp); fp = nullptr; } }
+    void swap(ISO9660Reader &other) noexcept {
+        source.swap(other.source);
+        std::swap(eof, other.eof);
+        std::swap(rootLBA, other.rootLBA);
+        std::swap(rootSize, other.rootSize);
+    }
+
+    void close() { source.reset(); eof = false; }
 
     // Find a file by path (case-insensitive), return true and fill lba/size
     bool findFile(const char* path, uint32_t& outLBA, uint32_t& outSize) {
-        if (!fp) return false;
+        if (!source) return false;
 
         uint32_t curLBA = rootLBA, curSize = rootSize;
         std::string spath(path);
@@ -170,25 +181,43 @@ public:
         FILE* out = fopen(destPath, "wb");
         if (!out) { char o[1024]; sprintf(o, "ISO9660: cannot create %s\n", destPath); logout(o); return false; }
 
-        ISO_FSEEK(fp, (long long)lba * 2048, SEEK_SET);
-        ssize_type remaining = size;
+        uint64_t offset = uint64_t(lba) * 2048;
+        uint32_t remaining = size;
+        uint8_t buf[65536];
         while (remaining > 0) {
-            uint8_t buf[65536];
-            ssize_type chunk = remaining < sizeof(buf) ? remaining : sizeof(buf);
-            size_t rd = fread(buf, 1, chunk, fp);
-            if (rd == 0) break;
-            fwrite(buf, 1, rd, out);
-            remaining -= rd;
+            const size_t chunk = std::min<size_t>(remaining, sizeof(buf));
+            if (source->readAt(offset, buf, chunk, eof) != chunk ||
+                fwrite(buf, 1, chunk, out) != chunk) break;
+            remaining -= uint32_t(chunk);
+            offset += chunk;
         }
-        fclose(out);
-        return remaining == 0;
+        return fclose(out) == 0 && remaining == 0;
+    }
+
+    bool atEndOfImage() const { return eof; }
+
+    size_t readBytes(uint64_t offset, void* dest, size_t count) {
+        eof = false;
+        return source && dest ? source->readAt(offset, dest, count, eof) : 0;
+    }
+
+    bool readAt(uint64_t sector, void *dest, uint32_t bytes) {
+        return sector <= INT64_MAX / 2048 && readBytes(sector * 2048, dest, bytes) == bytes;
+    }
+
+    std::vector<ISO9660Entry> listDir(const char* path = nullptr) {
+        std::vector<ISO9660Entry> result;
+        listDir(path, result);
+        return result;
     }
 
     // List root or given directory
-    std::vector<ISO9660Entry> listDir(const char* dirPath = nullptr) {
-        if (!fp) return {};
-        if (!dirPath || dirPath[0] == '\0' || strcmp(dirPath, "/") == 0)
-            return readDir(rootLBA, rootSize);
+    bool listDir(const char* dirPath, std::vector<ISO9660Entry>& result) {
+        if (!source) return false;
+        if (!dirPath || !*dirPath || strcmp(dirPath, "/") == 0) {
+            result = readDir(rootLBA, rootSize);
+            return true;
+        }
 
         // Navigate to directory
         uint32_t curLBA = rootLBA, curSize = rootSize;
@@ -206,10 +235,11 @@ public:
                     curLBA = e.lba; curSize = e.size; found = true; break;
                 }
             }
-            if (!found) return {};
+            if (!found) return false;
             start = end;
         }
-        return readDir(curLBA, curSize);
+        result = readDir(curLBA, curSize);
+        return true;
     }
 };
 

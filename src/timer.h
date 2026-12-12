@@ -21,6 +21,22 @@ void DeInitTimingMethod();
 
 uint64 useconds_since_start();
 
+#ifdef LIBRETRO
+// These timestamps share the guest epoch, including a timer already due when saved.
+struct GuestClockState {
+  uint64 elapsedUs;
+  uint64 timer2DeadlineUs;
+  uint32 timer2PeriodUs;
+};
+GuestClockState CaptureGuestClock(uint64 hostNow);
+void RestoreGuestClock(const GuestClockState &state, uint64 hostNow);
+uint64 GuestTimeUs(uint64 hostNow);
+void SetFrameClock(bool enabled);
+void AdvanceFrameClock(uint64 deltaUs);
+void SetSystemTimer2Period(uint32 periodUs);
+void PollSystemTimer2(uint64 nowUs);
+#endif
+
 void TimeElapsed(MPE &mpe);
 void TimeOfDay(MPE &mpe);
 void TimerInit(const uint32 whichTimer, const uint32 rate);

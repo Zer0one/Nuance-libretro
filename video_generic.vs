@@ -17,16 +17,24 @@ precision highp float;
 // the fixed-function matrix: those are compatibility-profile built-ins that
 // OpenGL ES does not have at all, and the client feeds these the same values it
 // used to pass through glMultiTexCoord2fv.
-attribute vec4 a_position;
-attribute vec2 a_texcoord0;
-attribute vec2 a_texcoord1;
-attribute vec2 a_texcoord2;
+#ifdef NUON_GLSL_CORE
+#define NUON_ATTRIBUTE in
+#define NUON_VARYING out
+#else
+#define NUON_ATTRIBUTE attribute
+#define NUON_VARYING varying
+#endif
+
+NUON_ATTRIBUTE vec4 a_position;
+NUON_ATTRIBUTE vec2 a_texcoord0;
+NUON_ATTRIBUTE vec2 a_texcoord1;
+NUON_ATTRIBUTE vec2 a_texcoord2;
 
 uniform mat4 u_mvp;
 
-varying vec2 v_texcoord0;
-varying vec2 v_texcoord1;
-varying vec2 v_texcoord2;
+NUON_VARYING vec2 v_texcoord0;
+NUON_VARYING vec2 v_texcoord1;
+NUON_VARYING vec2 v_texcoord2;
 
 void main(void)
 {

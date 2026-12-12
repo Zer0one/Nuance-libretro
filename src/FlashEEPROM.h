@@ -51,6 +51,13 @@ public:
   }
 
 #ifdef LIBRETRO
+  struct Protocol {
+    uint32 state, errorState;
+    uint32 mode, errorMode;
+    bool locks[DEFAULT_NUM_SECTORS];
+  };
+  Protocol CaptureProtocol() const;
+  void RestoreState(const Protocol &protocol, const uint8 *bytes);
   bool UseSaveFile(const std::string& path, const std::string& legacyPath);
   bool SaveIfChanged();
   void DiscardSaveFile();
@@ -80,7 +87,7 @@ public:
 
   //Command functions
   void WriteData(uint32 address, uint32 data);
-  void ReadData(uint32 address, uint32 *buffer);
+  bool ReadData(uint32 address, uint32 &value);
   uint32 ReadStatus();
 
   //Sector functions

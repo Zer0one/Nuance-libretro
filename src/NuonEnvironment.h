@@ -50,6 +50,125 @@ public:
   static bool fromString(char* strIn, ControllerButtonMapping* mapping);
 };
 
+// Main-bus SDRAM configuration. Games launched by the Nuance BIOS start
+// after memory setup; a player reset starts with the SDRAM disabled.
+struct MainDmaConfig
+{
+  // NIC11 reads the control word, sets these bits in its saved copy and
+  // writes it back. Bus arbitration timing is not modeled.
+  static constexpr uint32 BootControlBits = 0x7f0080u;
+  uint32 control = 0;
+  static constexpr uint32 EnableMemory = 1u << 18;
+  uint32 memory = EnableMemory;
+  uint32 refresh = 0;
+  uint32 mode[2] = {};
+};
+
+// Software-visible configuration of the Aries 2 system bus and pin interfaces.
+struct AriesBusConfig
+{
+  // Aries system-bus host receive port (OEM Rev. 26, pp. 173-174).
+  // Only the external host can drain this latch. The player path currently
+  // has no emulated external host reading the four host_crd registers.
+  struct {
+    uint32 data[4] = {};
+    uint32 source = 0;
+    bool full = false;
+    bool interruptPending = false;
+  } hostReceive;
+  static constexpr uint32 SystemMask = 0x1ff4ffd7u;
+  static constexpr uint32 MemoryMask = 0x7ff3u;
+  static constexpr uint32 GpioMask = 0xfff001ffu;
+  static constexpr uint32 SerialAudioMask = 0xf8ffffe0u;
+  static bool N501AudioClockSupported(uint32 ctrl)
+  {
+    // At 12.288 MHz the boot clock configuration supplies 48 kHz frames.
+    return (ctrl & 0xc01fd300u) == 0x100u;
+  }
+  // Precharge, mode-register set and manual refresh finish synchronously.
+  static constexpr uint32 SdramLatchedMask = ~(7u << 15);
+
+  uint32 system = 0x0004ffc0u; // External mode, maximum chip-select lengths.
+  uint32 memory = 0;
+  uint32 sdram = 1u << 30; // Automatic refresh enabled at reset.
+  uint32 gpio = 0;
+  MainDmaConfig mainDma;
+  // spbMasterStatus: abort, fast mode and arbitration disable.
+  static constexpr uint32 SpbControlMask = 7u << 29;
+  uint32 spbMasterControl = 0;
+  static constexpr uint32 ControllerClockMask = 0x017f0fffu;
+  uint32 controllerClock = 0;
+  // The secondary serial port stages a word until a primary-port write clocks both.
+  uint32 controller2Tx = 0;
+  bool controller2Command = false;
+  uint32 timerPrescale = 0;
+  // CDI I/O CtrlReg, packed reset value from the OEM register table.
+  uint32 cdiCssControl = 0x19;
+  static constexpr uint32 CdiHalt = 1;
+  static constexpr uint32 CdiReadSector = 2;
+  static constexpr uint32 CdiGetIntermediateMaster = 6;
+  uint32 cdiCommand = CdiHalt;
+  uint32 cdiReadGeneration = 0;
+  // Only used by the original player firmware, which has no Save State support.
+  static constexpr unsigned NoCdiReceiver = 4;
+  unsigned pendingCdiReceiver = NoCdiReceiver;
+  uint32 cdiSectorId = 0;
+  uint32 cdiPostFilter = 0;
+  static bool SupportedCssReset(uint32 value)
+  {
+    // The CSS unit is held idle in reset. VMMode (bit 6) is write-once
+    // and requires its own state; unimplemented active modes stay pending.
+    return (value & 1u) && !(value & ~0xbfu);
+  }
+  static bool SupportedCssControl(uint32 value)
+  {
+    // HALT remains in effect until a separate command starts sector capture.
+    constexpr uint32 continuous = 1u << 2;
+    constexpr uint32 masterA = 1u << 4; // Selects a key bank for a later command.
+    // With DescrOff the CDI forwards the sector payload as received.
+    constexpr uint32 descrOff = 1u << 5;
+    return SupportedCssReset(value) || (value & ~(continuous | masterA | descrOff)) == 0;
+  }
+  // Configuration writes arm the receiver. Only external input can deliver data.
+  uint32 cdiConfig = 0;
+  static bool CdiDisabled(uint32 value)
+  {
+    return (value & 0x80000002u) == 0;
+  }
+  static bool SupportedCdiConfig(uint32 value)
+  {
+    // Normal DVD Program Stream, reset released. I2S and Toshiba CD modes
+    // use different input protocols. Soft reset with reception enabled is unmodeled.
+    constexpr uint32 modeMask = (7u << 29) | 0x1fu;
+    constexpr uint32 enabledProgramStream = (1u << 2) | (1u << 1);
+    return CdiDisabled(value) || (value & modeMask) == enabledProgramStream;
+  }
+  static constexpr uint32 ExternalInputFormatMask = 0x7fffff80u;
+  uint32 audioInput2Format = 63u << 24; // No external samples captured.
+  uint32 audioInput2Route = 0;
+  // IEC 958 normal mode supplies the first 32 channel-status bits per subframe.
+  uint32 iecChannelStatus[2] = {};
+  static constexpr uint32 IecEnable = 1u << 30;
+  static constexpr uint32 IecBlockReset = 1u << 31;
+  static constexpr uint32 IecControlMask = 0xfe000007u; // Aries 2 fields.
+  static constexpr uint32 FramingReset = (1u << 7) | (1u << 5);
+  uint32 iecControl = 1u << 27; // Invalid sample flag at reset.
+  uint32 gpioOutputs[2] = {}; // Per pin: bit 0 enables output, bit 1 holds the level.
+  uint32 audioDmaControl = 0;
+  uint32 audioDmaBase = 0;
+  static bool PassiveAudioDma(uint32 value)
+  {
+    const uint32 mode = ((value >> 11) & 4u) | ((value >> 3) & 3u);
+    return !(value & ~0x20feu) && mode != 4 && mode != 5;
+  }
+  static uint32 AudioDmaAlignment(uint32 control)
+  {
+    const uint32 size = (control >> 5) & 7;
+    return size ? (512u << size) : 1024u;
+  }
+  uint32 serialAudio = 7u << 21; // Three muted channel pairs.
+};
+
 class NuonEnvironment final
 {
 public:
@@ -99,7 +218,7 @@ public:
       controller1Mapping[i] = controllerDefaultMapping[i];
   }
 
-  void Init();
+  void Init(bool bootMiniBios = true, bool preserveExternalRam = false);
   void ResetForReload();
   ~NuonEnvironment();
 
@@ -130,6 +249,11 @@ public:
   // build consumes the same ring from its miniaudio callback.
   uint32 DrainAudioRing(int16_t* dst, uint32 maxFrames);
 
+#ifdef LIBRETRO
+  bool CaptureAudioState(struct LibretroAudioState &state);
+  bool RestoreAudioState(const struct LibretroAudioState &state);
+#endif
+
   bool IsAudioHalfInterruptEnabled() const
   {
     return (nuonAudioChannelMode & ENABLE_HALF_INT);
@@ -150,11 +274,21 @@ public:
   // game picks freely (1K..64K), so "one period per 60Hz field" only happens to
   // approximate 32kHz for ~4K buffers. Larger buffers overproduce (RetroArch's
   // audio_sync then throttles the whole frontend); smaller ones underrun.
+  uint32 AudioTransferBytes() const
+  {
+#ifdef LIBRETRO
+    // libSYNTH advances the stereo DMA pointer by 32 bytes per sample IRQ.
+    if (audioRingPeriodBytes && IsAudioSampleInterruptEnabled())
+      return 32;
+#endif
+    return audioRingPeriodBytes;
+  }
+
   uint64 AudioPeriodIntervalUs() const
   {
     if(nuonAudioPlaybackRate == 0 || audioRingPeriodBytes == 0)
       return 0;
-    const uint32 framesPerPeriod = audioRingPeriodBytes >> 2; // 4 bytes/frame (s16 stereo)
+    const uint32 framesPerPeriod = AudioTransferBytes() >> 2; // 4 bytes/frame (s16 stereo)
     return ((uint64)framesPerPeriod * 1000000ull) / nuonAudioPlaybackRate;
   }
 
@@ -215,6 +349,19 @@ public:
   uint8 mainBusDRAM[MAIN_BUS_SIZE];
   uint8 systemBusDRAM[SYSTEM_BUS_SIZE];
   FlashEEPROM flashEEPROM;
+  bool executePlayerFlash = false;
+  // Aries mode 0 powers up at the slowest ROM cycle, with tester mode on.
+  static constexpr uint32 RomCtrlReset = 0x8000000fu;
+  static constexpr uint32 RomCtrlOneByte = 1u << 4;
+  static constexpr uint32 RomCtrlMask = 0xf000001fu;
+  uint32 romCtrl = RomCtrlReset;
+  // MPE-only access and DMA-exception stop enable are set on power-up.
+  static constexpr uint32 SystemReset = 1u; // Self-clearing debugCtrl strobe.
+  static constexpr uint32 DebugCtrlReset = 0x30u;
+  static constexpr uint32 McuReset = 1u << 7; // Hold the MPEG motion compensation unit in reset.
+  static constexpr uint32 DebugCtrlConfigMask = 0x36u | McuReset;
+  uint32 debugCtrl = DebugCtrlReset;
+  AriesBusConfig busConfig;
 
   uint32 cycleCounter;
   uint32 pendingCommRequests;

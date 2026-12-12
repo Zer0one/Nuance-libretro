@@ -1,4 +1,7 @@
 #include "basetypes.h"
+#ifdef LIBRETRO
+#include "DiscBios.h"
+#endif
 #include "byteswap.h"
 #include "memory.h"
 #include "mpe.h"
@@ -47,5 +50,8 @@ void MemFree(MPE &mpe)
 
 void MemInit(MPE &mpe)
 {
+#ifdef LIBRETRO
+  DiscBios::Reset();
+#endif
   nuonEnv.nuonMemoryManager.Init();
 }

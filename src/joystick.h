@@ -165,6 +165,14 @@ struct ControllerData
 //restore pushed alignment
 #pragma pack(pop)
 
+#ifdef LIBRETRO
+constexpr unsigned NUON_GAMEPAD_PORTS = 2;
+// The BIOS reserves four slots per physical port for a multitap.
+constexpr unsigned NuonGamepadSlot(unsigned port) { return 1 + 4 * port; }
+extern bool nuonGamepadConnected[NUON_GAMEPAD_PORTS];
+extern uint32 nuonControllerProperties;
+#endif
+
 class MPE;
 
 void ControllerInitialize(MPE &mpe);

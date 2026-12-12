@@ -105,6 +105,7 @@ void MemoryManager::AddAllocatedBlock(const uint32 startAddress, const uint32 nu
       return;
     }
   }
+  allocatedBlockVector.push_back(newAllocatedBlock);
 }
 
 void MemoryManager::Free(const uint32 startAddress)

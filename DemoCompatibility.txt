@@ -10,7 +10,7 @@ Untested.
 Doom
 ----
 Aries3:   Close to perfect.
-Original: Hangs.
+Original: Loaded the bundled shareware WAD from an ISO9660 disc in RetroArch on Apple silicon. Its full contents in guest RAM matched doom1.wad. Started E1M1 from the game menu and fired a shot.
 
 PacMan
 ------
@@ -30,7 +30,7 @@ Playable.
 
 Ambient Monsters
 ----------------
-Hangs.
+The underwater scene advances in RetroArch on Apple silicon. Nonzero PCM verified.
 
 Bomb
 ----
@@ -42,11 +42,11 @@ Playable.
 
 Snake
 -----
-Hangs.
+Single player verified in RetroArch on Apple silicon. Use the NUON C buttons to start moving and steer. On the default RetroPad mapping, X is up, Y is left, L2 is down and R2 is right. The snake and first pellet appear after the first direction. Collected a pellet for 100 points and saw the next pellet appear.
 
 Yaroze Classics
 ---------------
-"Crashes".
+The yc_x3 release read bootload.dat from the ISO9660 disc in RetroArch on Apple silicon. Selected BreakDown in the compilation menu and reached its playable arena.
 
 Same Game
 ---------
