@@ -27,7 +27,9 @@ file next to the ROM, `<rom>.nv`, the 256 byte EEPROM of the board. Without one 
 HAL's factory defaults. Game saves in `FlashEEPROM.bin` are not touched: while the player runs,
 the flash shows the ROM and the save contents stay aside.
 
-Only discs without CSS play: decrypted copies, or discs authored without encryption.
+The standard build accepts unencrypted discs. The Libretro build can also read protected DVD-Video packs with `NUANCE_DVD_CSS`, libdvdread and libdvdcss. The player software still handles disc navigation and video presentation.
+
+With Samsung DVD-N501 selected in RetroArch, **System → DVD Region (Restart)** sets the player’s DVD region at the next restart. Firmware Default uses the original setting. Region Free enables all eight region bits in the VM Labs system setting `kRegionCode`. The DVD region and video system can be set independently. **DVD Video System (Restart)** defaults to **Firmware Default**. **PAL (50 Hz)** enables PAL and NTSC source material in the player settings and sets the output to 720 × 576 at 50 fields/s. Reload the content after changing the video system. On the Italian Riddick release, select Region 2 and PAL. The film contains 25 frames/s and uses a 16:9 picture letterboxed within the player’s 4:3 output.
 
 The libretro core takes `[PlayerROM]` from the `nuance.cfg` in the system folder's `nuance/`
 subfolder, next to the BIOS files. The controller drives the player there, and the movies' NUON
@@ -184,14 +186,23 @@ Modelled:
 | `NVREAD`, `NVWRITE`, `NVGETSIZE`, `NVGETSTATUS` | 256 byte EEPROM in `<rom>.nv` |
 | `TRAYGETSTATUS` | 2, closed (1 open, 3 opening, 4 closing) |
 | `TRAYNUMOFDISC` | 1 |
-| `DRIVEGETDETECTEDDISKTYPE` | 0 for a DVD, -2 without a disc (1 dual layer DVD, 2 CD, 3 video CD) |
+| `DRIVEGETDETECTEDDISKTYPE` | 0 for DVD, 1 for dual-layer DVD, 2 for CD-DA, 3 for Video CD, -2 for an empty tray |
 | `DRIVEDETECTDISKTYPE`, `DRIVEGETSTATUS` | done, ready (0; >0 is busy) |
-| `DRIVECONTROL` | command 4 (5 bytes of CD subcode Q) gives `$FF`, as a DVD does |
-| `DRIVESEEKPHYSICAL` | DVD sectors through the CDI (PE support, below) |
+| `DRIVECONTROL` | CD commands 3–5 rewind the TOC, read its next entry and report the current Q position. DVDs return `$FF` for command 4 |
+| `DRIVESEEKPHYSICAL` | DVD sectors through the CDI, or absolute CD frames through AIN2 |
 | `IRGETEXTCONTROLEVENT`, `IRGENERATEEXTCONTROLEVENT` | the ROM HAL's own code (*NUON enhanced movies*) |
 | `HALGETTIMER`, `HALSETUP` | the PE's clock (from #124) |
 
 Every other entry answers 0 and is reported once on stderr.
+
+### Compact Discs in RetroArch
+
+Select **Samsung DVD-N501** and open the CHD directly. Both Fast and Full accept
+Red Book CD audio and White Book Video CD images with raw Mode 2 tracks.
+The drive exposes the track table, pregaps, lead-out and Q-channel position.
+It sends CD audio as stereo PCM through Aries AIN2. For Video CD it feeds the
+XA sectors through the CDI and the Samsung firmware decodes the MPEG-1 stream.
+Both use 44.1 kHz output. The MPEG sequence supplies the source picture size.
 
 ### Settings
 
@@ -345,9 +356,9 @@ tables (#123).
 - The remote's keys repeat on a real remote while held; Nuance sends one key number for each press.
 - Subpicture details not seen on the test discs: wide-screen (letterbox, pan-scan) subpictures,
   more than one highlight band, a highlight starting below the subpicture's first line.
-- CSS: encrypted discs.
-- Video CDs, audio CDs and MP3 discs.
-- The NUON features of Bedazzled and Planet of the Apes (no images of them tried yet).
+- Physical CSS drive authentication and the N501 CDI key-bank exchange.
+- MP3 discs, SVCD and direct optical-drive input.
+- Bedazzled chapter previews and search in NUON Enhanced mode, and the NUON features of Planet of the Apes.
 - Zooming in during the film: the zoom control shows, but one press of UP does not zoom (a real
   remote repeats a key while it is held; the model sends one key number for each press).
 - A libretro core option for `[PlayerROM]` (nuance.cfg only), and the remote's keys in libretro.

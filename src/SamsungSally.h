@@ -3,6 +3,7 @@
 
 #include "basetypes.h"
 #include <array>
+#include <algorithm>
 
 // External dual SIO on Aries 2. NIC11 uses a byte in bits 23:16 of each
 // CS0 scalar. Control and transmit registers alias receive registers on reads.
@@ -18,6 +19,17 @@ struct SamsungSally
   uint8 txSize = 0;
   std::array<uint8, 5> driveStatus{};
   bool haveDriveStatus = false;
+  std::array<uint8,5> secondReply{};
+  bool positionAvailable = false;
+  void ReceivePosition(const std::array<uint8,10>& reply)
+  {
+    if (status & 1) return;
+    std::copy_n(reply.begin(),5,driveStatus.begin());
+    std::copy_n(reply.begin()+5,5,secondReply.begin());
+    haveDriveStatus=true;
+    positionAvailable=true;
+    status|=1;
+  }
 
   bool ReceivePanel(uint8 mode, uint8 data)
   {
@@ -31,6 +43,7 @@ struct SamsungSally
   void ReceiveDriveStatus(const std::array<uint8, 5> &reply)
   {
     if(receiveCount || (status & 1)) return;
+    positionAvailable=false;
     driveStatus = reply;
     haveDriveStatus = true;
     status |= 1;
@@ -44,6 +57,10 @@ struct SamsungSally
       if(haveDriveStatus && offset <= 0x10 && !(offset & 3))
       {
         value = uint32(driveStatus[offset / 4]) << 16;
+        return true;
+      }
+      if (positionAvailable && offset >= 0x24 && offset <= 0x34 && !(offset & 3)) {
+        value=uint32(secondReply[(offset-0x24)/4])<<16;
         return true;
       }
       if (offset == 0x18 || offset == 0x14) {

@@ -117,9 +117,9 @@ asked for.
 
 ### Libretro Core Options and Save Files
 
-**Quick Menu → Core Options → System → BIOS (Restart)** defaults to **Nuance BIOS**. Selecting **Samsung DVD-N501** displays **Start Mode** immediately. **Fast** (default) starts the player application from the firmware. **Full** boots the board from reset. Restart to apply. Place the XAA v1.2 NIC11 dump in the RetroArch system directory as `nuance/dvd-n501_xaa_ver1.2.nic11`.
+**Quick Menu → Core Options → System → BIOS (Restart)** defaults to **Nuance BIOS**. Selecting **Samsung DVD-N501** displays **Start Mode**, **DVD Region (Restart)** and **DVD Video System (Restart)**. DVD Video System defaults to **Firmware Default**. Select **PAL (50 Hz)** for 576-line output with PAL source material. DVD Region defaults to the firmware setting (region 1 on XAA v1.2). Choose a DVD region or **Region Free**, then restart the content. **Fast** (default) starts the player application from the firmware. **Full** boots the board from reset. Restart to apply. Place the XAA v1.2 NIC11 dump in the RetroArch system directory as `nuance/dvd-n501_xaa_ver1.2.nic11`.
 
-**CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. The ARM64 JIT still runs its startup check.
+**CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. On Apple silicon this selection also applies to Samsung Full from board reset. The ARM64 JIT runs its startup check.
 
 **Renderer (Reload Content)** is under **Video**. **Automatic** (the default)
 on macOS tries `gl` first only when that driver is configured in RetroArch.
@@ -164,9 +164,11 @@ Enable `NUANCE_DVD_PLAYBACK` at configure time to build the experimental DVD
 path with FFmpeg. CMake finds `libavformat`, `libavcodec`, `libavutil` and
 `libswresample` through pkg-config. A reduced FFmpeg build needs the MPEG-PS
 and MPEG-video demuxers, MPEG-2 and AC-3 decoders, and their parsers.
+The optional Libretro build flag `-DNUANCE_DVD_CSS=ON` adds libdvdread (6.1 or later). Protected Samsung playback also needs its libdvdcss backend. DVD-Video packs are read from the mounted ISO or CHD. The Samsung firmware navigates the disc.
+
 This path plays contiguous DVD cells from the mounted disc. The Libretro core reads DVD CHDs and single-track cooked MODE1 CD CHDs on demand with libchdr. Only the boot executable is extracted. Other CHD layouts retain the existing ISO extraction path.
 
-A NUON-enhanced disc needs a boot program that the core can find in the root or the NUON directory. A standard DVD-Video image containing only VIDEO_TS has no such program. Starting it would require ordinary DVD player navigation and playback.
+With Nuance BIOS, bootable content needs a program in the root or NUON directory. Select Samsung DVD-N501 for ordinary DVD-Video navigation.
 
 On the US *The Next Tetris* compilation, the Toshiba main menu opens when the
 DVD presentation ends. Press Start to open it early. Use the D-pad to highlight *The Next Tetris*
@@ -196,7 +198,9 @@ For timing and performance fixes, compare the affected subsystem with a mature c
 
 | Status | Integration | Acceptance | Recommended AI |
 | --- | --- | --- | --- |
-| 🔵 | **14. Forward and reverse search in NUON Enhanced Mode** | Bedazzled (USA, NUON), title 1, chapter 2: the Enhanced player implements both scan directions and the chapter permits them. The Samsung firmware reads the DVD-9 lead-in, receives LBA 256, presents the Enhanced Mode prompt and reads the NUON executable after selection. Movie playback remains unverified. Nuance BIOS produced no main video with JIT or interpreter. Once the scene plays, compare normal, forward and reverse from the same position. The movie contains scrambled video packs. | Astra / High On the archived Buckaroo Banzai DVD-9, Fast reaches the layer-end command. The displayed picture is corrupted and the Enhanced chapter previews remain unverified. |
+| 🟡 | **Samsung DVD-N501 Fast and Full convergence** | Fast and Full now clip DVD menu subpictures to the same output field. Both reach the Riddick feature with PAL source material enabled. Bring the working parts of Fast into Full and share disc I/O, timing, audio/video presentation, controls and front-panel state wherever they model the same hardware. Both paths must show the same title, chapter, elapsed time and indicators at the same playback position. Keep separate only the operations required by a distinct boot sequence. Verify Full from reset against the working Fast cases for Riddick, Bedazzled and Space Invaders XL, including navigation, picture, audio and playback speed. Compare unrecorded Video CD playback speed in both modes. The PAL Pulp Fiction opening ran below real time in both recorded sessions. If Full covers every supported Fast use case, retire Fast and its Start Mode selector. | Astra / High |
+| 🔵 | **14. Forward and reverse search in NUON Enhanced Mode** | Bedazzled (USA, NUON), title 1, chapter 2: the Enhanced player implements both scan directions and the chapter permits them. The Samsung firmware reads the DVD-9 lead-in, receives LBA 256, presents the Enhanced Mode prompt and reads the NUON executable after selection. Movie playback remains unverified. Nuance BIOS produced no main video with JIT or interpreter. Once the scene plays, compare normal, forward and reverse from the same position. The movie contains scrambled video packs. In Samsung Fast mode both retail CHDs (Bedazzled and Buckaroo Banzai) start NUON/nuon.run at 0x80010000, request NUON/nuon.dat and reload the firmware PE. The first logged flagged video packs are in the title-set menus at LBA 474440 and 871826 respectively. The menu pictures are corrupted. VLC 3.0.23 played title 1, chapter 2 of the Bedazzled ISO. With the optional CSS reader, Samsung Fast showed the Fox logo and trailer, with corruption still visible in the menu and during a transition. Verify that same movie chapter in RetroArch before comparing search directions. | Astra / High |
+| 🟡 | **PAL DVD-Video on Samsung DVD-N501** | Fast and Full reach title 1, chapter 1 of the Italian Riddick CHD with Region 2 and PAL (50 Hz). Both preserve the full 16:9 picture on the 4:3 output. The installed ARM64 core reports 720 × 576 at 50 Hz and 48 kHz audio. On Apple M4 with JIT, DVD reference frames at 36–44 s give the following playback rates. Fast took 25.3 s (32%, 7.9 film frames/s). Full took 16.7 s (48%, 12.0 film frames/s). The earlier Fast diagnostic with cropped output showed 12.0 s of the scene in 20.2 s. Recover real-time playback while retaining the correct framing and clocks. | Astra / High |
 
 **Completed integrations**
 
@@ -301,6 +305,9 @@ For timing and performance fixes, compare the affected subsystem with a mature c
 | 🟢 | **Samsung DVD-N501 RetroArch Disc Control** | During Interactive Sampler playback, eject and insert use the Samsung panel command. The firmware opens and closes the tray, reads the lead-in again and returns to Play Enhanced Mode. The mounted image and an empty tray are supported, including changes requested while paused. |
 | 🟢 | **Samsung DVD-N501 front-panel protocol** | Traced title, chapter, time, player and tray state with Interactive Sampler in RetroArch. Isolated firmware inputs identify the audio, angle, repeat, speed and intensity commands. |
 | 🟢 | **Samsung DVD-N501 front-panel display** | Video offers Off (default), full or half size, four corners and background opacity. Samsung firmware updates the nine-character display and indicators. Verified in RetroArch with Software, OpenGL and OpenGL Core, including Timing / FPS in the same corner. [Samsung panel diagram](https://www.nuon-dome.com/files/n501manual.pdf#page=5) · [Lit front view](https://www.nuon-dome.com/pix/n501front.jpg) |
+| 🟢 | **Samsung DVD region selector** | The XAA v1.2 firmware reports its DVD region through VM Labs setting 24. Firmware Default retains region 1. RetroArch Region Free passes the regional check on the region-2 Riddick image in Fast and Full, and the USA Bedazzled CHD reaches the Fox DVD logo in Fast. |
+| 🟢 | **Protected DVD-Video sector reads** | For Bedazzled and The Chronicles of Riddick, all 381 protected packs in three 256-sector samples matched independent ISO reads. The other 387 sectors stayed identical to the source. |
+| 🟢 | **Samsung DVD-N501 CD-Audio and Video CD** | Read CD CHDs directly in Fast and Full. GameStop Vol. 1 played track 1 at 44.1 kHz. The PAL Pulp Fiction Video CD produced MPEG-1 pictures and audio in RetroArch. |
 
 **Final checks and optional evaluations**
 
@@ -309,6 +316,7 @@ For timing and performance fixes, compare the affected subsystem with a mature c
 | 🔵 | **Final checks** | **Tempest 3000** — Switch from spinner to D-pad on a physical controller in the starting-level selector and during high-score initials entry.<br>**Space Invaders XL** — Move each cannon in Battle Mode using two physical gamepads.<br>**Samsung DVD-N501** — Review the proposed remote keyboard assignments in the workbook. |
 | ⚪ | **ARM64 performance comparison** | The emulation-thread and JIT delay-slot optimizations are integrated. Merlin Racing reached the track. Compare race performance with the standalone port after both ports share the same engine updates. |
 | ⚪ | **Samsung DVD-N501 original firmware and ordinary DVD playback** | Keep the current Nuance BIOS and miniBIOS as the default game path with its existing features. Space Invaders XL reaches Classic gameplay with one RetroPad. A physical Polyface capture could further characterize the internal effect of discovery command 0xB0. Share Aries emulation between both paths. Use the original player firmware to handle DVD-Video and NUON Enhanced discs. Ordinary Setup, chapter commands and search are verified on the Interactive Sampler. |
+| ⚪ | **Samsung DVD-N501 VLM-2** | The [Samsung manual, p. 33](https://www.videogameconsolelibrary.com/images/Manuals/00_NUON_Samsung_N501_manual.pdf#page=17) specifies automatic V.L.M. display on CD-DA insertion. RetroArch played the audio but the screen stayed black. Automatic startup is verified in Fast and Full with XAA v1.2. A diagnostic core displayed moving effects from the packed mode 2 framebuffers in both paths. Integrate their scanout and restore the missing HALBYTECOPY for VLM audio samples in Fast. Verify the original 176 × 120 renderer on MPE2, a change of effect and a response to alternating music and silence. Compare the sample window, beat messages and 90 kHz clock at the first discrepancy with the [reference runner](https://github.com/MoparStephen/VLM2-Nuon/tree/c44dd5a93f). |
 | ⚪ | **Samsung DVD-N501 display protocol details** | The media refresh sends command 05 with a disc-class flag. Command 09 sends F0 during boot and 04 during Sampler recognition. The firmware maps video-field bit 20 (hex) to indicator bit 01 of command 03. Identify the corresponding physical indications. Compare segment shapes and brightness with an original panel if one becomes available. |
 | ⚪ | **Samsung DVD-N501 remote control** | The two-column keyboard mapping for all 49 physical controls is ready for maintainer review. Digits already work on the number row and keypad. Implement the reviewed player mappings after the workbook is returned. TV Power, TV/Video, Volume and Channel are proposed as unassigned. |
 | ⚪ | **Tempest 3000 comparison with original NUON hardware (optional)** | Compare distinct frame updates and gameplay pacing in the same scenes and settings with the uncapped core. Use an original NUON player or a direct capture that preserves individual video fields. Use the results to assess which settings of the optional frame rate hack, if any, bring gameplay pacing closer to the original. |
@@ -316,7 +324,7 @@ For timing and performance fixes, compare the affected subsystem with a mature c
 | ⚪ | **Netplay** | Two fresh instances restored the same state and received the same two-pad inputs. The first different picture occurred at callback index 5 in Tempest 3000 and 13 in Space Invaders XL. Once local replay and rollback cost meet the requirements, verify a two-player session in Space Invaders XL. |
 | ⚪ | **Further Samsung DVD-N501 BIOS routines** | Compare additional original flash routines when a specific compatibility discrepancy points to one. The packet receive query has been checked against the Samsung update. |
 | ⚪ | **Original DVD lead-in comparison** | If a pressed Space Invaders XL disc or a matching layer-zero PFI capture becomes available, compare physical sector 0x02F200 with the modeled response and document any firmware-visible differences. |
-| ⚪ | **CSS-protected DVD images** | Evaluate optional playback using title keys supplied by the user for the mounted disc. Assess which disc metadata each image format preserves and whether to deliver clear video sectors or emulate the original N501 CDI key-bank exchange. |
+| ⚪ | **Physical CSS interface** | Evaluate the N501 CDI key-bank exchange if a hardware capture or a firmware-visible playback difference warrants it. |
 
 ## Project structure
 
@@ -747,8 +755,7 @@ c:/nuon/dvd-n501.nic11
 
 A disc image with a `VIDEO_TS` directory then starts the player instead of a game. The NUON enhanced
 movies (Buckaroo Banzai, Dr. Dolittle 2 and the other two) start the player too, and the player starts
-the movie's own NUON program with its menus, Viddies, Gamma Zooms and Scene Selection. Only discs
-without CSS encryption play. The controller drives the player's menus, and the keyboard works its IR
+the movie's own NUON program with its menus, Viddies, Gamma Zooms and Scene Selection. Encrypted DVD images require a Libretro build with the optional VideoLAN reader. The controller drives the player's menus, and the keyboard works its IR
 remote. `nuance-cli --player-rom FILE` does the same without a window. In RetroArch, select Samsung DVD-N501 in the System core options.
 
 [docs/dvd-player.md](docs/dvd-player.md) has the keys, the movies' NUON features, and what was learned

@@ -64,6 +64,7 @@
 #include "iso9660.h"
 #include "DiscBios.h"
 #include "player_rom.h"
+#include "hal_n501.h"
 #include "pe_loader.h"
 #include "coff.h"
 #include "NativeCodeCache.h"
@@ -155,11 +156,15 @@ static void PollPlayerRemote();
 static unsigned previousRemoteKeys;
 static AriesRasterTimer playerRaster;
 static MpeSchedulerState scheduler;
+uint64 PlayerSchedulerCycle() { return scheduler.schedulerCycle; }
 static SamsungDvdDrive playerDrive;
+CdMedium* SamsungDriveCd() { return playerDrive.trayOpen ? nullptr : playerDrive.cd.get(); }
 // RetroArch can request open, select and close while emulation is paused.
 // Keep the first transition until MIC2 acknowledges it, then apply the last.
 static struct {
     std::shared_ptr<DiscSource> image;
+    std::shared_ptr<CdMedium> cd;
+    bool HasMedia() const { return image || cd; }
     unsigned index = 0;
     std::optional<bool> action;
     bool requestedOpen = false;
@@ -178,8 +183,8 @@ static int16_t audio_buffer[AUDIO_BUFFER_SIZE];
 static bool useSoftwareVideo = false;
 static bool softwareFallbackNoticePending = false;
 static bool softwareXrgb8888 = false;
-static uint32_t framebuffer[FB_WIDTH * FB_HEIGHT];
-static uint16_t framebuffer1555[FB_WIDTH * FB_HEIGHT];
+static uint32_t framebuffer[FB_WIDTH * ALLOCATED_TEXTURE_HEIGHT];
+static uint16_t framebuffer1555[FB_WIDTH * ALLOCATED_TEXTURE_HEIGHT];
 
 // Into the frontend's log when it has one - stderr goes nowhere for a
 // RetroArch started from a Windows desktop, so a report from there carried
@@ -750,6 +755,10 @@ static bool UpdateStartModeVisibility()
     retro_core_option_display display{"nuance_start_mode", !strcmp(CoreOption("nuance_bios", "nuance"), "n501")};
     if (startModeVisibilityKnown && display.visible == startModeVisible) return false;
     if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
+    display.key = "nuance_n501_dvd_region";
+    if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
+    display.key = "nuance_n501_video_system";
+    if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
     startModeVisibilityKnown = true;
     startModeVisible = display.visible;
     return true;
@@ -771,6 +780,14 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_start_mode", "Start Mode", nullptr,
           "Fast starts the Samsung player application directly. Full starts the board from reset. Restart to apply.",
           nullptr, "system", {{ "fast", "Fast" }, { "full", "Full" }}, "fast" },
+        { "nuance_n501_video_system", "DVD Video System (Restart)", nullptr,
+          "PAL enables PAL and NTSC discs and selects 576-line, 50 Hz output on the Samsung player.",
+          nullptr, "system", {{ "firmware", "Firmware Default" }, { "pal", "PAL (50 Hz)" }}, "firmware" },
+        { "nuance_n501_dvd_region", "DVD Region (Restart)", nullptr,
+          "Select the Samsung player's DVD-Video region. Region Free enables all DVD regions.",
+          nullptr, "system", {{ "firmware", "Firmware Default" }, { "all", "Region Free" },
+          { "1", "Region 1 (US, Canada, US Territories)" }, { "2", "Region 2 (Europe, Japan, Middle East, South Africa)" }, { "3", "Region 3 (Southeast Asia, South Korea, Taiwan, Hong Kong)" }, { "4", "Region 4 (Latin America, Caribbean, Oceania)" },
+          { "5", "Region 5 (Russia, South Asia, Much of Africa)" }, { "6", "Region 6 (Mainland China)" }, { "7", "Region 7 (Reserved)" }, { "8", "Region 8 (International Airlines and Ships)" }}, "firmware" },
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content)", nullptr,
           "Select how the NUON processors execute code. Automatic uses the configured engine. Reload content to apply.",
@@ -837,6 +854,8 @@ static void RegisterCoreOptions(retro_environment_t cb)
     static retro_variable legacy[] = {
         { "nuance_bios", "BIOS (Restart); nuance|n501" },
         { "nuance_start_mode", "Start Mode; fast|full" },
+        { "nuance_n501_video_system", "DVD Video System (Restart); firmware|pal" },
+        { "nuance_n501_dvd_region", "DVD Region (Restart); firmware|all|1|2|3|4|5|6|7|8" },
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
 #endif
@@ -955,16 +974,29 @@ static double VideoTargetHz()
 }
 
 static double reportedTargetHz = VIDEO_HZ;
+static unsigned reportedAudioRate = 32000;
+static unsigned OutputAudioRate()
+{
+    if (!n501Flash.empty()) return playerAudio.sampleRate;
+    if (samsungFastSelectedAtLoad) {
+#ifdef NUANCE_DVD_PLAYBACK
+        if (DvdPresentation::IsPlaying()) return 32000;
+#endif
+        if (nuonEnv.nuonAudioPlaybackRate) return nuonEnv.nuonAudioPlaybackRate;
+        if (PlayerROM_IsPlayerRunning()) return PlayerROM_Cd() ? 44100 : AriesAudioDma::Rate;
+    }
+    return 32000;
+}
 
 void retro_get_system_av_info(struct retro_system_av_info *info)
 {
     info->geometry.base_width = FB_WIDTH;
     info->geometry.base_height = FB_HEIGHT;
     info->geometry.max_width = FB_WIDTH;
-    info->geometry.max_height = FB_HEIGHT;
+    info->geometry.max_height = ALLOCATED_TEXTURE_HEIGHT;
     info->geometry.aspect_ratio = 4.0f / 3.0f;
     info->timing.fps = game_loaded ? VideoTargetHz() : double(VIDEO_HZ);
-    info->timing.sample_rate = n501Flash.empty() ? 32000.0 : AriesAudioDma::Rate;
+    info->timing.sample_rate = OutputAudioRate();
 }
 
 void retro_init(void)
@@ -1015,6 +1047,74 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
     }
 }
 
+static void InitGuestWithSelectedEngine(bool bootMiniBios)
+{
+    // A previous content's explicit engine must not become Automatic's default.
+    const CompilerOptions defaults;
+    nuonEnv.compilerOptions.bAllowCompile = defaults.bAllowCompile;
+    nuonEnv.compilerOptions.bArm64NativeCode = defaults.bArm64NativeCode;
+    nuonEnv.Init(bootMiniBios);
+
+#if !defined(USE_A64_JIT) || !defined(__APPLE__)
+    // Full firmware execution has been validated with the Apple ARM64 backend.
+    if (!bootMiniBios) {
+        nuonEnv.compilerOptions.bAllowCompile = false;
+        nuonEnv.compilerOptions.bArm64NativeCode = false;
+        log_printf("libretro: CPU engine: Interpreter\n");
+        return;
+    }
+#endif
+#ifdef NUANCE_CORE_CPU_OPTION
+    const char* engine = CoreOption("nuance_cpu_engine", "auto");
+    if (!strcmp(engine, "interpreter") || !strcmp(engine, "jit")) {
+        const bool jit = !strcmp(engine, "jit");
+        nuonEnv.compilerOptions.bAllowCompile = jit;
+#ifdef USE_A64_JIT
+        nuonEnv.compilerOptions.bArm64NativeCode = jit;
+#endif
+    }
+#endif
+#ifdef USE_A64_JIT
+    // The Arm64 emitter is opt-in. When asked for, prove on this machine that
+    // generated code can be written, made executable and run before any game
+    // code depends on it; otherwise stay with the interpreter.
+    if (const char* const chain = getenv("NUANCE_A64_CHAIN"))
+        a64ChainPackets = (unsigned)atoi(chain);
+    if (const char* const v = getenv("NUANCE_A64_IRAM_THRESHOLD"))
+        a64IramThreshold = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_SLOT_BRANCHES"))
+        a64CompileSlotBranches = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_NESTED_BRANCHES"))
+        a64CompileNested = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_SLOT_MEMORY"))
+        a64CompileSlotMemory = (unsigned)atoi(v);
+    // The libretro scheduler charges each block its retired packets. A hot
+    // packet compiled for another IRAM overlay still needs its own native entry.
+    a64RecompileMarked = 1;
+    a64PerfSampleInterpreted = getenv("NUANCE_PERF") != nullptr;
+    if (const char* const v = getenv("NUANCE_A64_RECOMPILE_MARKED"))
+        a64RecompileMarked = (unsigned)atoi(v);
+    if (nuonEnv.compilerOptions.bArm64NativeCode) {
+        char selfTest[256];
+        const bool passed = A64_JitSelfTest(selfTest, sizeof(selfTest));
+        log_printf("libretro: Arm64 JIT self-test: %s\n", selfTest);
+        if (!passed) {
+            nuonEnv.compilerOptions.bArm64NativeCode = false;
+            log_printf("libretro: Arm64 JIT disabled, using the interpreter\n");
+        } else if (const char* const diffTest = getenv("NUANCE_A64_DIFFTEST")) {
+            // <trials>[,<seed>]: check the emitter against the interpreter on random code.
+            unsigned trials = 0, seed = 1;
+            sscanf(diffTest, "%u,%u", &trials, &seed);
+            A64_DiffTest(trials, seed);
+        }
+    } else {
+        log_printf("libretro: Arm64 JIT off\n");
+    }
+#endif
+
+    log_printf("libretro: CPU engine: %s\n", nuonEnv.compilerOptions.CanCompile() ? "JIT" : "Interpreter");
+}
+
 // Recreate the guest while retaining the mounted image, its save namespace
 // and the frontend's renderer and input configuration.
 static void ResetGuest(bool bootMiniBios = true, bool preserveExternalRam = false)
@@ -1032,11 +1132,17 @@ static void ResetGuest(bool bootMiniBios = true, bool preserveExternalRam = fals
     ++emuClockEpoch;
     lastWorkerFieldUs = 0;
     nuonEnv.MPE3wait_fieldCounter = 0;
-    const bool allowCompile = nuonEnv.compilerOptions.bAllowCompile;
-    const bool arm64Native = nuonEnv.compilerOptions.bArm64NativeCode;
-    nuonEnv.Init(bootMiniBios, preserveExternalRam);
-    nuonEnv.compilerOptions.bAllowCompile = allowCompile;
-    nuonEnv.compilerOptions.bArm64NativeCode = arm64Native;
+    if (!bootMiniBios && !preserveExternalRam) {
+        // Cold board reset: apply the same CPU selection as a new game.
+        InitGuestWithSelectedEngine(false);
+    } else {
+        // A guest reset keeps the engine already selected for this content.
+        const bool allowCompile = nuonEnv.compilerOptions.bAllowCompile;
+        const bool arm64Native = nuonEnv.compilerOptions.bArm64NativeCode;
+        nuonEnv.Init(bootMiniBios, preserveExternalRam);
+        nuonEnv.compilerOptions.bAllowCompile = allowCompile;
+        nuonEnv.compilerOptions.bArm64NativeCode = arm64Native;
+    }
     configScanlines = nuonEnv.bUseCRTshader;
 }
 
@@ -1083,6 +1189,19 @@ static bool SamsungBiosSelected()
 static bool FastStartSelected()
 {
     return SamsungBiosSelected() && !strcmp(CoreOption("nuance_start_mode", "fast"), "fast");
+}
+
+static bool PalProfileSelected()
+{
+    return SamsungBiosSelected() && !strcmp(CoreOption("nuance_n501_video_system", "firmware"), "pal");
+}
+
+static uint16 SelectedDvdRegion()
+{
+    const char* value = CoreOption("nuance_n501_dvd_region", "firmware");
+    if (!strcmp(value, "all")) return 0xff;
+    if (*value >= '1' && *value <= '8' && !value[1]) return uint16(1u << (*value - '1'));
+    return 0;
 }
 
 static std::string SamsungFlashPath()
@@ -1142,7 +1261,7 @@ static bool PlayerReportedOpen()
 
 static retro_disk_control_callback playerDiskControl = {
     [](bool open) {
-        if (!playerDisk.image) return false;
+        if (!playerDisk.HasMedia()) return false;
         playerDisk.requestedOpen = open;
         if (!playerDisk.action && open != playerDrive.trayOpen) playerDisk.action = open;
         return true;
@@ -1150,11 +1269,11 @@ static retro_disk_control_callback playerDiskControl = {
     PlayerReportedOpen,
     [] { return playerDisk.index; },
     [](unsigned index) {
-        if (!playerDisk.image || !PlayerReportedOpen()) return false;
+        if (!playerDisk.HasMedia() || !PlayerReportedOpen()) return false;
         playerDisk.index = std::min(index, 1u);
         return true;
     },
-    [] { return playerDisk.image ? 1u : 0u; },
+    [] { return playerDisk.HasMedia() ? 1u : 0u; },
     [](unsigned, const retro_game_info *) { return false; },
     [] { return false; }
 };
@@ -1165,7 +1284,7 @@ static void PollPlayerRemote()
         if (++playerDisk.waitFields > 10 * VIDEO_HZ) {
             FirmwareNotice("Samsung DVD-N501: the player did not respond to the tray command.");
             if (!playerDrive.trayOpen)
-                playerDisk.index = playerDrive.disc ? 0u : 1u;
+                playerDisk.index = playerDrive.disc || playerDrive.cd ? 0u : 1u;
             playerDisk.action.reset();
             playerDisk.keySent = false;
             playerDisk.waitFields = 0;
@@ -1201,7 +1320,10 @@ static void SetPlayerTray(bool open)
         playerDisk.waitFields = 0;
     }
     if (playerDrive.trayOpen == open) return;
-    if (!open) playerDrive.disc = playerDisk.index == 0 ? playerDisk.image : nullptr;
+    if (!open) {
+        playerDrive.disc = playerDisk.index == 0 ? playerDisk.image : nullptr;
+        playerDrive.cd = playerDisk.index == 0 ? playerDisk.cd : nullptr;
+    }
     playerDrive.SetTray(open, scheduler.schedulerCycle);
     log_printf("libretro: N501 MIC2 command %02x, DVD tray %s\n", open ? 7 : 8, open ? "open" : "closed");
 }
@@ -1213,9 +1335,26 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
     const bool handled = scalar && samsungSally.Access(read, address - 0x90000000u, value);
     if (handled && !read && address == 0x90000010 && (samsungSally.count & 8))
         samsungFrontPanel.Receive(samsungSally.frontPanelMode, samsungSally.tx, samsungSally.txSize);
+    if (handled && !read && address == 0x90000010 && !(samsungSally.count & 8) &&
+        playerDrive.cd && !playerDrive.trayOpen && samsungSally.txSize == 4 &&
+        samsungSally.tx[0] == 0x0b) {
+        const auto* msf = samsungSally.tx+1;
+        playerDrive.sector = msf[0]*4500u + msf[1]*75u + msf[2];
+        playerDrive.cd->Seek(playerDrive.sector);
+        playerDrive.offset = 0;
+        playerDrive.nextPacket = scheduler.schedulerCycle + 54000000/30;
+    }
+    if (handled && !read && address == 0x90000010 && samsungSally.count == 1 && playerDrive.cd && !playerDrive.trayOpen) {
+        if (samsungSally.tx[0] == 0x01 || samsungSally.tx[0] == 0x06)
+            playerDrive.nextPacket = SamsungDvdDrive::Never;
+        if (samsungSally.tx[0] == 0x43) samsungSally.ReceivePosition(playerDrive.cd->PositionQ());
+        if (samsungSally.tx[0] == 0x41) playerDrive.cd->RewindToc();
+        if (samsungSally.tx[0] == 0x42 && !samsungSally.receiveCount && !(samsungSally.status & 1))
+            samsungSally.ReceiveDriveStatus(playerDrive.cd->ReadToc());
+    }
     if (handled && !read && address == 0x90000010 && samsungSally.count == 1 &&
         samsungSally.tx[0] == 0x40 && !samsungSally.receiveCount && !(samsungSally.status & 1) &&
-        playerDisk.image) {
+        playerDisk.HasMedia()) {
         const auto reply = playerDrive.Status(scheduler.schedulerCycle);
         samsungSally.ReceiveDriveStatus(reply);
         if (trace)
@@ -1285,6 +1424,26 @@ static void AdvanceDvdInput(uint64 cycle)
     auto &drive = playerDrive;
     const auto &bus = nuonEnv.busConfig;
     const unsigned dest = (bus.cdiConfig >> 5) & 0x7f;
+    if (drive.cd) {
+        const bool throughCdi=(bus.audioInput2Route & 4) != 0;
+        const unsigned target=throughCdi ? dest : (bus.audioInput2Format>>16)&127;
+        drive.nextPacket=cycle+128;
+        if (drive.trayOpen || target>=4 || ((bus.audioInput2Format >> 24) & 63) == 63 ||
+            (bus.audioInput2Format & 0x8000u) || (throughCdi && (bus.cdiConfig & (1u<<26)))) return;
+        auto& receiver=nuonEnv.mpe[target];
+        if (receiver.commctl & (COMM_DISABLED_BITS | COMM_RECV_BUFFER_FULL_BIT)) return;
+        unsigned tag,period;
+        if (!drive.cd->NextPacket(throughCdi,receiver.commrecv,tag,period)) {
+            drive.nextPacket=SamsungDvdDrive::Never;
+            return;
+        }
+        receiver.comminfo=(receiver.comminfo & 255) | (tag<<16);
+        receiver.commctl=(receiver.commctl & ~COMM_SOURCE_ID_BITS) | COMM_RECV_BUFFER_FULL_BIT |
+                         ((throughCdi ? COMM_ID_CDI : COMM_ID_AUDIO)<<16);
+        receiver.TriggerInterrupt(INT_COMMRECV);
+        drive.nextPacket=cycle+period;
+        return;
+    }
     if (drive.readGeneration != bus.cdiReadGeneration) {
         drive.readGeneration = bus.cdiReadGeneration;
         drive.continuing = false;
@@ -1364,11 +1523,15 @@ static void ResetSamsungPlayer(bool chipReset = false)
         playerDrive = {};
         playerDisk = {};
         playerDrive.disc = DiscSource::openDvd(frontendContentPath.c_str());
+        if (!playerDrive.disc && !frontendContentPath.empty())
+            playerDrive.cd = CdMedium::Open(frontendContentPath.c_str());
         playerDisk.image = playerDrive.disc;
-        if (playerDisk.image)
+        playerDisk.cd = playerDrive.cd;
+        if (playerDisk.HasMedia())
             environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
     }
     playerAudio = {};
+    if (playerDrive.cd) playerAudio.sampleRate=44100;
     if (getenv("NUANCE_TRACE_IEC958")) {
         playerAudio.digitalSink = [](unsigned index, uint32 left, uint32 right) {
             if (index == 0)
@@ -1402,8 +1565,6 @@ static void ResetSamsungPlayer(bool chipReset = false)
     // commands and branch addresses. No stage-two data is preloaded.
     MPE &cpu = nuonEnv.mpe[0];
     DMALinear(cpu, (32u << 16) | (1u << 13), ROM_BIOS_BASE, MPE_IRAM_BASE);
-    nuonEnv.compilerOptions.bAllowCompile = false;
-    nuonEnv.compilerOptions.bArm64NativeCode = false;
     emuThreadWanted = false;
     SetFrameClock(false);
     cpu.Go();
@@ -1417,7 +1578,7 @@ void retro_reset(void)
         return;
 
     const bool runningSamsung = !n501Flash.empty();
-    if (samsungFastSelectedAtLoad || FastStartSelected() || SamsungBiosSelected() != runningSamsung) {
+    if (samsungFastSelectedAtLoad || FastStartSelected() || SamsungBiosSelected() != runningSamsung || n501PalProfile != PalProfileSelected()) {
         if (LoadContent(frontendContentPath, true)) {
             retro_system_av_info av{};
             retro_get_system_av_info(&av);
@@ -1427,6 +1588,7 @@ void retro_reset(void)
     }
     StopEmuThread();
     if (runningSamsung) {
+        n501DvdRegionMask = SelectedDvdRegion();
         ResetSamsungPlayer();
         return;
     }
@@ -1561,6 +1723,8 @@ static bool LoadContent(std::string path, bool restarting)
     if (restarting) UnloadContent(false);
     frontendContentPath = path;
     samsungFastSelectedAtLoad = fastStart;
+    n501PalProfile = PalProfileSelected();
+    n501DvdRegionMask = SamsungBiosSelected() ? SelectedDvdRegion() : 0;
     nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();
     log_printf("libretro: loading %s\n", path.c_str()); fflush(stderr);
     if (!restarting && !SelectVideoRenderer())
@@ -1581,12 +1745,17 @@ static bool LoadContent(std::string path, bool restarting)
         ResetSamsungPlayer();
         game_loaded = true;
         reportedTargetHz = VideoTargetHz();
+        reportedAudioRate = OutputAudioRate();
         return true;
     }
     // Find game file
     log_printf("libretro: ResolveGameFile(%s)...\n", path.c_str()); fflush(stderr);
     std::string gamePath;
-    if (path.empty()) {
+    auto cd = fastStart && !path.empty() ? CdMedium::Open(path.c_str()) : nullptr;
+    if (cd) {
+        PlayerROM_SetDisc(path, std::move(cd));
+        gamePath = SamsungFlashPath();
+    } else if (path.empty()) {
         PlayerROM_SetDisc({});
         gamePath = SamsungFlashPath();
     } else {
@@ -1686,64 +1855,11 @@ static bool LoadContent(std::string path, bool restarting)
     const std::string flashPath = savePrefix.empty() ? legacyFlash : savePrefix + ".nuonsave";
     if (!nuonEnv.flashEEPROM.UseSaveFile(flashPath.c_str(), legacyFlash.c_str()))
         log_printf("libretro: flash save could not be read; leaving it intact\n");
-    // A previous content's explicit engine must not become Automatic's default.
-    const CompilerOptions defaults;
-    nuonEnv.compilerOptions.bAllowCompile = defaults.bAllowCompile;
-    nuonEnv.compilerOptions.bArm64NativeCode = defaults.bArm64NativeCode;
-    nuonEnv.Init();
-#ifdef NUANCE_CORE_CPU_OPTION
-    const char* engine = CoreOption("nuance_cpu_engine", "auto");
-    if (!strcmp(engine, "interpreter") || !strcmp(engine, "jit")) {
-        const bool jit = !strcmp(engine, "jit");
-        nuonEnv.compilerOptions.bAllowCompile = jit;
-#ifdef USE_A64_JIT
-        nuonEnv.compilerOptions.bArm64NativeCode = jit;
-#endif
-    }
-#endif
+    InitGuestWithSelectedEngine(true);
     configScanlines = nuonEnv.bUseCRTshader;
     SetVideoFrameRateLimit(0);
     log_printf("libretro: nuonEnv.Init() done\n"); fflush(stderr);
 
-#ifdef USE_A64_JIT
-    // The Arm64 emitter is opt-in. When asked for, prove on this machine that
-    // generated code can be written, made executable and run before any game
-    // code depends on it; otherwise stay with the interpreter.
-    if (const char* const chain = getenv("NUANCE_A64_CHAIN"))
-        a64ChainPackets = (unsigned)atoi(chain);
-    if (const char* const v = getenv("NUANCE_A64_IRAM_THRESHOLD"))
-        a64IramThreshold = (unsigned)atoi(v);
-    if (const char* const v = getenv("NUANCE_A64_SLOT_BRANCHES"))
-        a64CompileSlotBranches = (unsigned)atoi(v);
-    if (const char* const v = getenv("NUANCE_A64_NESTED_BRANCHES"))
-        a64CompileNested = (unsigned)atoi(v);
-    if (const char* const v = getenv("NUANCE_A64_SLOT_MEMORY"))
-        a64CompileSlotMemory = (unsigned)atoi(v);
-    // The libretro scheduler charges each block its retired packets. A hot
-    // packet compiled for another IRAM overlay still needs its own native entry.
-    a64RecompileMarked = 1;
-    a64PerfSampleInterpreted = getenv("NUANCE_PERF") != nullptr;
-    if (const char* const v = getenv("NUANCE_A64_RECOMPILE_MARKED"))
-        a64RecompileMarked = (unsigned)atoi(v);
-    if (nuonEnv.compilerOptions.bArm64NativeCode) {
-        char selfTest[256];
-        const bool passed = A64_JitSelfTest(selfTest, sizeof(selfTest));
-        log_printf("libretro: Arm64 JIT self-test: %s\n", selfTest);
-        if (!passed) {
-            nuonEnv.compilerOptions.bArm64NativeCode = false;
-            log_printf("libretro: Arm64 JIT disabled, using the interpreter\n");
-        } else if (const char* const diffTest = getenv("NUANCE_A64_DIFFTEST")) {
-            // <trials>[,<seed>]: check the emitter against the interpreter on random code.
-            unsigned trials = 0, seed = 1;
-            sscanf(diffTest, "%u,%u", &trials, &seed);
-            A64_DiffTest(trials, seed);
-        }
-    } else {
-        log_printf("libretro: Arm64 JIT off\n");
-    }
-#endif
-
-    log_printf("libretro: CPU engine: %s\n", nuonEnv.compilerOptions.CanCompile() ? "JIT" : "Interpreter");
 
     // Load game
     nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();
@@ -1777,6 +1893,7 @@ static bool LoadContent(std::string path, bool restarting)
     bRun = true;
     game_loaded = true;
     reportedTargetHz = VideoTargetHz();
+    reportedAudioRate = OutputAudioRate();
 
     {
         bool bWantThread = false;
@@ -1834,6 +1951,8 @@ static void UnloadContent(bool releaseRenderer)
     PlayerROM_Reset();
     PlayerROM_SetDisc({});
     samsungFastSelectedAtLoad = false;
+    n501DvdRegionMask = 0;
+    n501PalProfile = false;
     CleanupArchives();
     g_ISOPath.clear();
     g_ISOPrefix.clear();
@@ -1964,7 +2083,7 @@ static void RunEmulation(const bool bThreaded)
     auto &[last_time0, last_time1, last_time2, last_time3, mpeCredit, schedulerCycle,
            nextMpeCycle, mpeCreditTime, cycleFraction, init_frames] = scheduler;
     // Give the BIOS more execution time during the first 100 frames.
-    const uint64 frame_budget_us = (init_frames < 100) ? 50000 : 16000;
+    const uint64 frame_budget_us = (init_frames < 100) ? 50000 : (n501PalProfile ? VideoFieldPeriodUs() : 16000u);
     if (init_frames < 100)
         ++init_frames;
     // No MPE runs faster than the real one: an Aries MPE executes at most one
@@ -2008,8 +2127,9 @@ static void RunEmulation(const bool bThreaded)
             } else if (unlimited) {
                 // No runnable MPE. Let the devices reach their next interrupt.
                 schedulerCycle += std::max<uint64>(1, clockHz * 16 / 1000000);
-            } else if (nuonEnv.executePlayerFlash &&
-                       std::min({hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket}) != AriesTimer0::Never) {
+            } else if ((nuonEnv.bPEPump && PlayerROM_IsPlayerRunning()) ||
+                       (nuonEnv.executePlayerFlash &&
+                        std::min({hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket}) != AriesTimer0::Never)) {
                 // A halted MPE may be waiting for this timer. Let its clock
                 // run even when there are no instruction packets to execute.
                 const auto nextDevice = std::min({hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket});
@@ -2509,8 +2629,10 @@ void retro_run(void)
     const bool omitPicture = fastForward && environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &avFlags) &&
                              !(avFlags & RETRO_AV_ENABLE_VIDEO);
     const double targetHz = VideoTargetHz();
-    if (targetHz != reportedTargetHz) {
+    const unsigned audioRate = OutputAudioRate();
+    if (targetHz != reportedTargetHz || audioRate != reportedAudioRate) {
         reportedTargetHz = targetHz;
+        reportedAudioRate = audioRate;
         retro_system_av_info av{};
         retro_get_system_av_info(&av);
         environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);

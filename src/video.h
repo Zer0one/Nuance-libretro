@@ -82,7 +82,12 @@ struct VidChannel
 #define VIDEO_MODE_NTSC	(1)
 #define VIDEO_MODE_PAL (2)
 
-#if NUON_VIDEO_SYSTEM == 0
+#if defined(LIBRETRO)
+extern bool n501PalProfile;
+#define VIDEO_MODE ((n501PalProfile || NUON_VIDEO_SYSTEM == 0) ? VIDEO_MODE_PAL : VIDEO_MODE_NTSC)
+#define VIDEO_HZ (VIDEO_MODE == VIDEO_MODE_PAL ? 50u : 60u)
+#define VIDEO_HEIGHT (VIDEO_MODE == VIDEO_MODE_PAL ? VIDEO_HEIGHT_PAL : VIDEO_HEIGHT_NTSC)
+#elif NUON_VIDEO_SYSTEM == 0
 #define VIDEO_MODE VIDEO_MODE_PAL
 #define VIDEO_HZ 50
 #define VIDEO_HEIGHT VIDEO_HEIGHT_PAL
@@ -93,7 +98,11 @@ struct VidChannel
 #endif
 
 #define ALLOCATED_TEXTURE_WIDTH VIDEO_WIDTH
+#ifdef LIBRETRO
+#define ALLOCATED_TEXTURE_HEIGHT VIDEO_HEIGHT_PAL
+#else
 #define ALLOCATED_TEXTURE_HEIGHT VIDEO_HEIGHT
+#endif
 
 void VidConfig(MPE &mpe);
 void VidQueryConfig(MPE &mpe);

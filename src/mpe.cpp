@@ -24,6 +24,9 @@
 #include "mpe.h"
 #include "NativeCodeCache.h"
 #include "NuonEnvironment.h"
+#ifdef LIBRETRO
+#include "hal_n501.h"
+#endif
 #include "NuonMemoryMap.h"
 #include "OverlayManager.h"
 #include "PresentationEngine.h"
@@ -1981,6 +1984,11 @@ bool MPE::FetchDecodeExecute()
       }
     }
 
+#ifdef LIBRETRO
+    if (pcexec == N501GetSettingAddress && nuonEnv.executePlayerFlash &&
+        N501OverridesSetting(regs[0]))
+      HAL_ApplyPlayerSetting(regs[0]);
+#endif
     uint32 pcexecLookupValue = pcexec;
 
     /* Now check to see if the MPE is executing out of local MPE memory.  If it is, then check to see if the MPE is executing */

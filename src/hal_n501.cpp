@@ -406,6 +406,9 @@ constexpr int32 DISC_DVD_DUAL_LAYER = 1;
 int32 HAL_DetectedDiscType()
 {
   if(PlayerROM_Disc().empty()) return DISC_NONE;
+#ifdef LIBRETRO
+  if (auto cd = PlayerROM_Cd()) return cd->IsVideo() ? 3 : 2;
+#endif
   return PlayerROM_DualLayer() ? DISC_DVD_DUAL_LAYER : DISC_DVD;
 }
 
@@ -484,6 +487,27 @@ int32 HAL_SIGetSettingLength(const uint32 sis, uint32& length)
   return 0;
 }
 
+#ifdef LIBRETRO
+bool n501PalProfile = false;
+static constexpr uint32 TvSystem = 28, SupportedMaterial = 30, SupportedSystem = 31;
+
+bool N501OverridesSetting(uint32 sis)
+{
+  return (sis == N501DvdRegionSetting && n501DvdRegionMask) ||
+         (n501PalProfile && (sis == TvSystem || sis == SupportedMaterial || sis == SupportedSystem));
+}
+
+static void WritePlayerSetting(uint32 sis, uint8 *dst)
+{
+  if (sis == TvSystem) {
+    dst[0] = 1; // nvTvTypePAL
+  } else {
+    dst[0] = 0;
+    dst[1] = sis == N501DvdRegionSetting ? uint8(n501DvdRegionMask) : 3; // NTSC and PAL
+  }
+}
+#endif
+
 int32 HAL_SIGetSetting(const uint32 sis, uint8* const dst, const uint32 length)
 {
   if(sis >= 32)
@@ -491,6 +515,12 @@ int32 HAL_SIGetSetting(const uint32 sis, uint8* const dst, const uint32 length)
   const Setting& s = settingLayout[sis];
   if(length < s.length)
     return 91; // the buffer is too small
+#ifdef LIBRETRO
+  if (N501OverridesSetting(sis)) {
+    WritePlayerSetting(sis, dst);
+    return 0;
+  }
+#endif
   memcpy(dst, &settings[s.offset], s.length);
   return 0;
 }
@@ -575,6 +605,24 @@ uint32 ReadBE32(const uint8* const p)
 }
 } // namespace
 
+#ifdef LIBRETRO
+uint16 n501DvdRegionMask = 0;
+
+void HAL_ApplyPlayerSetting(uint32 setting)
+{
+  // XAA v1.2 SIGETSETTING selects one of two system-RAM settings images
+  // according to its flags. Let the firmware validate and copy the result.
+  // The TV system is a byte; the region and capability masks are big-endian words.
+  constexpr uint32 settingsPointers[] = {0x807723cc, 0x807723d0};
+  for (uint32 location : settingsPointers) {
+    const uint32 address = ReadBE32(&nuonEnv.systemBusDRAM[location - SYSTEM_BUS_BASE]);
+    if (address < SYSTEM_BUS_BASE || address > SYSTEM_BUS_BASE + SYSTEM_BUS_SIZE - SETTINGS_SIZE)
+      continue;
+    WritePlayerSetting(setting, &nuonEnv.systemBusDRAM[address - SYSTEM_BUS_BASE + settingLayout[setting].offset]);
+  }
+}
+#endif
+
 void HAL_InstallROMEntries(MPE& mpe)
 {
   //the HAL's jump table, as its init copies it to $80006000, is in its section romtext; the HAL
@@ -633,6 +681,20 @@ bool HAL_Call(MPE& mpe, const uint32 offset)
       //detection done, drive ready
       break;
     case HAL_DRIVECONTROL:
+#ifdef LIBRETRO
+      if (auto cd = PlayerROM_Cd()) {
+        if (mpe.regs[0] == 3) cd->RewindToc();
+        if (mpe.regs[0] == 5) {
+          const auto q = cd->PositionQ();
+          memcpy(Guest(mpe,mpe.regs[1]),q.data(),q.size());
+        }
+        if (mpe.regs[0] == DRIVE_CONTROL_SUBCODE) {
+          const auto reply = cd->ReadToc();
+          memcpy(Guest(mpe,mpe.regs[1]),reply.data(),reply.size());
+        }
+        break;
+      }
+#endif
       if(mpe.regs[0] == DRIVE_CONTROL_SUBCODE)
         memset(Guest(mpe, mpe.regs[1]), 0xFF, DRIVE_SUBCODE_SIZE);
       break;

@@ -11,6 +11,7 @@ class AriesAudioDma {
 public:
     static constexpr uint64 Never = std::numeric_limits<uint64>::max();
     static constexpr uint32 Rate = 48000;
+    uint32 sampleRate = Rate;
     uint64 next = Never;
     uint32 pointer = 0;
     bool baseWritten = false;
@@ -45,10 +46,10 @@ public:
             // Only mute, polarity and the two framing resets change in this mode.
             if (!AriesBusConfig::N501AudioClockSupported(data)) return false;
             const bool wasHeld = bus.serialAudio & (1u << 7);
-            if ((bus.serialAudio ^ data) & (1u << 5)) blockStart = cycle + CyclesPerFrame;
+            if ((bus.serialAudio ^ data) & (1u << 5)) blockStart = cycle + FrameCycles();
             bus.serialAudio = data & AriesBusConfig::SerialAudioMask;
             if (bus.serialAudio & (1u << 7)) next = Never;
-            else if (active && wasHeld) next = cycle + CyclesPerFrame;
+            else if (active && wasHeld) next = cycle + FrameCycles();
             return true;
         }
         if (reg != 0x2c) return false;
@@ -72,7 +73,7 @@ public:
             baseWritten = false;
             pointer &= size - 1;
             Fetch(env, cycle);
-            next = bus.serialAudio & (1u << 7) ? Never : cycle + CyclesPerFrame;
+            next = bus.serialAudio & (1u << 7) ? Never : cycle + FrameCycles();
         }
         return true;
     }
@@ -82,18 +83,24 @@ public:
             if (queued < Capacity) {
                 const unsigned index = (head + queued) % Capacity;
                 const bool muted = env.busConfig.serialAudio & (1u << 23);
-                output[index*2] = muted ? 0 : int16_t((uint16(frame[0]) << 8) | frame[1]);
-                output[index*2+1] = muted ? 0 : int16_t((uint16(frame[4]) << 8) | frame[5]);
+                // In 32-bit DMA mode dataAlign selects which 24 bits feed the DAC.
+                const bool rightAligned = (env.busConfig.audioDmaControl & STREAM_EIGHT_32_BIT) &&
+                                          !(env.busConfig.serialAudio & (1u << 28));
+                const auto* sample = frame.data() + (rightAligned ? 1 : 0);
+                output[index*2] = muted ? 0 : int16_t((uint16(sample[0]) << 8) | sample[1]);
+                output[index*2+1] = muted ? 0 : int16_t((uint16(sample[4]) << 8) | sample[5]);
                 ++queued;
             }
             if (digitalSink && (env.busConfig.iecControl & AriesBusConfig::IecEnable) &&
                 !(env.busConfig.serialAudio & (1u << 5))) {
-                const unsigned index = next <= blockStart ? 0 : unsigned(((next - blockStart) / CyclesPerFrame) % 192);
+                const unsigned index = next <= blockStart ? 0 : unsigned(((next - blockStart) / FrameCycles()) % 192);
                 digitalSink(index, DigitalSubframe(env.busConfig, 0, index),
                             DigitalSubframe(env.busConfig, 1, index));
             }
             Fetch(env, next);
-            next += CyclesPerFrame;
+            next += FrameCycles();
+            sampleFraction += 54000000 % sampleRate;
+            if (sampleFraction >= sampleRate) { ++next; sampleFraction -= sampleRate; }
         }
     }
 
@@ -113,7 +120,8 @@ public:
 
 private:
     // Scheduler cycles are Aries system clocks at 54 MHz.
-    static constexpr uint64 CyclesPerFrame = 54000000 / Rate;
+    uint64 FrameCycles() const { return 54000000 / sampleRate; }
+    unsigned sampleFraction = 0;
     static constexpr unsigned Capacity = 4096;
     unsigned head = 0, queued = 0;
     std::array<int16_t,Capacity*2> output{};
@@ -121,7 +129,7 @@ private:
     uint64 blockStart = 0;
     void ApplyBlockReset(AriesBusConfig &bus, uint64 cycle) {
         if (bus.iecControl & AriesBusConfig::IecBlockReset) {
-            blockStart = cycle + CyclesPerFrame;
+            blockStart = cycle + FrameCycles();
             bus.iecControl &= ~AriesBusConfig::IecBlockReset;
         }
     }

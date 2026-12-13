@@ -5,6 +5,13 @@
 #include <cstddef>
 #include <cstdint>
 
+// A DVD can program a PAL subpicture while the player outputs NTSC. The VDG
+// stops fetching rows at the end of the active output field.
+inline unsigned AriesSubPictureEndLine(unsigned programmedEnd, unsigned origin, unsigned outputHeight)
+{
+  return (std::min)(programmedEnd, origin + outputHeight / 2);
+}
+
 // Aries VDG sub-picture. Each field has an independent byte-aligned DVD
 // bitmap and may change its four-colour mapping on individual scan lines.
 template<int Width, int Rows>
@@ -68,11 +75,11 @@ struct AriesSubField
     return true;
   }
 
-  void Paint(uint32_t *frame, unsigned parity, const uint32_t *palette) const
+  void Paint(uint32_t *frame, unsigned parity, const uint32_t *palette, int frameHeight = 2 * Rows) const
   {
     for (int y=0; y<height; ++y) {
       int screenY = (top + y) * 2 + int(parity);
-      if (screenY < 0 || screenY >= 2 * Rows) continue;
+      if (screenY < 0 || screenY >= frameHeight) continue;
       const auto &line = lines[y];
       Mapping map = normal;
       unsigned next = 0;

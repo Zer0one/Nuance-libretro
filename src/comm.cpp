@@ -123,7 +123,7 @@ struct AriesScanout
   bool videoEnabled, mainEnabled, fieldComplete;
 };
 static AriesScanout scanout = {};
-using SubField = AriesSubField<VIDEO_WIDTH, VIDEO_HEIGHT / 2>;
+using SubField = AriesSubField<VIDEO_WIDTH, VIDEO_HEIGHT_PAL / 2>;
 static SubField subStorage[3]{};
 static SubField *subFields[] = {&subStorage[0], &subStorage[1]};
 static SubField *subStaging = &subStorage[2];
@@ -142,7 +142,7 @@ bool AriesSubPictureVisible()
 void PaintAriesSubPicture(uint32 *frame)
 {
   for (unsigned parity = 0; parity < 2; ++parity)
-    subFields[parity]->Paint(frame, parity, vdgCLUT);
+    subFields[parity]->Paint(frame, parity, vdgCLUT, VIDEO_HEIGHT);
 }
 
 static bool FetchSubPicture(const AriesScanout &v, bool commands)
@@ -169,7 +169,12 @@ static bool FetchSubPicture(const AriesScanout &v, bool commands)
   const int width = int(w.right - w.left + 3) / 4;
   // A truncated fetch must leave the last completely decoded field intact.
   auto &field = *subStaging;
-  if (!field.Decode(src, size_t(length - skip), width, int(w.bottom - w.top))) return false;
+  const unsigned end = AriesSubPictureEndLine(w.bottom, v.originY, VIDEO_HEIGHT);
+  if (end <= w.top) {
+    current->height = 0;
+    return true;
+  }
+  if (!field.Decode(src, size_t(length - skip), width, int(end - w.top))) return false;
   field.left = (int(w.left) - int(v.originX)) / 4;
   field.top = int(w.top) - int(v.originY);
   field.bank = (v.subControl & 15) << 4;
@@ -221,28 +226,39 @@ static bool PresentAriesMpegLine(const AriesScanout &v)
 {
   const auto &w = v.mainWindow;
   const uint32 pitch = (v.layout & 0xfffu) * 16;
-  const uint32 width = v.width * 2;
+  // Register B packs a count of pixel pairs and a crop origin in 8-pixel units.
+  const uint32 width = (v.width & 0x3fffu) * 2;
+  const uint32 sourceX = ((v.width >> 14) & 15u) * 8;
   const uint32 fieldFetch = v.fetch & ~0x400u;
   const bool fullRate = v.lineStep == 0x4001 &&
                         (fieldFetch == 0x22196du || (fieldFetch & ~0x40u) == 0x129905u);
   // The scaled field list varies the fetch phase by source row and field.
   // Source format, pitch and window are common across those line requests.
-  const bool scaled = v.lineStep == 0x5555 && (v.fetch & 0xfffb0fu) == 0x22090du;
+  const uint32 fetchFormat = v.fetch & 0xfffb0fu;
+  // For the linear MPEG layout the display presenter samples the programmed
+  // planes directly, as the PE does in Fast. Field and filter phases affect
+  // individual fetches, not the plane addresses, pitch or output window.
+  // The field list changes bits 19 and 14 while displaying the same
+  // progressive picture. The linear pitch remains the low ten bits.
+  const bool planar = (v.layout & 0xf7bc00u) == 0x070000u;
+  const bool scaled = v.lineStep && (planar || fetchFormat == 0x22090du || fetchFormat == 0x128905u);
   if (v.mode != 16 || !v.videoEnabled || !v.mainEnabled || !width || width > VIDEO_WIDTH ||
-      pitch != width || v.fieldLines != 1 || (!fullRate && !scaled)) return false;
+      (v.width >> 18) || pitch > VIDEO_WIDTH || sourceX + width > pitch || v.fieldLines != 1 || (!fullRate && !scaled)) return false;
   if (w.bottom <= w.top || w.right <= w.left) return true;
   const uint32 destWidth = (w.right - w.left) / 4;
   const uint32 destHeight = (w.bottom - w.top) * 2;
-  if (!destWidth || destWidth > VIDEO_WIDTH || destHeight > VIDEO_HEIGHT) return false;
+  if (!destWidth || destWidth > VIDEO_WIDTH * 2 || destHeight > VIDEO_HEIGHT) return false;
   // The field scaler uses a 14-bit fractional step. Both fields sample
   // the same progressive source, including when the window is reduced.
-  const uint32 height = (destHeight * v.lineStep + 0x2000u) >> 14;
-  if (!height || height > VIDEO_HEIGHT || v.base < MAIN_BUS_BASE || v.chromaBase < MAIN_BUS_BASE ||
+  uint32 height = uint32((uint64(destHeight) * v.lineStep + 0x2000u) >> 14);
+  if (auto* cd=SamsungDriveCd(); cd && cd->codedWidth && pitch==cd->codedWidth)
+    height=cd->codedHeight;
+  if (!height || height > VIDEO_HEIGHT_PAL || v.base < MAIN_BUS_BASE || v.chromaBase < MAIN_BUS_BASE ||
       v.base - MAIN_BUS_BASE > MAIN_BUS_SIZE - pitch * height ||
       v.chromaBase - MAIN_BUS_BASE > MAIN_BUS_SIZE - pitch * ((height + 1) / 2)) return false;
   const int left = (int(w.left) - int(v.originX)) / 4;
   const int top = (int(w.top) - int(v.originY)) * 2;
-  SetPresentationPixmap(false, (pitch / 8) << 16, v.base, width, height, v.chromaBase,
+  SetPresentationPixmap(false, (pitch / 8) << 16, v.base + sourceX, width, height, v.chromaBase + sourceX,
                         left, top, destWidth, destHeight);
   return true;
 }

@@ -12,6 +12,21 @@ constexpr unsigned Payload = 16;
 
 inline uint8_t Bcd(unsigned value) { return (value / 10 << 4) | (value % 10); }
 
+inline void Scramble(Frame& sector)
+{
+    static const auto scramble = [] {
+        std::array<uint8_t, 2340> mask{};
+        unsigned state = 1;
+        for (auto &byte : mask) {
+            byte = uint8_t(state);
+            for (unsigned bit = 0; bit < 8; ++bit)
+                state = (state >> 1) | (((state ^ (state >> 1)) & 1) << 14);
+        }
+        return mask;
+    }();
+    for (unsigned i = 0; i < scramble.size(); ++i) sector[12 + i] ^= scramble[i];
+}
+
 inline void Encode(Frame &sector, unsigned absoluteFrame)
 {
     sector[0] = sector[11] = 0;
@@ -59,17 +74,7 @@ inline void Encode(Frame &sector, unsigned absoluteFrame)
     parity(86, 24, 2, 86, 2076);
     parity(52, 43, 86, 88, 2248);
 
-    static const auto scramble = [] {
-        std::array<uint8_t, 2340> mask{};
-        unsigned state = 1;
-        for (auto &byte : mask) {
-            byte = uint8_t(state);
-            for (unsigned bit = 0; bit < 8; ++bit)
-                state = (state >> 1) | (((state ^ (state >> 1)) & 1) << 14);
-        }
-        return mask;
-    }();
-    for (unsigned i = 0; i < scramble.size(); ++i) sector[12 + i] ^= scramble[i];
+    Scramble(sector);
 
     // The CDI sends pairs of bytes in audio sample order on the comm bus.
     for (unsigned i = 0; i < sector.size(); i += 2) std::swap(sector[i], sector[i+1]);

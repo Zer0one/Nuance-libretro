@@ -20,6 +20,9 @@ namespace
 std::string romPath;
 std::string discImage;
 bool dualLayer = false;
+#ifdef LIBRETRO
+std::shared_ptr<CdMedium> compactDisc;
+#endif
 std::vector<uint8> rom;
 bool bPlayerRunning;
 
@@ -193,12 +196,27 @@ bool PlayerROM_IsPlayerRunning()
   return bPlayerRunning;
 }
 
-void PlayerROM_SetDisc(const std::string& image)
+void PlayerROM_SetDisc(const std::string& image
+#ifdef LIBRETRO
+    , std::shared_ptr<CdMedium> cd
+#endif
+)
 {
   discImage = image;
+#ifdef LIBRETRO
+  compactDisc = std::move(cd);
+  if (compactDisc) {
+    dualLayer = false;
+    return;
+  }
+#endif
   auto source = image.empty() ? nullptr : DiscSource::open(image.c_str());
   dualLayer = source && DvdPhysicalFrame::Layout(source->byteSize()).layer1Count != 0;
 }
+
+#ifdef LIBRETRO
+CdMedium* PlayerROM_Cd() { return compactDisc.get(); }
+#endif
 
 bool PlayerROM_DualLayer()
 {

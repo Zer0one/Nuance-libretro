@@ -57,9 +57,8 @@ struct DvdPhysicalFrame {
       bytes[5] = doubled;
     }
     if (sector >= DataStart) {
-      bool eof = false;
       const uint32_t lba = layer1 ? layout.layer0Count + (sector - layout.Layer1Start()) : sector - DataStart;
-      if (disc.readAt(uint64_t(lba) * 2048, bytes.data() + 12, 2048, eof) != 2048) return false;
+      if (!disc.readPlaybackSector(lba, bytes.data() + 12)) return false;
     } else if (sector < 0x02fe00 && (sector % 16) == 0) {
       // The first sector of each control-data block repeats the same PFI.
       bytes[12] = 1; // DVD-ROM version 1

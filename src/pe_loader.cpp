@@ -10,6 +10,7 @@
 #include "pe_loader.h"
 #include "archive.h"
 #include "DvdPhysicalFrame.h"
+#include "AriesSubPicture.h"
 #include "Bios.h"
 #include "byteswap.h"
 #include "comm.h"
@@ -96,6 +97,10 @@ struct SavedMPE3
 constexpr uint64 MPE_PACKETS_PER_SECOND = 20000000;
 constexpr uint32 PE_TIME_STEP_CALLS = 64; // PE_Pump calls per PE time update
 uint64 peTime;
+#ifdef LIBRETRO
+uint64 lastPlayerCycle;
+uint32 playerCycleRemainder;
+#endif
 uint64 peHostTime;     // host time (usec) of the last PE time update
 uint64 pePacketUnits;  // packets * 1000000 not yet counted in peTime
 uint32 pumpCalls;
@@ -108,6 +113,10 @@ uint64 PETime()
 void ResetPETime()
 {
   peTime = 0;
+#ifdef LIBRETRO
+  lastPlayerCycle = PlayerSchedulerCycle();
+  playerCycleRemainder = 0;
+#endif
   peHostTime = useconds_since_start();
   pePacketUnits = 0;
   pumpCalls = 0;
@@ -115,6 +124,18 @@ void ResetPETime()
 
 void AdvancePETime()
 {
+#ifdef LIBRETRO
+  if (PlayerROM_IsPlayerRunning()) {
+    // Each native block can retire several packets. Charge the same 54 MHz
+    // scheduler cycles as the board devices, even across a frontend pause.
+    const uint64 cycle = PlayerSchedulerCycle();
+    const uint64 elapsed = (cycle >= lastPlayerCycle ? cycle - lastPlayerCycle : 0) + playerCycleRemainder;
+    lastPlayerCycle = cycle;
+    peTime += elapsed / 54;
+    playerCycleRemainder = uint32(elapsed % 54);
+    return;
+  }
+#endif
   const uint64 host = useconds_since_start();
   const uint64 hostElapsed = host - peHostTime;
   peHostTime = host;
@@ -156,7 +177,12 @@ constexpr uint32 AUDIO_SS_LEFT_ALIGN = 1U << 28;
 constexpr uint32 AUDIO_DMA_BASE = 0x28;
 constexpr uint32 AUDIO_DMA_CTRL = 0x2C;
 constexpr uint32 AUDIO_DMA_POINTER = 0x30;
-constexpr uint32 AUDIO_RATE = 48000;
+uint32 PEAudioRate() {
+#ifdef LIBRETRO
+  if (PlayerROM_Cd()) return 44100; // CD-DA and White Book MPEG audio
+#endif
+  return 48000;
+}
 uint32 audioDMABase;
 uint32 audioDMACtrl;
 bool bAudio;            // DMA enabled with the half and wrap interrupts
@@ -173,8 +199,13 @@ uint8* audioPeriod;     // one half buffer as 16-bit stereo
 // video interrupt to get several interrupts per field. The line counter runs from PE time
 // at the NTSC line rate, 1 to 525.
 constexpr uint32 VDG_VID_VINT = 0x12C;
+#ifdef LIBRETRO
+#define VIDEO_LINES (n501PalProfile ? 625u : 525u)
+#define VIDEO_LINES_PER_SECOND_X1000 (n501PalProfile ? 625ull * 25000ull : 525ull * 29970ull)
+#else
 constexpr uint32 VIDEO_LINES = 525;
-constexpr uint64 VIDEO_LINES_PER_SECOND_X1000 = 525ull * 29970ull; // lines per 1000 seconds
+constexpr uint64 VIDEO_LINES_PER_SECOND_X1000 = 525ull * 29970ull;
+#endif // lines per 1000 seconds
 uint32 vidVint;
 uint64 videoStart;     // PE time of line count 0
 uint64 videoLine;      // lines counted by the last PE time update
@@ -294,7 +325,15 @@ constexpr uint32 VDG2_SP_CONTRAST = 0x37;   // their contrast, 0 transparent to 
 constexpr uint32 SP_CLUT_FIRST = 0xF0;
 constexpr uint32 SP_BUFFER_SIZE = 0xD000;   // the PE's SP track buffers (the largest SP unit fits)
 constexpr uint32 SP_WIDTH = 720;
+#ifdef LIBRETRO
+// The player can program a 480-line field list while presenting a PAL disc.
+// The list and its subpictures share an aperture; RetroArch scales that
+// complete picture to the selected output standard.
+uint32 peApertureHeight = VIDEO_HEIGHT_NTSC;
+#define SP_HEIGHT peApertureHeight
+#else
 constexpr uint32 SP_HEIGHT = 480;
+#endif
 uint32 vdgRegs2[64];   // mode 2 registers as written
 struct SpHighlight
 {
@@ -470,6 +509,9 @@ std::shared_ptr<DiscSource> OpenFolderImage()
 void StartReadingCD(const uint32 address)
 {
   InitCDTables();
+#ifdef LIBRETRO
+  if (!PlayerROM_Cd())
+#endif
   if(!cdImage)
     cdImage = g_ISOPath.empty() ? OpenFolderImage() : DiscSource::open(g_ISOPath.c_str());
   //PE time runs while the drive does (the PE, if loaded, keeps it running anyway)
@@ -481,10 +523,19 @@ void StartReadingCD(const uint32 address)
   }
   bCD = true;
   bReading = (cdImage != nullptr);
+#ifdef LIBRETRO
+  bReading |= bool(PlayerROM_Cd());
+#endif
   DriveLog("CD play from address %u (sector %d)%s, to MPE%u from $%02X\n", address, (int)address - (int)CD_ADDRESS_OFFSET,
            bReading ? "" : " - no disc image", (ain2Data >> 16) & 0x7FU, (ain2Special & AIN2_CDI_ENABLE) ? COMM_ID_CDI : COMM_ID_AUDIO);
   readSector = address;
   readOffset = 0;
+#ifdef LIBRETRO
+  if (auto cd = PlayerROM_Cd()) {
+    cd->Seek(address);
+    cdClock = PlayerSchedulerCycle();
+  }
+#endif
   cdNextClock = cdClock + CD_SEEK_CLOCKS;
   readDue = 0;
   readSent = 0;
@@ -541,6 +592,29 @@ void StartReading(const uint32 lba, const uint32 sectors = 0)
 // 120 mm, one embossed layer, and the data area from $30000 to the end of the disc image.
 constexpr uint32 DVD_DATA_AREA = DvdPhysicalFrame::DataStart;
 
+#ifdef LIBRETRO
+struct DvdSequence {
+  uint32 width, height, aspect;
+};
+DvdSequence videoSequence{};
+
+void ObserveSequenceHeader(const uint8* pack)
+{
+  if (pack[0] || pack[1] || pack[2] != 1 || pack[3] != 0xba) return;
+  const unsigned pes = 14 + (pack[13] & 7);
+  if (pack[pes] || pack[pes+1] || pack[pes+2] != 1 || (pack[pes+3] & 0xf0) != 0xe0 ||
+      (pack[pes+6] & 0xf0) != 0x80) return;
+  const unsigned length = (unsigned(pack[pes+4]) << 8) | pack[pes+5];
+  const unsigned end = length ? (std::min)(2048u, pes + 6 + length) : 2048u;
+  for (unsigned i = pes + 9 + pack[pes+8]; i + 8 <= end; ++i) {
+    if (pack[i] || pack[i+1] || pack[i+2] != 1 || pack[i+3] != 0xb3) continue;
+    videoSequence = {(uint32(pack[i+4]) << 4) | (pack[i+5] >> 4),
+                     (uint32(pack[i+5] & 15) << 8) | pack[i+6], uint32(pack[i+7] >> 4)};
+    break;
+  }
+}
+#endif
+
 bool ReadSector()
 {
   uint8 sectorInfo = 0;
@@ -548,6 +622,13 @@ bool ReadSector()
   {
     DvdPhysicalFrame frame;
     if(!frame.Load(*disc, readSector, uint64(discSectors) * SECTOR_SIZE)) return false;
+#ifdef LIBRETRO
+    if (n501PalProfile && readSector >= DVD_DATA_AREA)
+      ObserveSequenceHeader(frame.bytes.data() + SECTOR_HEADER_SIZE);
+    static const bool traceSeeks = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;
+    if (traceSeeks && (readSector == readFirst || !(readSector & 255)))
+      fprintf(stderr, "PE DVD physical sector %06x delivered\n", readSector);
+#endif
     static_assert(RAW_SECTOR_SIZE == 2064);
     memcpy(sector, frame.bytes.data(), RAW_SECTOR_SIZE);
     return true;
@@ -584,6 +665,24 @@ void PumpDisc(const bool bRefresh)
 
   if(bCD)
   {
+#ifdef LIBRETRO
+    if (auto cd=PlayerROM_Cd()) {
+      const bool throughCdi=(ain2Special & AIN2_CDI_ENABLE) != 0;
+      const unsigned target=(throughCdi ? cdiConfig>>5 : ain2Data>>16)&127;
+      const uint64 cycle=PlayerSchedulerCycle();
+      if (target>=4 || cycle<cdNextClock) return;
+      MPE& dst=nuonEnv.mpe[target];
+      if (dst.commctl & (COMM_DISABLED_BITS | COMM_RECV_BUFFER_FULL_BIT)) return;
+      unsigned tag,period;
+      if (!cd->NextPacket(throughCdi,dst.commrecv,tag,period)) { StopReading(); return; }
+      dst.comminfo=(dst.comminfo & 255) | (tag<<16);
+      dst.commctl=(dst.commctl & ~COMM_SOURCE_ID_BITS) | COMM_RECV_BUFFER_FULL_BIT |
+                  ((throughCdi ? COMM_ID_CDI : COMM_ID_AUDIO)<<16);
+      dst.TriggerInterrupt(INT_COMMRECV);
+      cdNextClock=std::max(cdNextClock+period, cycle);
+      return;
+    }
+#endif
     const uint32 cdTarget = (ain2Data >> 16) & 0x7FU;
     if(cdTarget > 3)
       return;
@@ -706,7 +805,7 @@ void SetAudioDMA(const uint32 ctrl)
   //host output: 16-bit stereo periods of one half buffer each
   delete[] audioPeriod;
   audioPeriod = new uint8[audioHalfFrames * 4];
-  nuonEnv.nuonAudioPlaybackRate = AUDIO_RATE;
+  nuonEnv.nuonAudioPlaybackRate = PEAudioRate();
   nuonEnv.nuonAudioBufferSize = audioHalfFrames * 8;
   nuonEnv.RestartAudio();
   nuonEnv.MuteAudio(false);
@@ -720,13 +819,13 @@ void SetAudioDMA(const uint32 ctrl)
 void PumpAudio(const bool bRefresh)
 {
   if(bRefresh)
-    audioDue = ((PETime() - audioStart) * AUDIO_RATE) / ((uint64)audioHalfFrames * 1000000);
+    audioDue = ((PETime() - audioStart) * PEAudioRate()) / ((uint64)audioHalfFrames * 1000000);
 
   if(audioRaised >= audioDue)
     return;
 
   //more than a second behind: drop the backlog
-  if((audioDue - audioRaised) * audioHalfFrames > AUDIO_RATE)
+  if((audioDue - audioRaised) * audioHalfFrames > PEAudioRate())
     audioRaised = audioDue - 1;
 
   //the previous interrupt has not been taken yet by an MPE that enables it
@@ -864,10 +963,11 @@ void DrawSpField(const SpField& field, const uint32 bottom, uint32* const pixels
   const uint32 x0 = (field.hstart - mainHstart) >> 2;
   const uint32 width = ((field.hend - field.hstart - 1) >> 2) + 1;
   uint32 nibble = 0;
-  for(uint32 line = field.vstart; line < field.vend; line++)
+  const uint32 end = AriesSubPictureEndLine(field.vend, VDG_FIRST_LINE, SP_HEIGHT);
+  for(uint32 line = field.vstart; line < end; line++)
   {
     const uint32 y = ((line - VDG_FIRST_LINE) << 1) + bottom;
-    if(y >= SP_HEIGHT || nibble >= maxNibbles)
+    if(nibble >= maxNibbles)
       return;
 
     //colours and contrasts at each x on this line
@@ -1008,22 +1108,31 @@ void UpdateDisplay()
   const uint32 width = vdgPixPlen >> 2;
   const uint32 height = (vdgPixVend > vdgPixVstart) ? ((vdgPixVend - vdgPixVstart) << 1) : 0;
   uint32 frame = 0;
-  if(bEnabled && bDisplayFrameKnown && (mode >= VDG_MODE_MPEG_PROGRESSIVE) && (mode <= VDG_MODE_MPEG_INTERLACED + 1) &&
-     width && height && (width <= ALLOCATED_TEXTURE_WIDTH) && (height <= ALLOCATED_TEXTURE_HEIGHT))
-  {
-    frame = Read32(PE_DISPLAY_FRAME);
-    if((frame < MAIN_BUS_BASE) || ((frame - MAIN_BUS_BASE) + ((width * height * 3) >> 1) > MAIN_BUS_SIZE))
-      frame = 0;
-  }
-  else if(bEnabled && dmacMainBase && (mode >= VDG_MODE_MPEG_PROGRESSIVE) && (mode <= VDG_MODE_MPEG_INTERLACED + 1) &&
-     width && height && (width <= ALLOCATED_TEXTURE_WIDTH) && (height <= ALLOCATED_TEXTURE_HEIGHT))
+  const bool mpeg = bEnabled && mode >= VDG_MODE_MPEG_PROGRESSIVE && mode <= VDG_MODE_MPEG_INTERLACED + 1 &&
+                    width && width <= ALLOCATED_TEXTURE_WIDTH && height && height <= ALLOCATED_TEXTURE_HEIGHT;
+  // Even an engine with a known front-buffer pointer can place chroma elsewhere
+  // and display a scaled window. The programmed DMA layout describes both planes.
+  if(mpeg && dmacMainBase && (!bDisplayFrameKnown || dmacMainBase2))
   {
     //the frame the DMA controller fetches, scaled into the main channel's lines (letterbox)
     const uint32 step = dmacMainStep & ~1U;
     uint32 frameHeight = step ? (((height * step + (DMAC_STEP_ONE >> 1)) / DMAC_STEP_ONE) & ~1U) : height;
-    if(frameHeight == 0 || frameHeight > ALLOCATED_TEXTURE_HEIGHT)
+    if(frameHeight == 0 || frameHeight > VIDEO_HEIGHT_PAL)
       frameHeight = height;
     const uint32 top = (vdgPixVstart > VDG_FIRST_LINE) ? ((vdgPixVstart - VDG_FIRST_LINE) << 1) : 0;
+#ifdef LIBRETRO
+    if (!top && (height == VIDEO_HEIGHT_NTSC || height == VIDEO_HEIGHT_PAL))
+      peApertureHeight = height;
+    // The PE moves its DMA window between source rows. A single observed
+    // step can describe part of the picture. For a centred 16:9 letterbox,
+    // use the coded sequence height when the actual Y and C planes agree.
+    const uint32 pitch = (dmacMainLine & 0x3ffu) << 4;
+    if (n501PalProfile && videoSequence.aspect == 3 && videoSequence.width == width &&
+        videoSequence.height == VIDEO_HEIGHT_PAL && width == pitch &&
+        height * 4 == peApertureHeight * 3 && top * 2 + height == peApertureHeight &&
+        (uint64(dmacMainBase2) << 7) == (uint64(dmacMainBase) << 7) + pitch * videoSequence.height)
+      frameHeight = videoSequence.height;
+#endif
     const bool bLetterbox = (frameHeight != height) || top;
     const uint32 displayHeight = bLetterbox ? (std::max)(SP_HEIGHT, top + height) : height;
     //part of the frame's width scaled across the display (pan-scan, zoom)
@@ -1043,17 +1152,40 @@ void UpdateDisplay()
     }
     frame = dmacMainBase << 7;
     const uint32 chroma = dmacMainBase2 << 7;
-    if((frame < MAIN_BUS_BASE) || ((frame - MAIN_BUS_BASE) + ((frameWidth * frameHeight * 3) >> 1) > MAIN_BUS_SIZE) || (displayHeight > ALLOCATED_TEXTURE_HEIGHT))
-      frame = 0;
-    if(frame)
+#ifdef LIBRETRO
+    static const bool traceGeometry = getenv("NUANCE_TRACE_TIMING") != nullptr;
+    static uint32 previousStep = ~0u, previousStart = ~0u, previousHeight = 0;
+    if (traceGeometry && (step != previousStep || top != previousStart || height != previousHeight)) {
+      fprintf(stderr, "PE display: width %u, source rows %u, output rows %u, window %u+%u, vstart %u, step %x, pitch %u\n",
+              frameWidth, frameHeight, displayHeight, top, height, vdgPixVstart, step, stride);
+      previousStep = step; previousStart = top; previousHeight = height;
+    }
+#endif
+#ifdef LIBRETRO
+    if (auto cd=PlayerROM_Cd(); cd && cd->codedWidth && stride==cd->codedWidth) {
+      frameHeight=cd->codedHeight;
+      if (columns.shownWidth && columns.step && columns.x >= 0) {
+        const uint32 shown=(columns.shownWidth*PRESENTATION_STEP_ONE+columns.step-1)/columns.step;
+        frameWidth=(std::min)(uint32(ALLOCATED_TEXTURE_WIDTH),shown+2u*uint32(columns.x));
+      }
+    }
+#endif
+    const uint32 pixels = (columns.stride ? columns.stride : frameWidth) * frameHeight;
+    const auto planeFits = [](uint32 address, uint32 bytes) {
+      return address >= MAIN_BUS_BASE && address - MAIN_BUS_BASE <= MAIN_BUS_SIZE - bytes;
+    };
+    const bool bChroma = planeFits(chroma, pixels / 2);
+    if(displayHeight <= ALLOCATED_TEXTURE_HEIGHT && planeFits(frame, bChroma ? pixels : pixels + pixels / 2))
     {
-      const bool bChroma = (chroma >= MAIN_BUS_BASE) && ((chroma - MAIN_BUS_BASE) + ((frameWidth * frameHeight) >> 1) <= MAIN_BUS_SIZE);
       VidShowPresentationFrame(frame, frameWidth, displayHeight, mode >= VDG_MODE_MPEG_INTERLACED, bChroma ? chroma : 0, frameHeight,
         bLetterbox ? top : 0, bLetterbox ? height : 0, columns);
       UpdateOsd();
       return;
     }
   }
+  frame = mpeg && bDisplayFrameKnown ? Read32(PE_DISPLAY_FRAME) : 0;
+  if(frame < MAIN_BUS_BASE || frame - MAIN_BUS_BASE > MAIN_BUS_SIZE - (width * height * 3 / 2))
+    frame = 0;
   VidShowPresentationFrame(frame, width, height, mode >= VDG_MODE_MPEG_INTERLACED);
   UpdateOsd();
 }
@@ -1221,6 +1353,10 @@ void PE_Load(MPE &mpe)
   vdgOsdHend = 0;
   vdgOsdVstart = 0;
   vdgOsdVend = 0;
+#ifdef LIBRETRO
+  peApertureHeight = VIDEO_HEIGHT;
+  videoSequence = {};
+#endif
   dmacMainBase = 0;
   dmacMainBase2 = 0;
   dmacMainStep = 0;
@@ -1374,6 +1510,9 @@ void PE_Reset()
 void PE_SetDiscImage(const std::string& file)
 {
   PE_SetDiscFile(file);
+#ifdef LIBRETRO
+  videoSequence = {};
+#endif
   discFirstSector = DVD_DATA_AREA;
   bDiscImage = true;
   disc = DiscSource::open(file.c_str());
@@ -1460,7 +1599,11 @@ void PE_CallHal(MPE &mpe, const uint32 address)
       return;
     case 0x320:
       //CD: play from the absolute sector address in r1 (sector number + 150)
-      if(!bLoaded)
+      if(!bLoaded
+#ifdef LIBRETRO
+          || PlayerROM_Cd()
+#endif
+      )
         StartReadingCD(mpe.regs[1]);
       mpe.regs[0] = 0;
       return;

@@ -895,7 +895,7 @@ static void ComposeAriesBackground(uint32 *frame)
   std::fill_n(frame, VIDEO_WIDTH * VIDEO_HEIGHT, SwapBytes(uint32(structMainDisplay.bordcolor)));
   if (bMainChannelActive)
     DrawSoftwareChannel<false, true>(frame, structMainChannel);
-  PaintAriesSubPicture(frame);
+  if (AriesSubPictureVisible()) PaintAriesSubPicture(frame);
 }
 
 void RenderSoftwareVideo(uint32 *framebuffer)
@@ -1456,7 +1456,8 @@ static void RenderComposedVideo(int width, int height, const uint8 *pixels, bool
 void RenderVideo(int width, int height)
 {
 #ifdef LIBRETRO
-  if (bCanDisplayVideo && AriesSubPictureVisible()) {
+  if (bCanDisplayVideo && (AriesSubPictureVisible() ||
+      (nuonEnv.executePlayerFlash && bMainChannelActive && playerChromaBase))) {
     ComposeAriesBackground(mainChannelBuffer);
     RenderComposedVideo(width, height, reinterpret_cast<const uint8 *>(mainChannelBuffer), true);
     return;

@@ -113,7 +113,9 @@ void SamsungFrontPanel::Draw(unsigned width, unsigned height) const
             std::snprintf(prefix,sizeof(prefix),"%02u%02u",numbers[3]%100u,numbers[2]%100u);
         } else if (music) {
             label(80,2,"TRK");
-            std::snprintf(prefix,sizeof(prefix),"  %02u",numbers[2]%100u);
+            // On CD-DA the firmware sends index in byte 2 and track in byte 3.
+            const unsigned track = medium == 4 ? numbers[3] : numbers[2];
+            std::snprintf(prefix,sizeof(prefix),"  %02u",track%100u);
         }
         std::snprintf(text,sizeof(text),"%s%u%02u%02u",prefix,minutes/60,minutes%60,seconds%60);
         clock = true;

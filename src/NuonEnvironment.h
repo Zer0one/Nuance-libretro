@@ -139,11 +139,12 @@ struct AriesBusConfig
   }
   static bool SupportedCdiConfig(uint32 value)
   {
-    // Normal DVD Program Stream, reset released. I2S and Toshiba CD modes
-    // use different input protocols. Soft reset with reception enabled is unmodeled.
+    // Accept program-stream input from the DVD interface or CD I2S input.
+    // Soft reset with reception enabled is unmodeled.
     constexpr uint32 modeMask = (7u << 29) | 0x1fu;
     constexpr uint32 enabledProgramStream = (1u << 2) | (1u << 1);
-    return CdiDisabled(value) || (value & modeMask) == enabledProgramStream;
+    return CdiDisabled(value) || (value & modeMask) == enabledProgramStream ||
+           (value & modeMask) == ((1u << 29) | enabledProgramStream);
   }
   static constexpr uint32 ExternalInputFormatMask = 0x7fffff80u;
   uint32 audioInput2Format = 63u << 24; // No external samples captured.

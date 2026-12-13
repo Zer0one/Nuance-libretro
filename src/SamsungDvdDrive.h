@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DvdPhysicalFrame.h"
+#include "CdMedium.h"
 #include <limits>
 #include <array>
 #include <optional>
@@ -8,6 +9,7 @@
 struct SamsungDvdDrive
 {
   std::shared_ptr<DiscSource> disc;
+  std::shared_ptr<CdMedium> cd;
   bool trayOpen = false;
   uint64_t mediaSince = 0;
   unsigned sectorsRead = 0;
@@ -59,12 +61,17 @@ struct SamsungDvdDrive
   void RequestSector(const uint8_t *args, uint64_t cycle)
   {
     if (trayOpen || !disc || readFailed) return;
-    requestedSector = (uint32_t(args[0]) << 24) | (uint32_t(args[1]) << 16) |
-                      (uint32_t(args[2]) << 8) | args[3];
+    if (!mediumSize) mediumSize = disc->byteSize();
+    const DvdPhysicalFrame::Layout layout(mediumSize);
+    const uint32_t psn = (uint32_t(args[1]) << 16) | (uint32_t(args[2]) << 8) | args[3];
+    // MIC2 sends the layer separately from the CDI's 24-bit sector number.
+    // Accept the layer-one form only for an address on that layer.
+    const bool layerOne = args[0] == 1 && layout.layer1Count &&
+                          psn >= layout.Layer1Start() && psn < layout.End();
+    requestedSector = layerOne ? psn : (uint32_t(args[0]) << 24) | psn;
     sector = *requestedSector;
     offset = 0;
     continuing = false;
-    if (!mediumSize) mediumSize = disc->byteSize();
     nextPacket = cycle + CyclesPerSector;
   }
 
@@ -76,6 +83,10 @@ struct SamsungDvdDrive
     // Port 0x01 bit 1 is active low at the open limit. The MIC2 status
     // formatter reports it in bit 6 and clears the disc-ready and class bits.
     if (trayOpen) return {0x40, 0, 0, 0, 0};
+    if (cd) {
+      // NIC11 HAL 0x8076d66c tests the CD bit, then the data-disc bit.
+      return {0x04, uint8_t(cd->IsVideo() ? 0xc3 : 0x83), 0, 0, 0};
+    }
     constexpr unsigned required = 3;
     while (disc && !readFailed && sectorsRead < required &&
            cycle >= mediaSince && cycle - mediaSince >= (sectorsRead + 1) * CyclesPerSector) {
