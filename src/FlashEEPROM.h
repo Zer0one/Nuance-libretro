@@ -42,7 +42,7 @@ public:
     //Manufacturer Code : Atmel
     eepromManufacturerCode = 0x1F;
     Reset();
-#ifndef LIBRETRO
+#if !defined(LIBRETRO) && !defined(NUANCE_MAC_STANDALONE)
     LoadFromFile("FlashEEPROM.bin");
 #endif
   }
@@ -52,6 +52,10 @@ public:
 #ifdef LIBRETRO
     SaveIfChanged();
 #else
+#ifdef NUANCE_MAC_STANDALONE
+    if(!macPersistenceEnabled)
+      return;
+#endif
     if(!saveFileName[0])
       SaveToFile("FlashEEPROM.bin");
     else if(bDirty)
@@ -76,6 +80,14 @@ public:
   // Write the contents out if they have changed since they were last read or written.
   bool SaveIfChanged();
   bool bDirty = false;
+
+#ifdef NUANCE_MAC_STANDALONE
+  void EnableMacPersistence()
+  {
+    LoadFromFile("FlashEEPROM.bin");
+    macPersistenceEnabled = true;
+  }
+#endif
 
   uint8 *GetBasePointer()
   {
@@ -119,6 +131,9 @@ public:
 private:
   uint8 *savedContents = nullptr;
   char saveFileName[1024] = {};
+#ifdef NUANCE_MAC_STANDALONE
+  bool macPersistenceEnabled = false;
+#endif
   uint32 eepromSize;
   uint8 eeprom[DEFAULT_EEPROM_SIZE];
   uint32 state;

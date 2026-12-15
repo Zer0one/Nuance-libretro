@@ -30,6 +30,9 @@
 #endif
 #include "timer.h"
 #include "video.h"
+#ifdef NUANCE_MAC_STANDALONE
+#include "NuanceMac.h"
+#endif
 
 extern NuonEnvironment nuonEnv;
 extern VidChannel structOverlayChannel;
@@ -662,7 +665,11 @@ void BiosPoll(MPE &mpe)
 
 void InitBios(MPE &mpe)
 {
+#ifdef NUANCE_MAC_STANDALONE
+  bool loadStatus = nuonEnv.mpe[3].LoadCoffFile(MacResourceFile("bios.cof").c_str(),false);
+#else
   bool loadStatus = nuonEnv.mpe[3].LoadCoffFile("bios.cof",false);
+#endif
 
   if(!loadStatus)
   {

@@ -15,6 +15,9 @@
 #include "video.h"
 #include "joystick.h"
 #include "NuonEnvironment.h"
+#ifdef NUANCE_MAC_STANDALONE
+#include "NuanceMac.h"
+#endif
 #include "NuonMemoryMap.h"
 #include "pe_loader.h"
 #include "byteswap.h"
@@ -853,7 +856,10 @@ void NuonEnvironment::Init(bool bootMiniBios, bool preserveExternalRam)
   whichAudioInterrupt = false;
 
   cfgFileName = "nuance.cfg";
-
+#ifdef NUANCE_MAC_STANDALONE
+  if (!LoadConfigFile(cfgFileName))
+    LoadConfigFile(MacResourceFile("nuance.cfg"));
+#else
   FILE* configFile;
   if (fopen_s(&configFile, cfgFileName.c_str(), "r") != 0)
   {
@@ -869,6 +875,24 @@ void NuonEnvironment::Init(bool bootMiniBios, bool preserveExternalRam)
     fclose(configFile);
 
   LoadConfigFile(cfgFileName);
+#endif
+
+#ifdef USE_A64_JIT
+  // The environment wins over nuance.cfg, so the emitter can be tried without
+  // editing the file: NUANCE_ARM64_JIT=1 switches it on, =0 off.
+  if(const char * const a64Jit = getenv("NUANCE_ARM64_JIT"))
+    compilerOptions.bArm64NativeCode = (atoi(a64Jit) != 0);
+#endif
+  // NUANCE_MPE3_HACK=0, 1 or 2 overrides [MPE3PacketHack]: off, on, or on only
+  // for the range Tempest 3000's level select needs.
+  if(const char * const hack = getenv("NUANCE_MPE3_HACK"))
+    compilerOptions.bMPE3PacketHack = (char)atoi(hack);
+  // NUANCE_MAX_FPS=<frames per second> overrides [MaxFrameRate]; 0 removes the limit.
+  if(const char * const maxFps = getenv("NUANCE_MAX_FPS"))
+  {
+    const int fps = atoi(maxFps);
+    maxGameFps = (fps > 0 && fps < 60) ? (uint32)fps : 0;
+  }
 
 #ifdef USE_A64_JIT
   // The environment wins over nuance.cfg, so the emitter can be tried without

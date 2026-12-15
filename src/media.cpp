@@ -21,6 +21,9 @@
 #include "player_rom.h"
 #include "NuonMemoryMap.h"
 #include "iso9660.h"
+#ifdef NUANCE_MAC_STANDALONE
+#include "NuanceMac.h"
+#endif
 
 // The NUANCE_PERF reports below go to the frontend's log in the libretro core, and to stderr elsewhere
 static void PerfLog(const char* text)
@@ -298,7 +301,11 @@ void MediaInitMPE(const uint32 i)
   //Load the minibios code
   if(i == 0)
   {
+#ifdef NUANCE_MAC_STANDALONE
+    loadStatus = nuonEnv.mpe[i].LoadCoffFile(MacResourceFile("minibios.cof").c_str(),false);
+#else
     loadStatus = nuonEnv.mpe[i].LoadCoffFile("minibios.cof",false);
+#endif
 
     if(!loadStatus)
     {
@@ -318,7 +325,11 @@ void MediaInitMPE(const uint32 i)
   }
   else
   {
+#ifdef NUANCE_MAC_STANDALONE
+    loadStatus = nuonEnv.mpe[i].LoadCoffFile(MacResourceFile("minibiosX.cof").c_str(),false);
+#else
     loadStatus = nuonEnv.mpe[i].LoadCoffFile("minibiosX.cof",false);
+#endif
 
     if(!loadStatus)
     {

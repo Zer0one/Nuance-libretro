@@ -718,7 +718,12 @@ void VideoDebugState(char *out, size_t size)
 static void UploadChannelTexture(const GLuint pbo, const GLsizei width, const GLsizei height, const GLint bytesPerPixel,
                                  const GLenum externalFormat, const GLenum pixelType, const void * const pixels, const GLsizei srcStride)
 {
+#ifdef NUANCE_MAC_STANDALONE
+  // The Apple OpenGL 2.1 context of the macOS standalone app cannot map the pixel unpack buffer.
+  static bool bMapBufferRangeWorks = false;
+#else
   static bool bMapBufferRangeWorks = true;
+#endif
 
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

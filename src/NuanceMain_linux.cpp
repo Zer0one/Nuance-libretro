@@ -1,4 +1,4 @@
-// NuanceMain implementation for Linux
+// Standalone entry point for Linux and macOS
 #ifndef _WIN32
 
 #include "basetypes.h"
@@ -6,8 +6,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
-#include <GL/glew.h>
-#include <GL/gl.h>
+#include "gl_headers.h"
 #include <mutex>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -29,6 +28,12 @@
 #include "NuanceUI.h"
 #include "archive.h"
 #include "liveaudio.h"
+
+#ifdef NUANCE_MAC_STANDALONE
+#include <filesystem>
+#include "a64_emit.h"
+#include "NuanceMac.h"
+#endif
 
 NuonEnvironment nuonEnv;
 
@@ -84,9 +89,9 @@ bool OnDisplayPaint(WPARAM, LPARAM)
   else
     glClear(GL_COLOR_BUFFER_BIT);
 
-  // ImGui overlay (status panel etc.) draws on top of the game scene
-  // before the buffer is presented.
+#ifndef NUANCE_MAC_STANDALONE
   NuanceUI_Render();
+#endif
 
   SDL2_SwapWindow();
   return true;
@@ -169,6 +174,21 @@ bool Load(const char* file)
 
 int main(int argc, char* argv[])
 {
+#ifdef NUANCE_MAC_STANDALONE
+  // Resolve caller-relative paths before entering the per-user data directory.
+  std::string gamePath;
+  if (argc > 1) {
+    std::error_code error;
+    gamePath = std::filesystem::absolute(argv[1], error).string();
+    if (error) {
+      fprintf(stderr, "Could not resolve the game path: %s\n", error.message().c_str());
+      return 1;
+    }
+  }
+  if (!PrepareMacDataDirectory())
+    return 1;
+  nuonEnv.flashEEPROM.EnableMacPersistence();
+#endif
 #ifdef USE_ASMJIT
   extern bool asmjit_selftest();
   asmjit_selftest();
@@ -181,19 +201,41 @@ int main(int argc, char* argv[])
 
   nuonEnv.Init();
 
+#if defined(NUANCE_MAC_STANDALONE) && defined(USE_A64_JIT)
+  if (nuonEnv.compilerOptions.bArm64NativeCode) {
+    char result[256];
+    const bool passed = A64_JitSelfTest(result, sizeof(result));
+    fprintf(stderr, "Arm64 JIT self-test: %s\n", result);
+    if (!passed) {
+      nuonEnv.compilerOptions.bArm64NativeCode = false;
+      fprintf(stderr, "Using the interpreter.\n");
+    }
+  }
+#endif
+
   display.applyControllerState = ApplyControllerState;
   display.resizeHandler = OnDisplayResize;
   display.paintHandler = OnDisplayPaint;
   bVideoKeep4x3 = nuonEnv.bLockAspect4x3; // picture only; the window itself isn't locked here
 
-  display.Create();
+  if (!display.Create())
+    return 1;
 
   // Initialize OpenGL viewport
   OnDisplayResize(display.clientWidth, display.clientHeight);
 
   if (argc > 1) {
+#ifdef NUANCE_MAC_STANDALONE
+    if (!Load(gamePath.c_str())) {
+      display.CleanUp();
+      CleanupArchives();
+      return 1;
+    }
+    load4firsttime = false;
+#else
     if (Load(argv[1]))
       load4firsttime = false;
+#endif
   } else {
     printf("Usage: nuance <rom_file>\n");
     printf("  Supported formats: .run, .cd, .nuon, .cof, .iso, .img, .zip, .7z, .chd\n");

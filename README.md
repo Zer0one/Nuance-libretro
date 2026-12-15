@@ -1,6 +1,6 @@
 # Nuance 0.6.8
 
-A NUON (VM Labs) emulator for Windows and Linux, and for macOS as a libretro core.
+A NUON (VM Labs) emulator for Windows and Linux, and for macOS as a standalone app and a libretro core.
 
 Copyright 2002 - 2007 Mike Perry and 2020 - 2026 all the open source contributors (see separate license.txt)
 
@@ -68,9 +68,9 @@ automatically copied to the build directory by CMake.
 
 The fork integrates the [official Libretro master](https://git.libretro.com/libretro/NuanceResurrection) at `95e0e6c`.
 
-There is no standalone macOS app: the non-Windows standalone build needs X11/GLX.
-On macOS, Nuance runs as a libretro core inside RetroArch. Tested on Apple Silicon
-(macOS 27, RetroArch 1.22.2).
+On macOS, Nuance runs as a libretro core inside RetroArch or as a standalone app
+(see [Standalone app](#standalone-app-macos) below). The core was tested on Apple
+Silicon (macOS 27, RetroArch 1.22.2).
 
 ```bash
 git submodule update --init --recursive
@@ -185,6 +185,32 @@ enter a title in Movie information and press A to confirm. During DVD playback,
 press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can
 also use **Quick Menu → Disc Control → Eject Disc / Insert Disc** to operate
 the same tray during DVD playback.
+
+### Standalone app (macOS)
+
+The Apple Silicon standalone build requires CMake, the Xcode Command Line Tools,
+and SDL 2.24 or later (the SDL2 framework or SDL2 compatibility library):
+
+```sh
+git submodule update --init
+cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DBUILD_LIBRETRO=OFF
+cmake --build build-macos --parallel
+codesign --force --sign - build-macos/Nuance.app
+```
+
+Open `build-macos/Nuance.app` and choose **File → Open Game** (⌘O), or pass a
+game path to `build-macos/Nuance.app/Contents/MacOS/Nuance`. The default
+keyboard bindings use **A** for Start, **D** for the NUON A button, and the
+arrow keys for movement. **F1** toggles fullscreen.
+
+The app bundles the BIOS files and default settings. The flash EEPROM and
+optional `nuance.cfg` override live in `~/Library/Application Support/Nuance`.
+Set `NUANCE_DATA_DIR` when launching from a shell to use a separate data directory.
+
+The shared Arm64 JIT was backported from [jake74's macos-arm64 branch](https://github.com/jake74/NuanceResurrection/tree/796f1b5b26145613ae645b6e45805757eee6e142).
+It is enabled by default and falls back to the interpreter if its startup
+self-test fails. The macOS standalone app uses SDL and a macOS OpenGL context.
 
 ## Roadmap
 
