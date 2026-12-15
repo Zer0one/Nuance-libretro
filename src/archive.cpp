@@ -75,7 +75,6 @@ private:
   FILE* file;
 };
 
-#ifdef LIBRETRO
 class ChdDisc final : public DiscSource {
 public:
   ChdDisc(chd_file* input, const chd_header& header, bool cd)
@@ -151,7 +150,6 @@ bool DirectLayout(chd_file* file, const chd_header& header)
   }
   return tracks == 1;
 }
-#endif
 
 // Boot file names we look for (case-insensitive)
 // The in-archive directory prefix (NUON/, nuon/, Nuon/) is handled by callers
@@ -662,7 +660,6 @@ std::string MountAndFind(const char* archivePath)
 std::shared_ptr<DiscSource> DiscSource::open(const char* path)
 {
   if (!path || !*path) return {};
-#ifdef LIBRETRO
   if (IsChdPath(path)) {
     chd_file* file = nullptr;
     if (chd_open(path, CHD_OPEN_READ, nullptr, &file) != CHDERR_NONE) return {};
@@ -672,12 +669,10 @@ std::shared_ptr<DiscSource> DiscSource::open(const char* path)
     chd_close(file);
     return {};
   }
-#endif
   FILE* file = ISO_FOPEN(path, "rb");
   return file ? std::make_shared<FlatDisc>(file) : nullptr;
 }
 
-#ifdef LIBRETRO
 std::shared_ptr<DiscSource> DiscSource::openDvd(const char* path)
 {
   if (!path || !*path) return {};
@@ -706,7 +701,6 @@ std::shared_ptr<DiscSource> DiscSource::openDvd(const char* path)
     return {};
   return open(path);
 }
-#endif
 
 std::string ResolveGameFile(const char* inputPath)
 {
@@ -722,12 +716,10 @@ std::string ResolveGameFile(const char* inputPath)
     const std::string tempDir = MakeTempDir();
     if (tempDir.empty()) return std::string();
     g_tempPaths.push_back(tempDir);
-#ifdef LIBRETRO
     if (DiscSource::open(inputPath)) {
       fprintf(stderr, "Mounted CHD directly: %s\n", inputPath);
       return ExtractIsoBootAndArmDataReads(inputPath, tempDir);
     }
-#endif
     const std::string iso = ExtractChdToIso(inputPath, tempDir);
     if (iso.empty()) return std::string();
     g_tempPaths.push_back(iso);

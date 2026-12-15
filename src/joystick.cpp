@@ -8,9 +8,7 @@
 
 extern NuonEnvironment nuonEnv;
 ControllerData *controller;
-#ifdef LIBRETRO
 bool nuonGamepadConnected[NUON_GAMEPAD_PORTS] = {true, true};
-#endif
 uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
 // The controller is announced at start-up as newly plugged in, and a game that
 // looks (Tempest 3000) then stops at "your controller configuration has
@@ -22,14 +20,10 @@ bool nuonControllerAnnounceAtBoot = true;
 
 static bool GamepadConnected(uint32 slot)
 {
-#ifdef LIBRETRO
   for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port)
     if (slot == NuonGamepadSlot(port))
       return nuonGamepadConnected[port];
   return false;
-#else
-  return slot == 1;
-#endif
 }
 
 void ControllerInitialize(MPE &mpe)
@@ -57,14 +51,6 @@ void DeviceDetect(MPE &mpe)
     mpe.regs[0] = 0xFFFFFFFFU;
     return;
   }
-#ifndef LIBRETRO
-  if (slot != 1)
-  {
-    controller[slot] = {};
-    mpe.regs[0] = 0;
-    return;
-  }
-#endif
   if (!(SwapBytes(controller[slot].config) & CONTROLLER_CHANGED_BIT))
   {
     mpe.regs[0] = 0xFFFFFFFFU; // unchanged

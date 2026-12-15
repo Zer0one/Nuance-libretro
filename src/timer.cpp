@@ -86,7 +86,6 @@ static void restore_win_timer_resolution()
 
 //
 
-#ifdef LIBRETRO
 // The worker owns this clock during a requested field. The frontend can
 // change or restore it once the worker has handed the field back.
 static bool frameClock;
@@ -124,13 +123,10 @@ void AdvanceFrameClock(uint64 deltaUs)
 {
   clockBase += deltaUs;
 }
-#endif
 
 void InitializeTimingMethod(void)
 {
-#ifdef LIBRETRO
   clockBase = hostBase = 0;
-#endif
   set_lowest_possible_win_timer_resolution();
 
   const bool available = (QueryPerformanceFrequency((_LARGE_INTEGER *)&tickFrequency) != 0);
@@ -259,9 +255,7 @@ void TimeElapsed(MPE &mpe)
   const uint32 ptrUSecs = mpe.regs[1];
 
   uint64 useconds = useconds_since_start();
-#ifdef LIBRETRO
   useconds = GuestTimeUs(useconds);
-#endif
   const uint64 seconds = useconds / 1000000;
   const uint64 mseconds = (ptrUSecs == 0) ? (5 * (useconds / 5000)) : (useconds / 1000); // if ptrUSecs == 0, then this should actually be only in 5msec steps (as granularity of system timer 0 is 5msecs)
   useconds = useconds % 1000000; // returns number of microseconds elapsed within the second
@@ -288,7 +282,6 @@ void TimerInit(const uint32 whichTimer, const uint32 rate)
   nuonEnv.timer_rate[whichTimer] = rate;
 }
 
-#ifdef LIBRETRO
 // System timer 2 raises interrupt 16 independently of the video field timer.
 
 void SetSystemTimer2Period(uint32 periodUs)
@@ -307,21 +300,18 @@ void PollSystemTimer2(uint64 nowUs)
   systemTimer2DeadlineUs = nowUs + systemTimer2PeriodUs - elapsed % systemTimer2PeriodUs;
   nuonEnv.ScheduleInterrupt(INT_SYSTIMER2);
 }
-#endif
 
 void TimerInit(MPE &mpe)
 {
   const int32 whichTimer = mpe.regs[0];
   const int32 rate = mpe.regs[1];
 
-#ifdef LIBRETRO
   if (whichTimer == 2)
   {
     SetSystemTimer2Period(rate > 0 ? static_cast<uint32>(rate) : 0);
     mpe.regs[0] = 1;
     return;
   }
-#endif
   // The video field timer is configured separately by InitBios.
 
   if(whichTimer != 1) // as timer0 is reserved for BIOS and running at 200Hz according to BIOS doc, and vidtimer (=2) at refresh rate

@@ -87,7 +87,7 @@ Status of these, 2026-11-15 (fork commit after `90dcce4`):
   fragment shader. Checked from a start-up value; the live change has not
   been exercised from a frontend yet.
 - **Frame cap:** done. Core option `nuance_max_fps` (`config file`,
-  `unlimited`, `30`, `20`, `15`).
+  `unlimited`, `30`, `24`, `20`, `15`).
 - **Saves:** done for the emulated flash memory. One file per game,
   `<game>.nuonsave`, in the frontend's save directory, written within five
   seconds of a change and on unload. **Open question:** Tempest 3000 wrote

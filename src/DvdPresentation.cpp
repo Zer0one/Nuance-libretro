@@ -1,4 +1,5 @@
 #include "DvdPresentation.h"
+#include "EngineLog.h"
 #include "LibretroStateIO.h"
 
 #include "NuonEnvironment.h"
@@ -27,7 +28,6 @@ extern "C" {
 
 extern NuonEnvironment nuonEnv;
 extern std::string g_ISOPath;
-void libretro_log_info(const char* text);
 
 namespace DvdPresentation {
 namespace {
@@ -407,11 +407,11 @@ bool StartDiscCell(uint64_t base, uint32_t first, uint32_t last)
         return false;
     auto candidate = std::make_unique<Playback>();
     if (!candidate->Open(base + first, base + last + 1)) {
-        libretro_log_info("DVD presentation: could not open the requested cell");
+        EngineLog("DVD presentation: could not open the requested cell");
         return false;
     }
     playback = std::move(candidate);
-    libretro_log_info("DVD presentation: started MPEG video and audio");
+    EngineLog("DVD presentation: started MPEG video and audio");
     return true;
 }
 
@@ -444,7 +444,7 @@ void Advance()
         playback->steps.push_back({field, 0});
     if (!playback->Advance(field)) {
         playback.reset();
-        libretro_log_info("DVD presentation: reached the end of the cell");
+        EngineLog("DVD presentation: reached the end of the cell");
     }
 }
 

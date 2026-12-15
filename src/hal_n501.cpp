@@ -407,9 +407,7 @@ constexpr int32 DISC_DVD_DUAL_LAYER = 1;
 int32 HAL_DetectedDiscType()
 {
   if(PlayerROM_Disc().empty()) return DISC_NONE;
-#ifdef LIBRETRO
   if (auto cd = PlayerROM_Cd()) return cd->IsVideo() ? 3 : 2;
-#endif
   return PlayerROM_DualLayer() ? DISC_DVD_DUAL_LAYER : DISC_DVD;
 }
 
@@ -488,7 +486,6 @@ int32 HAL_SIGetSettingLength(const uint32 sis, uint32& length)
   return 0;
 }
 
-#ifdef LIBRETRO
 bool n501PalProfile = false;
 static constexpr uint32 TvSystem = 28, SupportedMaterial = 30, SupportedSystem = 31;
 
@@ -507,7 +504,6 @@ static void WritePlayerSetting(uint32 sis, uint8 *dst)
     dst[1] = sis == N501DvdRegionSetting ? uint8(n501DvdRegionMask) : 3; // NTSC and PAL
   }
 }
-#endif
 
 int32 HAL_SIGetSetting(const uint32 sis, uint8* const dst, const uint32 length)
 {
@@ -516,12 +512,10 @@ int32 HAL_SIGetSetting(const uint32 sis, uint8* const dst, const uint32 length)
   const Setting& s = settingLayout[sis];
   if(length < s.length)
     return 91; // the buffer is too small
-#ifdef LIBRETRO
   if (N501OverridesSetting(sis)) {
     WritePlayerSetting(sis, dst);
     return 0;
   }
-#endif
   memcpy(dst, &settings[s.offset], s.length);
   return 0;
 }
@@ -606,7 +600,6 @@ uint32 ReadBE32(const uint8* const p)
 }
 } // namespace
 
-#ifdef LIBRETRO
 uint16 n501DvdRegionMask = 0;
 
 void HAL_ApplyPlayerSetting(uint32 setting)
@@ -622,7 +615,6 @@ void HAL_ApplyPlayerSetting(uint32 setting)
     WritePlayerSetting(setting, &nuonEnv.systemBusDRAM[address - SYSTEM_BUS_BASE + settingLayout[setting].offset]);
   }
 }
-#endif
 
 void HAL_InstallROMEntries(MPE& mpe)
 {
@@ -694,7 +686,6 @@ bool HAL_Call(MPE& mpe, const uint32 offset)
       //detection done, drive ready
       break;
     case HAL_DRIVECONTROL:
-#ifdef LIBRETRO
       if (auto cd = PlayerROM_Cd()) {
         if (mpe.regs[0] == 3) cd->RewindToc();
         if (mpe.regs[0] == 5) {
@@ -707,7 +698,6 @@ bool HAL_Call(MPE& mpe, const uint32 offset)
         }
         break;
       }
-#endif
       if(mpe.regs[0] == DRIVE_CONTROL_SUBCODE)
         memset(Guest(mpe, mpe.regs[1]), 0xFF, DRIVE_SUBCODE_SIZE);
       break;

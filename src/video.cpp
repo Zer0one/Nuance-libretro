@@ -14,9 +14,7 @@
 #include "pe_loader.h"
 #include "NuonMemoryMap.h"
 #include "ShaderProgram.h"
-#ifdef LIBRETRO
-void libretro_log_info(const char* text); // libretro.cpp
-#endif
+#include "EngineLog.h"
 #include "video.h"
 #include "AriesDisplayDma.h"
 #ifdef LIBRETRO
@@ -140,7 +138,7 @@ static void GetVideoViewport(const int winwidth, const int winheight, int &x, in
 }
 
 static bool videoCoreProfile = false;
-#if defined(LIBRETRO) && !defined(NUANCE_GLES)
+#if !defined(NUANCE_GLES)
 static GLuint videoVertexArray = 0;
 static GLuint videoVertexBuffer = 0;
 
@@ -226,11 +224,9 @@ void UpdateTextureStates()
     }
     if(!bShadersInstalled)
       shaderProgram.Uninitalize();
-#ifdef LIBRETRO
     // Once a context: a picture that never shows is often a program that
     // never linked, and the compile or link error is logged just before this.
-    libretro_log_info(bShadersInstalled ? "video shaders installed" : "video shaders could NOT be installed - nothing will be drawn");
-#endif
+    EngineLog(bShadersInstalled ? "video shaders installed" : "video shaders could NOT be installed - nothing will be drawn");
   }
 
   // Only push uniforms if a valid program is bound. If shader install failed
@@ -526,7 +522,7 @@ void InitTextures()
   glGenTextures(1,&videoTexInfo.borderTexName);
   glGenTextures(1,&videoTexInfo.LUTTexName);
   glGenTextures(1,&videoTexInfo.transparencyTexName);
-#if defined(LIBRETRO) && !defined(NUANCE_GLES)
+#if !defined(NUANCE_GLES)
   if (videoCoreProfile)
   {
     glGenVertexArrays(1, &videoVertexArray);
@@ -595,7 +591,7 @@ void VideoInvalidateGLState()
   // leave the shader sampling all-zero) by resetting the cached pixel types.
   bMainTexturePixType = -1;
   bOverlayTexturePixType = -1;
-#if defined(LIBRETRO) && !defined(NUANCE_GLES)
+#if !defined(NUANCE_GLES)
   videoVertexArray = 0;
   videoVertexBuffer = 0;
 #endif
@@ -647,7 +643,7 @@ static void DrawChannelQuadWithAttributes(const uint32 activeChannels)
 
   const GLint locations[] = { locPos, locTc0, locTc1, locTc2 };
   const float *const coordinates[] = { positions, mainTC, osdTC, videoTexInfo.windowTexCoords };
-#if defined(LIBRETRO) && !defined(NUANCE_GLES)
+#if !defined(NUANCE_GLES)
   if (videoCoreProfile)
   {
     // A core-profile context requires a bound VAO and vertex buffer.
@@ -678,7 +674,7 @@ static void DrawChannelQuadWithAttributes(const uint32 activeChannels)
     if (location >= 0)
       glDisableVertexAttribArray(location);
   }
-#if defined(LIBRETRO) && !defined(NUANCE_GLES)
+#if !defined(NUANCE_GLES)
   if (videoCoreProfile)
   {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -687,7 +683,6 @@ static void DrawChannelQuadWithAttributes(const uint32 activeChannels)
 #endif
 }
 
-#ifdef LIBRETRO
 // For the core's log: whether there is a picture to show, and whether the
 // Nuon's main channel holds anything but zeros (issue #79, a black screen)
 void VideoDebugState(char *out, size_t size)
@@ -707,7 +702,6 @@ void VideoDebugState(char *out, size_t size)
     (int)bCanDisplayVideo, (int)bShadersInstalled, (int)bMainChannelActive, (unsigned)w, (unsigned)h, (unsigned)pixType,
     (unsigned)nonzero, (unsigned)sampled, (int)bOverlayChannelActive);
 }
-#endif
 
 // Streams one channel's pixels into the currently bound texture. The fast path
 // goes through a pixel unpack buffer mapped with glMapBufferRange, which is
@@ -769,7 +763,6 @@ static uint32 MpegVideoPixel(const VidChannel& channel, uint32 x, uint32 y)
        | (uint32(ram[(chroma+1) & MAIN_BUS_VALID_MEMORY_MASK]) << 16) | 0xff000000u;
 }
 
-#ifdef LIBRETRO
 namespace {
 // NUON uses studio-range YCrCb. Apply the same range clamp as the GL shader
 // before the BT.601 matrix, with coefficients rounded to 8-bit fixed point.
@@ -875,6 +868,8 @@ void DrawSoftwareChannel(uint32 *framebuffer, const VidChannel &channel)
 }
 } // namespace
 
+#ifdef LIBRETRO
+// For the libretro timing HUD.
 // Only expose a frame boundary where the progressive main channel owns a full,
 // directly addressable colour buffer. Palette, overlay, MPEG and alternating
 // field updates can change the output without submitting a whole game frame.
@@ -895,6 +890,7 @@ TimingHud::BufferedPicture BufferedGamePicture()
   if (offset > MAIN_BUS_SIZE - bytes) return {};
   return {nuonEnv.mainBusDRAM + offset, bytes, c.src_width, c.src_height};
 }
+#endif
 
 static void ComposeAriesBackground(uint32 *frame)
 {
@@ -922,7 +918,6 @@ void RenderSoftwareVideo(uint32 *framebuffer)
   if (bOverlayChannelActive)
     DrawSoftwareChannel<true>(framebuffer, structOverlayChannel);
 }
-#endif
 
 static void RenderFrame(const int winwidth, const int winheight, const uint8 *dvdPixels)
 {
@@ -1424,7 +1419,6 @@ render_main_buffer:
   if(bUseSeparateThread) gfx_lock.unlock();
 }
 
-#ifdef LIBRETRO
 static void RenderComposedVideo(int width, int height, const uint8 *pixels, bool playerOSD)
 {
   if (!pixels)
@@ -1459,18 +1453,15 @@ static void RenderComposedVideo(int width, int height, const uint8 *pixels, bool
   bMainTexturePixType = -1;
 }
 
-#endif
 
 void RenderVideo(int width, int height)
 {
-#ifdef LIBRETRO
   if (bCanDisplayVideo && (AriesSubPictureVisible() ||
       (nuonEnv.executePlayerFlash && bMainChannelActive && playerChromaBase))) {
     ComposeAriesBackground(mainChannelBuffer);
     RenderComposedVideo(width, height, reinterpret_cast<const uint8 *>(mainChannelBuffer), true);
     return;
   }
-#endif
   RenderFrame(width, height, nullptr);
 }
 
@@ -1620,11 +1611,7 @@ void VidLogUnsupportedDisplay(const char* const channel, const uint32 mode, cons
   char text[256];
   snprintf(text, sizeof(text), "Aries display: unsupported %s channel: mode %u, base %08X, chroma %08X, layout %06X, fetch %06X, lines %06X, columns %06X, phase %06X, step %06X",
     channel, mode, dma.base, dma.chroma, dma.layout, dma.fetch, dma.lines, dma.columns, dma.phase, dma.step);
-#ifdef LIBRETRO
-  libretro_log_info(text);
-#else
-  fprintf(stderr, "%s\n", text);
-#endif
+  EngineLog(text);
 }
 
 bool VidShowDisplayChannel(const uint32 mode, const AriesDisplayDma& dma, const AriesDisplayWindow& window, const uint32 originX, const uint32 originY)
@@ -2150,7 +2137,7 @@ unsigned perfVidSyncFields = 0; // fields the game asked to wait for, summed
 static uint32 scheduleFps = 0;
 static double frameLimitDue = 0.0;
 
-#ifdef LIBRETRO
+
 void CaptureVideoState(LibretroVideoState &s)
 {
   s.display = structMainDisplay;
@@ -2195,6 +2182,7 @@ void RestoreVideoState(const LibretroVideoState &s)
   videoTexInfo.bUpdateDisplayList = videoTexInfo.bUpdateTextureStates = true;
 }
 
+
 void SetVideoFrameRateLimit(uint32 fps)
 {
   if (fps != nuonEnv.maxGameFps)
@@ -2203,7 +2191,6 @@ void SetVideoFrameRateLimit(uint32 fps)
     frameLimitDue = 0.0;
   }
 }
-#endif
 
 void VidSync(MPE& mpe) // should wait (as seen by the app) for mpe.regs[0] fields (= mpe.regs[0] * 1/60 or 1/50 second), if 0 or -1 just return internal field counter, -2 is internal only
 {
@@ -2214,12 +2201,7 @@ void VidSync(MPE& mpe) // should wait (as seen by the app) for mpe.regs[0] field
     perfVidSyncFields += requestedFields;
   uint32 fieldCounter = SwapBytes(*((uint32*)&nuonEnv.systemBusDRAM[VIDEO_FIELD_COUNTER_ADDRESS & SYSTEM_BUS_VALID_MEMORY_MASK]));
 
-#ifdef LIBRETRO
-  // Delay only the frame-boundary query in the recognized Tempest 3000 boot.
-  const bool frameLimitQuery = requestedFields == -1 && mpe.rz == 0x80015942U;
-#else
   const bool frameLimitQuery = requestedFields != -2;
-#endif
 
   if (requestedFields > 0)
   {
@@ -2441,7 +2423,6 @@ void VidSetCLUTRange(MPE &mpe)
   mpe.regs[0] = (count == numColors) ? 1 : 0;
 }
 
-#ifdef LIBRETRO
 void SetPresentationPalette(const void *colors, uint32 count)
 {
   memcpy(vdgCLUT, colors, count * sizeof(vdgCLUT[0]));
@@ -2484,7 +2465,6 @@ void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width
   bCanDisplayVideo = true;
   ShowPresentationOverlay(overlay || bOverlayChannelActive);
 }
-#endif
 // For a frontend that loads one game after another in the same process: the
 // display goes back to how it is before a game has set anything up. Without
 // this the new game's first frames were drawn with the last game's video
@@ -2504,7 +2484,7 @@ void VideoReset()
 void VideoCleanup()
 {
   if(bUseSeparateThread) gfx_lock.lock();
-#if defined(LIBRETRO) && !defined(NUANCE_GLES)
+#if !defined(NUANCE_GLES)
   if (videoCoreProfile)
   {
     if (bTexturesInitialized)

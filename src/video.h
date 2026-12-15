@@ -82,32 +82,18 @@ struct VidChannel
 #define VIDEO_MODE_NTSC	(1)
 #define VIDEO_MODE_PAL (2)
 
-#if defined(LIBRETRO)
+// A PAL disc in the Samsung player switches the machine to PAL at run time.
 extern bool n501PalProfile;
 #define VIDEO_MODE ((n501PalProfile || NUON_VIDEO_SYSTEM == 0) ? VIDEO_MODE_PAL : VIDEO_MODE_NTSC)
 #define VIDEO_HZ (VIDEO_MODE == VIDEO_MODE_PAL ? 50u : 60u)
 #define VIDEO_HEIGHT (VIDEO_MODE == VIDEO_MODE_PAL ? VIDEO_HEIGHT_PAL : VIDEO_HEIGHT_NTSC)
-#elif NUON_VIDEO_SYSTEM == 0
-#define VIDEO_MODE VIDEO_MODE_PAL
-#define VIDEO_HZ 50
-#define VIDEO_HEIGHT VIDEO_HEIGHT_PAL
-#else
-#define VIDEO_MODE VIDEO_MODE_NTSC
-#define VIDEO_HZ 60
-#define VIDEO_HEIGHT VIDEO_HEIGHT_NTSC
-#endif
 
 #define ALLOCATED_TEXTURE_WIDTH VIDEO_WIDTH
-#ifdef LIBRETRO
 #define ALLOCATED_TEXTURE_HEIGHT VIDEO_HEIGHT_PAL
-#else
-#define ALLOCATED_TEXTURE_HEIGHT VIDEO_HEIGHT
-#endif
 
 void VidConfig(MPE &mpe);
 void VidQueryConfig(MPE &mpe);
 void VidSync(MPE& mpe);
-#ifdef LIBRETRO
 struct LibretroVideoState {
   VidDisplay display;
   VidChannel main, overlay;
@@ -124,7 +110,6 @@ struct LibretroVideoState {
 void CaptureVideoState(LibretroVideoState &state);
 void RestoreVideoState(const LibretroVideoState &state);
 void SetVideoFrameRateLimit(uint32 fps);
-#endif
 void VidSetup(MPE &mpe);
 void VidChangeScroll(MPE &mpe);
 void VidChangeBase(MPE &mpe);
@@ -164,7 +149,6 @@ void InitializeColorSpaceTables();
 void RenderVideo(int width, int height);
 // When set, RenderVideo keeps the picture at 4:3, centred, with black bars in a window or screen of any other shape
 extern bool bVideoKeep4x3;
-#ifdef LIBRETRO
 bool AriesSubPictureVisible();
 void PaintAriesSubPicture(uint32 *frame);
 void RenderSoftwareVideo(uint32 *framebuffer);
@@ -176,15 +160,12 @@ void RenderSoftwareDvdVideo(uint32 *framebuffer, const uint8 *pixels, bool playe
 void VideoSetCoreProfile(bool enabled);
 #endif
 void VideoDebugState(char *out, size_t size);
-#endif
 void VideoReinstallShaders();
-#ifdef LIBRETRO
 void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height, uint32 chromaBase = 0,
                            int left = 0, int top = 0, uint32 destWidth = VIDEO_WIDTH, uint32 destHeight = VIDEO_HEIGHT);
 void ShowPresentationMain(bool visible);
 void ShowPresentationOverlay(bool visible);
 void SetPresentationPalette(const void *colors, uint32 count);
-#endif
 void VideoReset();
 void VideoCleanup();
 void IncrementVideoFieldCounter();

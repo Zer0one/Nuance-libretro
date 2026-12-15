@@ -23,14 +23,12 @@ const char* HAL_EntryName(const uint32 offset);
 bool HAL_Call(MPE& mpe, const uint32 offset);
 // Emulator reset: settings back to the NVRAM contents
 void HAL_Reset();
-#ifdef LIBRETRO
 extern uint16 n501DvdRegionMask;
 constexpr uint32 N501GetSettingAddress = 0x8076fdf0; // NIC11 XAA v1.2 HAL
 constexpr uint32 N501DvdRegionSetting = 24; // VM Labs kRegionCode
 extern bool n501PalProfile;
 bool N501OverridesSetting(uint32 setting);
 void HAL_ApplyPlayerSetting(uint32 setting);
-#endif
 // Loads the HAL of the player firmware ROM and points the entries the model leaves to it at its
 // code: IRGETEXTCONTROLEVENT and IRGENERATEEXTCONTROLEVENT, which turn the remote's keys into the
 // control events of VM Labs' DVD navigator (the program of a NUON enhanced movie). They call the

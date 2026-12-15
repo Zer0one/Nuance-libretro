@@ -7,7 +7,6 @@
 
 class MPE;
 
-#ifdef LIBRETRO
 #include <memory>
 class StateIO;
 class PreparedGuestFiles;
@@ -16,7 +15,6 @@ bool HasOpenGuestFiles();
 bool WriteGuestFiles(StateIO &io);
 GuestFiles PrepareGuestFiles(StateIO &io);
 void InstallGuestFiles(GuestFiles files);
-#endif
 void FileOpen(MPE &mpe);
 void FileClose(MPE &mpe);
 void FileRead(MPE &mpe);

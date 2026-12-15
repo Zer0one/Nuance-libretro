@@ -35,13 +35,11 @@ public:
     allocatedBlockVector.clear();
   }
 
-#ifdef LIBRETRO
   void SwapState(MemoryManager &other) noexcept {
     freeBlockVector.swap(other.freeBlockVector);
     allocatedBlockVector.swap(other.allocatedBlockVector);
   }
   void TransferState(class StateIO &io, uint32 base, uint32 bytes);
-#endif
 private:
   uint32 AlignAddress(const uint32 address, const uint32 alignment)
   {

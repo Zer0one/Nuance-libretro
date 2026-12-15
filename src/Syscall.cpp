@@ -7,10 +7,8 @@ extern uint32 media_mpe;
 extern uint32 media_mpe_allocated;
 
 static uint32 WaitForInterruptList[4] = {0,0,0,0};
-#ifdef LIBRETRO
 uint32 GetInterruptWaitMask(uint32 mpe) { return WaitForInterruptList[mpe]; }
 void RestoreInterruptWaitMask(uint32 mpe, uint32 mask) { WaitForInterruptList[mpe] = mask; }
-#endif
 
 void Syscall_InterruptTriggered(MPE &mpe)
 {

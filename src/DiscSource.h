@@ -25,10 +25,8 @@ public:
         return true;
     }
     static std::shared_ptr<DiscSource> open(const char* path);
-#ifdef LIBRETRO
     // Open the player medium without extracting or launching a NUON program.
     static std::shared_ptr<DiscSource> openDvd(const char* path);
-#endif
 #ifdef NUANCE_DVD_CSS
 private:
     class DvdVideoReader;

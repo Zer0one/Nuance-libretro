@@ -44,9 +44,7 @@ bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet
 // destination MPE as communication bus packets, at a limited rate, whenever its receive buffer
 // is free.
 void PE_Pump();
-#ifdef LIBRETRO
 uint64 PlayerSchedulerCycle();
-#endif
 // Before a frame is drawn (the MPEs stopped): the main channel shows the frame the PE displays now.
 // Once per field is not enough: MPE2 decodes into the frame displayed before, so a frame drawn
 // after the PE moved on but before the next field's update would show a picture being decoded.

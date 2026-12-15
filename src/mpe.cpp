@@ -24,9 +24,7 @@
 #include "mpe.h"
 #include "NativeCodeCache.h"
 #include "NuonEnvironment.h"
-#ifdef LIBRETRO
 #include "hal_n501.h"
-#endif
 #include "NuonMemoryMap.h"
 #include "OverlayManager.h"
 #include "PresentationEngine.h"
@@ -785,7 +783,6 @@ void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8
   numNonCompilablePackets = 0;
   assert(index < 4);
   mpeIndex = index;
-#ifdef LIBRETRO
   // Cold boot (including a new program selected from a disc menu). Reset()
   // also serves guest hardware resets and preserves these register values.
   memset(reg_union, 0, sizeof(reg_union));
@@ -794,7 +791,6 @@ void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8
   xybase = uvbase = linpixctl = clutbase = dabreak = 0;
   odmacptr = mdmacptr = comminfo = dcachectl = icachectl = 0;
   bInterpretedBranchTaken = nuances_use_tempreg_union = false;
-#endif
   InitMPELocalMemory();
   //nativeCodeCache = new NativeCodeCache(5U*1024U*1024U/*, numTLBEntries[mpeIndex]*/);
   instructionCache = new InstructionCache(numCacheEntries[mpeIndex]);
@@ -1991,11 +1987,9 @@ bool MPE::FetchDecodeExecute()
       }
     }
 
-#ifdef LIBRETRO
     if (pcexec == N501GetSettingAddress && nuonEnv.executePlayerFlash &&
         N501OverridesSetting(regs[0]))
       HAL_ApplyPlayerSetting(regs[0]);
-#endif
     uint32 pcexecLookupValue = pcexec;
 
     /* Now check to see if the MPE is executing out of local MPE memory.  If it is, then check to see if the MPE is executing */

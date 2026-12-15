@@ -300,7 +300,6 @@ void BduWrite(uint32 reg, uint32 value)
   BduService();
 }
 
-#ifdef LIBRETRO
 #include "LibretroStateIO.h"
 
 void TransferBduState(StateIO &io, bool apply)
@@ -331,4 +330,3 @@ void TransferBduState(StateIO &io, bool apply)
     shifter = shift; decoder = dec; output = out; matrices = quant; errors = err;
   }
 }
-#endif

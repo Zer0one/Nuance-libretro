@@ -282,10 +282,8 @@ public:
   // build consumes the same ring from its miniaudio callback.
   uint32 DrainAudioRing(int16_t* dst, uint32 maxFrames);
 
-#ifdef LIBRETRO
   bool CaptureAudioState(struct LibretroAudioState &state);
   bool RestoreAudioState(const struct LibretroAudioState &state);
-#endif
 
   bool IsAudioHalfInterruptEnabled() const
   {
@@ -316,11 +314,9 @@ public:
   // audio_sync then throttles the whole frontend); smaller ones underrun.
   uint32 AudioTransferBytes() const
   {
-#ifdef LIBRETRO
     // libSYNTH advances the stereo DMA pointer by 32 bytes per sample IRQ.
     if (audioRingPeriodBytes && IsAudioSampleInterruptEnabled())
       return 32;
-#endif
     return audioRingPeriodBytes;
   }
 
@@ -450,6 +446,7 @@ public:
   CompilerOptions compilerOptions;
 
   uint32 maxGameFps = 0; // [MaxFrameRate]: the most frames a second a game may draw, 0 = no limit (see VidSync)
+
   uint32 MPE3wait_fieldCounter; // tells how many vsyncs the MPE3 emulation is stalled due to a VidSync call
   int32 timer_rate[4]; // sysTimer0, sysTimer1, vidTimer and sysTimer2
 

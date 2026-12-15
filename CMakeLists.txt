@@ -168,6 +168,7 @@ endif()
 
 # Main executable sources
 set(NUANCE_SOURCES
+    src/AriesBoard.cpp
     src/archive.cpp
     src/audio.cpp
     src/liveaudio.cpp
@@ -186,6 +187,7 @@ set(NUANCE_SOURCES
     src/DecodeMEM.cpp
     src/DecodeMUL.cpp
     src/DecodeRCU.cpp
+    src/DiscBios.cpp
     src/dma.cpp
     src/EmitALU.cpp
     src/EmitECU.cpp
@@ -199,6 +201,7 @@ set(NUANCE_SOURCES
     src/ExecuteMisc.cpp
     src/ExecuteMUL.cpp
     src/ExecuteRCU.cpp
+    src/EngineLog.cpp
     src/file.cpp
     src/FlashEEPROM.cpp
     $<IF:$<PLATFORM_ID:Windows>,src/GLWindow.cpp,$<IF:$<BOOL:${NUANCE_MAC_STANDALONE}>,src/GLWindow_macos.cpp,src/GLWindow_x11.cpp>>
@@ -206,6 +209,9 @@ set(NUANCE_SOURCES
     $<IF:$<PLATFORM_ID:Windows>,src/InputManager.cpp,src/InputManager_x11.cpp>
     src/InstructionCache.cpp
     src/joystick.cpp
+    src/LibretroMachineState.cpp
+    src/LibretroSlot.cpp
+    src/MachineScheduler.cpp
     src/media.cpp
     src/memory.cpp
     src/MemoryManager.cpp
@@ -254,6 +260,37 @@ set(NUANCE_SOURCES
     $<$<BOOL:${NUANCE_ARM64_JIT}>:src/a64_difftest.cpp>
 )
 
+# Optional DVD support, for every target. Both are OFF by default, so the
+# official Windows and Linux builds need no new dependency.
+option(NUANCE_DVD_CSS "Read CSS-protected DVD-Video packs through VideoLAN libdvdread" OFF)
+option(NUANCE_DVD_PLAYBACK "Enable DVD MPEG playback through FFmpeg" OFF)
+if(NUANCE_DVD_CSS)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(DVDREAD REQUIRED IMPORTED_TARGET dvdread>=6.1)
+endif()
+if(NUANCE_DVD_PLAYBACK)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(NUANCE_DVD REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
+    if(APPLE AND NUANCE_DVD_LDFLAGS_OTHER)
+        # Keep each framework paired with its name during CMake option deduplication.
+        string(REGEX REPLACE "(^|;)-framework;([^;]+)" "\\1SHELL:-framework \\2"
+            dvd_link_options "${NUANCE_DVD_LDFLAGS_OTHER}")
+        set_property(TARGET PkgConfig::NUANCE_DVD PROPERTY INTERFACE_LINK_OPTIONS "${dvd_link_options}")
+    endif()
+endif()
+function(nuance_add_dvd_support target)
+    if(NUANCE_DVD_CSS)
+        target_sources(${target} PRIVATE src/DvdVideoReader.cpp)
+        target_compile_definitions(${target} PRIVATE NUANCE_DVD_CSS)
+        target_link_libraries(${target} PRIVATE PkgConfig::DVDREAD)
+    endif()
+    if(NUANCE_DVD_PLAYBACK)
+        target_sources(${target} PRIVATE src/DvdPresentation.cpp)
+        target_compile_definitions(${target} PRIVATE NUANCE_DVD_PLAYBACK)
+        target_link_libraries(${target} PRIVATE PkgConfig::NUANCE_DVD)
+    endif()
+endfunction()
+
 if(BUILD_LIBRETRO)
     # Libretro core - shared library
     # Remove standalone-specific files for libretro build. archive.cpp is kept:
@@ -262,35 +299,13 @@ if(BUILD_LIBRETRO)
     # so libchdr + miniz are linked in below for the libretro build too.
     # The Libretro panel uses the renderer backend only.
     list(FILTER NUANCE_SOURCES EXCLUDE REGEX "NuanceMain|GLWindow|InputManager|NuanceUI|imgui_impl")
-    add_library(nuance_libretro SHARED ${NUANCE_SOURCES} src/libretro.cpp src/AriesBoard.cpp src/MachineScheduler.cpp src/TimingHud.cpp src/TimingHudPanel.cpp src/SamsungFrontPanel.cpp src/DiscBios.cpp src/LibretroMachineState.cpp src/LibretroSlot.cpp)
+    add_library(nuance_libretro SHARED ${NUANCE_SOURCES} src/libretro.cpp src/TimingHud.cpp src/TimingHudPanel.cpp src/SamsungFrontPanel.cpp)
     set_target_properties(nuance_libretro PROPERTIES PREFIX "" OUTPUT_NAME "nuance_libretro")
     if(NOT NUANCE_GLES)
         target_sources(imgui_static PRIVATE external/imgui/backends/imgui_impl_opengl2.cpp)
     endif()
     target_link_libraries(nuance_libretro PRIVATE imgui_static ${CMAKE_DL_LIBS})
     target_compile_definitions(nuance_libretro PRIVATE LIBRETRO)
-    option(NUANCE_DVD_CSS "Read CSS-protected DVD-Video packs through VideoLAN libdvdread" OFF)
-    if(NUANCE_DVD_CSS)
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(DVDREAD REQUIRED IMPORTED_TARGET dvdread>=6.1)
-        target_sources(nuance_libretro PRIVATE src/DvdVideoReader.cpp)
-        target_compile_definitions(nuance_libretro PRIVATE NUANCE_DVD_CSS)
-        target_link_libraries(nuance_libretro PRIVATE PkgConfig::DVDREAD)
-    endif()
-    option(NUANCE_DVD_PLAYBACK "Enable DVD MPEG playback through FFmpeg" OFF)
-    if(NUANCE_DVD_PLAYBACK)
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(NUANCE_DVD REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
-        if(APPLE AND NUANCE_DVD_LDFLAGS_OTHER)
-            # Keep each framework paired with its name during CMake option deduplication.
-            string(REGEX REPLACE "(^|;)-framework;([^;]+)" "\\1SHELL:-framework \\2"
-                dvd_link_options "${NUANCE_DVD_LDFLAGS_OTHER}")
-            set_property(TARGET PkgConfig::NUANCE_DVD PROPERTY INTERFACE_LINK_OPTIONS "${dvd_link_options}")
-        endif()
-        target_sources(nuance_libretro PRIVATE src/DvdPresentation.cpp)
-        target_compile_definitions(nuance_libretro PRIVATE NUANCE_DVD_PLAYBACK)
-        target_link_libraries(nuance_libretro PRIVATE PkgConfig::NUANCE_DVD)
-    endif()
     set(NUANCE_TARGET nuance_libretro)
 else()
  if(NUANCE_MAC_STANDALONE)
@@ -309,6 +324,7 @@ else()
  endif()
     set(NUANCE_TARGET nuance)
 endif()
+nuance_add_dvd_support(${NUANCE_TARGET})
 
 # The GLSL shaders are embedded into the binary via src/embedded_shaders.h,
 # which #includes the real .vs/.fs files as C++ raw strings (they carry their
@@ -538,6 +554,7 @@ if(NUANCE_BUILD_CLI AND NOT WIN32 AND NOT NUANCE_GLES)
         endif()
     endforeach()
     target_include_directories(nuance-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/compat)
+    nuance_add_dvd_support(nuance-cli)
     target_compile_definitions(nuance-cli PRIVATE LIBRETRO)
 
     target_link_libraries(nuance-cli PRIVATE

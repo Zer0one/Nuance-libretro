@@ -1,7 +1,6 @@
 #include "basetypes.h"
-#ifdef LIBRETRO
 #include "DiscBios.h"
-#endif
+#include "EngineLog.h"
 #ifdef ENABLE_EMULATION_MESSAGEBOXES
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -236,13 +235,11 @@ void AssemblyBiosHandler(MPE &mpe)
 //application and no comm receive handler is installed: restore the state the BIOS starts with.
 //(_PlayClip in libmovie calls this, then allocates its MPEs and installs its handlers again;
 //installing a handler that is still listed would remove it instead.)
-#ifdef LIBRETRO
 static void DispatchLoadGame(MPE &mpe)
 {
   if (PlayerROM_IsPlayerRunning()) PlayerROM_LoadGame(mpe);
   else DiscBios::LoadGame(mpe);
 }
-#endif
 #ifdef NUANCE_DVD_PLAYBACK
 static void ResumeDvdPresentation(MPE &mpe);
 #endif
@@ -412,8 +409,7 @@ static void ResumeDvdPresentation(MPE &mpe)
 
   if(DvdPresentation::IsPlaying())
   {
-    extern void libretro_log_info(const char *);
-    libretro_log_info("DVD presentation: game ended playback before the end of the cell");
+    EngineLog("DVD presentation: game ended playback before the end of the cell");
     DvdPresentation::Stop();
   }
 
@@ -435,7 +431,7 @@ static void ResumeDvdPresentation(MPE &mpe)
 
 void BiosExit(MPE &mpe)
 {
-#if defined(LIBRETRO) && defined(NUANCE_DVD_PLAYBACK)
+#if defined(NUANCE_DVD_PLAYBACK)
   DiscBios::ExitDvdGame(mpe);
 #endif
   mpe.Halt();
@@ -582,11 +578,7 @@ MediaWrite, //_MediaWrite (94)
 MediaIoctl, //_MediaIoctl (95)
 SpinWait, //_spinwait (96)
 UnimplementedCacheHandler, //_CacheConfigX (97)
-#ifdef LIBRETRO
 DispatchLoadGame,
-#else
-PlayerROM_LoadGame,
-#endif
 PE_Load,
 DMAWait, //_Dma_wait (100)
 DMADo, //_Dma_do (101)
@@ -769,9 +761,7 @@ void InitBios(MPE &mpe)
   //TIMER INITIALIZATION
   TimerInit(0,1000*1000/200);      // triggers sys0 int at 200Hz (according to BIOS doc)
   TimerInit(1,0);
-#ifdef LIBRETRO
   SetSystemTimer2Period(0);
-#endif
   TimerInit(2,1000*1000/VIDEO_HZ); // triggers video int at ~50 or 60Hz
   TimerInit(3,0);                  // system timer 2 off until a program calls TimerInit(2, rate)
 }

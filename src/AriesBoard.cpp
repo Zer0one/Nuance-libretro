@@ -2,6 +2,7 @@
 // Moved from libretro.cpp without changes in behaviour.
 
 #include "AriesBoard.h"
+#include "EngineLog.h"
 #include "MachineScheduler.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
@@ -58,7 +59,7 @@ static void FirmwareNotice(const char *text)
 static void PauseAtMissingDevice(uint32 sender, uint32 target)
 {
     const MPE &mpe = nuonEnv.mpe[sender];
-    log_printf("libretro: N501 MPE%u PC=%08x, unimplemented bus target %02x, packet %08x %08x %08x %08x, romCtrl=%08x, debugCtrl=%08x\n",
+    EngineLogf("libretro: N501 MPE%u PC=%08x, unimplemented bus target %02x, packet %08x %08x %08x %08x, romCtrl=%08x, debugCtrl=%08x\n",
                sender, mpe.pcexec, target, mpe.commxmit[0], mpe.commxmit[1], mpe.commxmit[2], mpe.commxmit[3], nuonEnv.romCtrl, nuonEnv.debugCtrl);
     bRun = false;
     if (target == COMM_ID_SPB && !(mpe.comminfo & 0xffu) && (mpe.commxmit[0] >> 16) == 0x03a0 && !samsungSpb.eeprom.present)
@@ -169,7 +170,7 @@ static void SetPlayerTray(bool open)
         playerDrive.cd = playerDisk.index == 0 ? playerDisk.cd : nullptr;
     }
     playerDrive.SetTray(open, PlayerSchedulerCycle());
-    log_printf("libretro: N501 MIC2 command %02x, DVD tray %s\n", open ? 7 : 8, open ? "open" : "closed");
+    EngineLogf("libretro: N501 MIC2 command %02x, DVD tray %s\n", open ? 7 : 8, open ? "open" : "closed");
 }
 
 bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint32 &value, bool scalar)
@@ -202,7 +203,7 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
         const auto reply = playerDrive.Status(PlayerSchedulerCycle());
         samsungSally.ReceiveDriveStatus(reply);
         if (trace)
-            log_printf("libretro: N501 drive status RX %02x %02x %02x %02x %02x, DVD sectors read=%u\n",
+            EngineLogf("libretro: N501 drive status RX %02x %02x %02x %02x %02x, DVD sectors read=%u\n",
                        reply[0], reply[1], reply[2], reply[3], reply[4], playerDrive.sectorsRead);
     }
     if (handled && !read && address == 0x90000010 && samsungSally.count == 1) {
@@ -213,18 +214,18 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
         playerDrive.RequestSector(samsungSally.tx + 1, PlayerSchedulerCycle());
         static const bool traceSeeks = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;
         if ((trace || traceSeeks) && playerDrive.requestedSector)
-            log_printf("libretro: N501 drive command 05 queued physical sector %08x, CDI command=%u, filter=%06x\n",
+            EngineLogf("libretro: N501 drive command 05 queued physical sector %08x, CDI command=%u, filter=%06x\n",
                        *playerDrive.requestedSector, nuonEnv.busConfig.cdiCommand, nuonEnv.busConfig.cdiSectorId);
     }
     if (trace && handled && !read && address == 0x90000010) {
-        log_printf("libretro: N501 Sally TX %s mode=%u bytes=%u buffer=%02x %02x %02x %02x %02x\n",
+        EngineLogf("libretro: N501 Sally TX %s mode=%u bytes=%u buffer=%02x %02x %02x %02x %02x\n",
                    (samsungSally.count & 8) ? "panel" : "drive", samsungSally.frontPanelMode,
                    samsungSally.txSize, samsungSally.tx[0], samsungSally.tx[1], samsungSally.tx[2],
                    samsungSally.tx[3], samsungSally.tx[4]);
     }
     if (!handled || (trace && samsungCs0TraceCount < 24)) {
         ++samsungCs0TraceCount;
-        log_printf("libretro: N501 CS0 MPE%u PC=%08x flags=%08x address=%08x data=%08x %s\n",
+        EngineLogf("libretro: N501 CS0 MPE%u PC=%08x flags=%08x address=%08x data=%08x %s\n",
                    mpe, pc, flags, address, value, handled ? "completed" : "pending");
     }
     if (!handled) {
@@ -256,7 +257,7 @@ void DeliverCdiMasterResult()
     std::fill_n(receiver.commrecv, 4, 0u);
     SignalCdiReceive(receiver, 0x80);
     static const bool trace = getenv("NUANCE_PERF_EVENTS") != nullptr;
-    if (trace) log_printf("libretro: N501 CDI command 6 bank %c: neutral result delivered to MPE%u\n",
+    if (trace) EngineLogf("libretro: N501 CDI command 6 bank %c: neutral result delivered to MPE%u\n",
                           (bus.cdiCssControl & 0x10u) ? 'A' : 'B', bus.pendingCdiReceiver);
     bus.pendingCdiReceiver = AriesBusConfig::NoCdiReceiver;
 }
@@ -327,7 +328,7 @@ void AdvanceDvdInput(uint64 cycle)
         static const bool trace = getenv("NUANCE_PERF_EVENTS") != nullptr;
         static const bool traceSectors = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;
         if (traceSectors || (trace && (drive.sector == *drive.requestedSector || drive.sector == DvdPhysicalFrame::DataStart)))
-            log_printf("libretro: N501 DVD physical sector %06x delivered to MPE%u (%u bytes)\n", drive.sector, dest, drive.offset);
+            EngineLogf("libretro: N501 DVD physical sector %06x delivered to MPE%u (%u bytes)\n", drive.sector, dest, drive.offset);
         drive.Advance();
         drive.offset = 0;
         drive.continuing = (bus.cdiCssControl & 4u) != 0;
@@ -376,7 +377,7 @@ uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContent
     if (getenv("NUANCE_TRACE_IEC958")) {
         playerAudio.digitalSink = [](unsigned index, uint32 left, uint32 right) {
             if (index == 0)
-                log_printf("libretro: N501 IEC 958 block start: control=%08x left=%08x right=%08x\n",
+                EngineLogf("libretro: N501 IEC 958 block start: control=%08x left=%08x right=%08x\n",
                            nuonEnv.busConfig.iecControl, left, right);
         };
     }
@@ -412,7 +413,7 @@ void FinishSamsungBoardReset(bool chipReset, uint32 debugConfig)
     DMALinear(cpu, (32u << 16) | (1u << 13), ROM_BIOS_BASE, MPE_IRAM_BASE);
     cpu.Go();
     bRun = true;
-    log_printf("libretro: N501 reset: MPE0 PC=%08x, 128-byte NIC11 bootstrap\n", cpu.pcexec);
+    EngineLogf("libretro: N501 reset: MPE0 PC=%08x, 128-byte NIC11 bootstrap\n", cpu.pcexec);
 }
 
 void ClearSamsungMedia()
@@ -428,7 +429,7 @@ void AdvancePlayerRaster(uint64 cycle)
     nuonEnv.TriggerVideoInterrupt();
     static const bool trace = getenv("NUANCE_TRACE_RASTER") != nullptr;
     if (trace)
-        log_printf("libretro: VDG compare line %u tick %u due %llu delivered %llu\n",
+        EngineLogf("libretro: VDG compare line %u tick %u due %llu delivered %llu\n",
                    playerRaster.vertical, playerRaster.horizontal,
                    (unsigned long long)deadline, (unsigned long long)cycle);
 }

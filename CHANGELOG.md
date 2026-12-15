@@ -43,8 +43,33 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   CDI, raster, audio DMA, controller bus, timer 0) and the machine scheduler
   moved from the libretro adapter into engine files, `src/AriesBoard.cpp` and
   `src/MachineScheduler.cpp`, without changes in behaviour. The adapter hands
-  them plain values. They are built with the core only for now: the engine
-  code they use is still compiled only for libretro.
+  them plain values.
+- Engine code is no longer compiled only for libretro. Of the 142 `LIBRETRO`
+  conditionals in engine files, those that model the machine are now common
+  to the core and the standalone app; only frontend glue stays behind
+  `LIBRETRO` (audio output device, flash persistence, shader error dialog,
+  live audio, timing HUD, Windows buffer swap). The board model, the
+  scheduler, the disc BIOS and the save-state code are part of every build.
+  Engine diagnostics go through `src/EngineLog.h` (stderr by default, the
+  frontend's log in the core). The optional DVD playback (FFmpeg) and CSS
+  (libdvdread) options apply to every target and stay off by default.
+- The standalone app (macOS, Linux and Windows) runs the machine on the
+  core's 54 MHz scheduler instead of its own host-time loop. With the Nuance
+  BIOS it now also behaves as the core does: CHD discs are read in place
+  instead of being extracted to a temporary ISO; guest files are confined to
+  the program's folder and use guest descriptors; disc menus, CD-Audio,
+  Video CD and DVD presentation calls go through the disc BIOS; BDU packets
+  outside the PE go to the BIOS bitstream decoder; MPE registers are cleared
+  on a cold boot; system timer 2 keeps its phase. It still feeds only the
+  first controller port and does not boot the Samsung firmware.
+- Maximum game frame rate: the core option `nuance_max_fps` is again the
+  official one (Configuration File, Unlimited, 30, 24, 20, 15) and applies to
+  every game, as `[MaxFrameRate]` does in the standalone app.
+
+### Removed
+- The "Tempest 3000: Frame Rate Hack" core option. With the 54 MHz scheduler
+  Tempest 3000 never reaches its 30 FPS cap (about 14 frames a second in
+  attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
 - The software renderer read pixmaps whose rows are longer than the part shown

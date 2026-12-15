@@ -13,7 +13,6 @@ struct PendingMediaCB {
     std::vector<uint8> data;
 };
 
-#ifdef LIBRETRO
 struct LibretroMediaState {
     struct Handle {
         std::string relativeName;
@@ -32,4 +31,3 @@ bool CaptureMediaState(LibretroMediaState &state);
 bool PrepareMediaState(LibretroMediaState &state);
 void InstallPreparedMediaState(LibretroMediaState &&state);
 bool RestoreMediaState(LibretroMediaState state);
-#endif

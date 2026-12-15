@@ -22,7 +22,6 @@
 #define COMM_ID_CDI (0x4a)
 #define COMM_ID_SPB (0x4b)
 
-#ifdef LIBRETRO
 extern void (*onMissingCommDevice)(uint32 sender, uint32 target);
 bool SamsungDvdHasModeledLeadIn();
 void ResetAriesScanout();
@@ -34,7 +33,6 @@ uint32 ReadAriesAudioPointer();
 bool AccessAriesTimer0(uint32 reg, bool write, uint32 &value);
 uint32 GetCommTransmitter();
 void RestoreCommTransmitter(uint32 id);
-#endif
 void DoCommBusController(void);
 
 #endif

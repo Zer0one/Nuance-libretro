@@ -81,7 +81,6 @@ void NuonMemoryManager::Add(const uint32 address, const uint32 numBytes, const u
   }
 }
 
-#ifdef LIBRETRO
 #include "LibretroStateIO.h"
 
 void MemoryManager::TransferState(StateIO &io, uint32 base, uint32 bytes)
@@ -107,4 +106,3 @@ void NuonMemoryManager::TransferState(StateIO &io)
   mainBusMemoryManager.TransferState(io, MAIN_BUS_BASE, MAIN_BUS_SIZE);
   otherBusMemoryManager.TransferState(io, SYSTEM_BUS_BASE, SYSTEM_BUS_SIZE);
 }
-#endif

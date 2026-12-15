@@ -5,6 +5,7 @@
 #include "AriesBoard.h"
 #include "Bios.h"
 #include "DiscBios.h"
+#include "EngineLog.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 #include "byteswap.h"
@@ -18,8 +19,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <chrono>
 #include <cstdlib>
-#include <unistd.h>
+#include <thread>
 
 extern NuonEnvironment nuonEnv;
 extern bool bRun;
@@ -178,7 +180,7 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
             DoCommBusController();
 
         if (nuonEnv.executePlayerFlash && (nuonEnv.debugCtrl & NuonEnvironment::SystemReset)) {
-            log_printf("libretro: N501 Aries system reset requested by firmware\n");
+            EngineLogf("libretro: N501 Aries system reset requested by firmware\n");
             return MachineFieldEnd::SystemReset; // The next field starts a fresh scheduler epoch.
         }
 
@@ -192,7 +194,7 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
             (nuonEnv.IsAudioSampleInterruptEnabled() && (cycles & 127u) == 0))
         {
             if (bIdleRound && bThreaded)
-                usleep(50);
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
             const uint64 hostNow = useconds_since_start();
             if (unlimited) {
                 // A zero frontend rate means run freely. Retired scheduler
@@ -219,7 +221,7 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
                 // at the clock - the emulation stood still for that long.
                 static const bool bStalls = getenv("NUANCE_PERF") != nullptr;
                 if (bStalls && lastHostTimingCheck && hostNow - lastHostTimingCheck > 20000)
-                    log_printf("libretro: perf: emulation stalled for %.0f ms (MPE pcs %08X %08X %08X %08X)\n", (hostNow - lastHostTimingCheck) / 1000.0,
+                    EngineLogf("libretro: perf: emulation stalled for %.0f ms (MPE pcs %08X %08X %08X %08X)\n", (hostNow - lastHostTimingCheck) / 1000.0,
                         nuonEnv.mpe[0].pcexec, nuonEnv.mpe[1].pcexec, nuonEnv.mpe[2].pcexec, nuonEnv.mpe[3].pcexec);
                 lastHostTimingCheck = hostNow;
             }
@@ -239,7 +241,7 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
                 break;
             if ((hostNow - frame_budget_start) >= ((unlimited || bThreaded) ? 300000 : frame_budget_us)) {
                 static int flog = 0;
-                if (flog < 5) { fprintf(stderr, "FRAME[%u]: %u cycles in %lums budget=%lums\n", init_frames, cycles, (unsigned long)(hostNow - frame_budget_start)/1000, (unsigned long)frame_budget_us/1000); flog++; }
+                if (flog < 5) { EngineLogf("FRAME[%u]: %u cycles in %lums budget=%lums", init_frames, cycles, (unsigned long)(hostNow - frame_budget_start)/1000, (unsigned long)frame_budget_us/1000); flog++; }
                 break;
             }
 

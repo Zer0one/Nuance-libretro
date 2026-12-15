@@ -31,9 +31,8 @@ void AdvancePlayerRaster(uint64 cycle);
 void DeliverCdiMasterResult();
 void AdvanceDvdInput(uint64 cycle);
 
-// Supplied by the host: its log (printf format, the line carries its own
-// newline) and, through SetSamsungBoardNotice, a notice shown to the user.
-void log_printf(const char *fmt, ...);
+// Supplied by the host: a notice shown to the user. Diagnostic lines go to
+// the engine log (EngineLog.h).
 void SetSamsungBoardNotice(void (*notice)(const char *text));
 
 // Reads nuance/dvd-n501_xaa_ver1.2.nic5 from the system directory, if any.

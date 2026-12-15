@@ -15,7 +15,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
-#ifdef LIBRETRO
 #include <filesystem>
 #include <algorithm>
 #include <array>
@@ -24,7 +23,6 @@
 #include "miniz.h"
 #ifdef _WIN32
 #include <windows.h>
-#endif
 #endif
 #include "byteswap.h"
 #include "file.h"
@@ -102,7 +100,6 @@ static int32 OpenRomFile(const uint8* const data, const uint32 size)
   return -1;
 }
 
-#ifdef LIBRETRO
 struct GuestFileInfo {
   std::string path; // Relative to the loaded program, including after extraction.
   uint8 mode = 0;   // Read only, write only, read/write.
@@ -234,7 +231,6 @@ bool HasOpenGuestFiles()
     if (fd >= 0) return true;
   return false;
 }
-#endif
 
 static uint32 ConvertFlags(uint32 nuonFlags)
 {
@@ -263,18 +259,7 @@ static uint32 ConvertFlags(uint32 nuonFlags)
 
 static int FindFileDescriptorIndex(const int fd)
 {
-#ifdef LIBRETRO
   if (fd >= 3 && fd < 19 && fileDescriptors[fd-3] >= 0) return fd-3;
-#else
-  for(int i = 0; i < 16; i++)
-  {
-    if(fileDescriptors[i] == fd)
-    {
-      return i;
-    }
-  }
-
-#endif
   return -1;
 }
 
@@ -340,11 +325,7 @@ void FileOpen(MPE &mpe)
   {
     access = ConvertFlags(access);
     //Windows will set the read-only flag after opening the file if _S_IWRITE is not specified within the mode bits
-#ifdef LIBRETRO
     mode = (mode & _S_IREAD) | _S_IWRITE;
-#else
-    mode = ConvertFlags(mode) | _S_IWRITE;
-#endif
 
     char* pPath = (char*)nuonEnv.GetPointerToBiosParam(mpe, path);
     if(!strncmp("/rom/",pPath,5))
@@ -383,7 +364,6 @@ void FileOpen(MPE &mpe)
       pPath += 5;
     }
 
-#ifdef LIBRETRO
     GuestFileInfo info;
     size_t length = 0;
     while (length <= 4096 && pPath[length]) ++length;
@@ -398,24 +378,12 @@ void FileOpen(MPE &mpe)
     const char *name = nativePath.c_str();
     info.mode = access & O_RDWR ? 2 : (access & _O_WRONLY ? 1 : 0);
     info.append = (access & _O_APPEND) != 0;
-#else
-    char name[513];
-    strcpy_s(name,sizeof(name),nuonEnv.GetDVDBase());
-    strcat_s(name,sizeof(name),pPath);
-    
-    ConvertSeparatorCharacters(name);
-
-#endif
     int fd;
     if(_sopen_s(&fd, name, access, _SH_DENYNO, mode & (_S_IWRITE | _S_IREAD)) == 0 && fd != -1)
     {
       fileDescriptors[index] = fd;
-#ifdef LIBRETRO
       guestFileInfo[index] = std::move(info);
       mpe.regs[0] = uint32(index + 3);
-#else
-      mpe.regs[0] = fd;
-#endif
       return;
     }
   }

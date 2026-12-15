@@ -29,6 +29,7 @@
 #include "timer.h"
 #include "Bios.h"
 #include "archive.h"
+#include "MachineScheduler.h"
 
 NuonEnvironment nuonEnv;
 
@@ -1116,6 +1117,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
   GenerateMirrorLookupTable();
   GenerateSaturateColorTables();
 
+  // The standalone feeds only the first controller port.
+  nuonGamepadConnected[1] = false;
+
   nuonEnv.Init();
 
   display.hInstance = hInstance;
@@ -1252,84 +1256,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     }
 
     uint64 cycles = 0;
-    while(bRun && !nuonEnv.trigger_render_video)
+    if(bRun)
     {
-      cycles++;
-
-      nuonEnv.ExecuteCycle();
-
-      // handle the sysTimer0, sysTimer1 and vidTimer (video refresh at 50/60Hz)
-      // note that these all run at the real hostCPU time rate, NOT the actual emulated time/cycles!
-      if ((cycles % 500) == 0) // only pull hostCPU timer from time to time, otherwise too costly
-      {
-        static uint64 last_time0 = useconds_since_start();
-        static uint64 last_time1 = useconds_since_start();
-        static uint64 last_time2 = useconds_since_start();
-        static uint64 last_time3 = useconds_since_start();
-        static uint64 last_time4 = useconds_since_start();
-        const uint64 new_time = useconds_since_start();
-
-        // sysTimer0 (BIOS, should always be 200Hz) //!! IS3 maybe reconfigures it though!
-        if (nuonEnv.timer_rate[0] > 0)
-        {
-        if (new_time >= last_time0 + nuonEnv.timer_rate[0])
-        {
-          nuonEnv.ScheduleInterrupt(INT_SYSTIMER0);
-          last_time0 = new_time;
-        }
-        } else last_time0 = new_time;
-
-        // sysTimer1 (User)
-        if (nuonEnv.timer_rate[1] > 0)
-        {
-        if (new_time >= last_time1 + nuonEnv.timer_rate[1])
-        {
-          nuonEnv.ScheduleInterrupt(INT_SYSTIMER1);
-          last_time1 = new_time;
-        }
-        } else last_time1 = new_time;
-
-        // sysTimer2 (User): the next deadline advances by the rate so that short periods keep
-        // their average rate; resynchronize when far behind
-        if (nuonEnv.timer_rate[3] > 0)
-        {
-        if (new_time >= last_time4 + nuonEnv.timer_rate[3])
-        {
-          nuonEnv.ScheduleInterrupt(INT_SYSTIMER2);
-          last_time4 += nuonEnv.timer_rate[3];
-          if (new_time - last_time4 > 50000)
-            last_time4 = new_time;
-        }
-        } else last_time4 = new_time;
-
-        // vidTimer (should always be 50Hz or 60Hz)
-        if (nuonEnv.timer_rate[2] > 0)
-        {
-        if (new_time >= last_time2 + nuonEnv.timer_rate[2])
-        {
-          nuonEnv.OnVideoField();
-          LiveAudio_Poll();   // live audio injection mailbox (liveaudio.h)
-          last_time2 = new_time;
-        }
-        } else last_time2 = new_time;
-
-        // audTimer - push one Nuon audio period into the host audio ring. The ring decouples
-        // Nuon period size from miniaudio's callback chunk size; if the ring is full we just
-        // skip and try again next loop iteration
-        if (nuonEnv.timer_rate[2] > 0)
-        {
-        if ((new_time >= last_time3 + nuonEnv.timer_rate[2]) && // did enough time pass for new audio data to be ready?
-            nuonEnv.AudioPeriodRequested())
-        {
-          if (nuonEnv.TryPushAudioPeriod())
-            last_time3 = new_time;
-        }
-        } else last_time3 = new_time;
-
-        nuonEnv.PumpSampleAudio(new_time);
-      }
-
-      nuonEnv.TriggerScheduledInterrupts();
+      // One video field of the machine on the 54 MHz scheduler shared with
+      // the libretro core: MPEs, communication bus, devices, timers, audio.
+      static uint64 lastPackets = 0;
+      // A system reset comes only from the Samsung firmware, which the
+      // standalone does not boot yet.
+      if(RunMachineField({}) == MachineFieldEnd::SystemReset)
+        bRun = false;
+      const uint64 packets = perf_packets[0] + perf_packets[1] + perf_packets[2] + perf_packets[3];
+      cycles = packets - lastPackets;
+      lastPackets = packets;
+      if(nuonEnv.trigger_render_video)
+        LiveAudio_Poll(); // live audio injection mailbox (liveaudio.h)
     }
 
     if(nuonEnv.trigger_render_video) // set by the ~50 or 60Hz timer.cpp routine

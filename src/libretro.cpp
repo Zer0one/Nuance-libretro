@@ -38,6 +38,7 @@
 #include "Utility.h"
 #include "comm.h"
 #include "AriesBoard.h"
+#include "EngineLog.h"
 #include "MachineScheduler.h"
 #include "dma.h"
 #include "audio.h"
@@ -160,7 +161,7 @@ static uint16_t framebuffer1555[FB_WIDTH * ALLOCATED_TEXTURE_HEIGHT];
 // none of these lines - and to stderr otherwise.
 static retro_log_printf_t log_cb = nullptr;
 
-void log_printf(const char* fmt, ...) {
+static void log_printf(const char* fmt, ...) {
     char line[2048];
     va_list ap;
     va_start(ap, fmt);
@@ -185,6 +186,11 @@ void log_printf(const char* fmt, ...) {
 void libretro_log_info(const char* text)
 {
     log_printf("libretro: %s\n", text);
+}
+
+static void EngineLogLine(const char* line)
+{
+    log_printf("%s", line);
 }
 
 void libretro_log_message(const char* caption, const char* text)
@@ -447,6 +453,7 @@ void SpinnerState::Apply(unsigned port, ControllerData &pad)
 }
 
 static bool configScanlines;
+
 static constexpr uint32_t tempestBootCrc = 0x2d3e38d0;
 static bool tempest3000Loaded;
 static SlotContent slotContent;
@@ -468,7 +475,7 @@ static bool IdentifySlotContent(const std::string &path)
     fclose(boot);
     if (!ok) return false;
     slotContent.boot = uint32_t(crc);
-    // Only the two Tempest options depend on the title.
+    // Only the Tempest 3000 high score option depends on the title.
     tempest3000Loaded = bytes == 5294842 && crc == tempestBootCrc;
     if (!g_ISOPath.empty()) {
         ISO9660Reader disc;
@@ -659,6 +666,30 @@ static void ApplyOverlayOptions()
                                  CoreOption("nuance_n501_display_opacity", "80"));
 }
 
+// Maximum game frame rate, [MaxFrameRate] in nuance.cfg, as in the official
+// core: "config file" keeps the nuance.cfg value, a rate limits every game.
+// nuonEnv.Init() reloads nuance.cfg, so the limit is applied again after each
+// guest init, possibly on the emulation thread: ApplyVideoOptions reads the
+// option on the frontend thread.
+static std::string frameRateOption = "config file";
+static uint32 configMaxFps; // nuance.cfg [MaxFrameRate] after the last Init()
+
+static void ApplyFrameRateLimit()
+{
+    if (frameRateOption == "config file") {
+        SetVideoFrameRateLimit(configMaxFps);
+        return;
+    }
+    const int fps = atoi(frameRateOption.c_str()); // "unlimited" reads as 0
+    SetVideoFrameRateLimit(fps > 0 && fps < 60 ? uint32(fps) : 0);
+}
+
+// Call right after nuonEnv.Init().
+static void CaptureConfigFrameRate()
+{
+    configMaxFps = nuonEnv.maxGameFps;
+}
+
 static void ApplyVideoOptions()
 {
     ApplyOverlayOptions();
@@ -668,8 +699,8 @@ static void ApplyVideoOptions()
         nuonEnv.bUseCRTshader = wanted;
         VideoReinstallShaders();
     }
-    const int fps = atoi(CoreOption("nuance_max_fps", "unlimited"));
-    SetVideoFrameRateLimit(tempest3000Loaded && fps > 0 && fps < 60 ? (uint32)fps : 0);
+    frameRateOption = CoreOption("nuance_max_fps", "config file");
+    ApplyFrameRateLimit();
 }
 
 static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &buttons, bool optionsChanged)
@@ -794,11 +825,11 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_scanlines", "CRT Filter", nullptr,
           "Apply the Nuance CRT shader when using the OpenGL renderer.", nullptr, "video",
           {{ "config file", "Configuration File" }, { "enabled", "Enabled" }, { "disabled", "Disabled" }}, "config file" },
-        { "nuance_max_fps", "Tempest 3000: Frame Rate Hack", nullptr,
-          "Limits how quickly Tempest 3000 (USA, Europe) draws to slow gameplay. Disabled by default.",
+        { "nuance_max_fps", "Maximum game frame rate", nullptr,
+          "Caps how fast every game draws. Configuration File uses [MaxFrameRate] in nuance.cfg.",
           nullptr, "video",
-          {{ "unlimited", "Disabled" }, { "30", "30 FPS" }, { "24", "24 FPS" },
-           { "20", "20 FPS" }, { "15", "15 FPS" }}, "unlimited" },
+          {{ "config file", "Configuration File" }, { "unlimited", "Unlimited" }, { "30", "30 FPS" },
+           { "24", "24 FPS" }, { "20", "20 FPS" }, { "15", "15 FPS" }}, "config file" },
         { "nuance_controller", "Controller Profile Type", nullptr,
           "Use the D-pad, emulate a spinner with the left stick or mouse, or use the native NUON analog axes.", nullptr, "input",
           {{ "d-pad only", "D-Pad" }, { "analog stick", "Spinner (Stick or Mouse)" },
@@ -845,7 +876,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_n501_display_position", "Samsung DVD-N501 Display Position; top_right|top_left|bottom_right|bottom_left" },
         { "nuance_n501_display_opacity", "Samsung DVD-N501 Display Background Opacity; 80|0|10|20|30|40|50|60|70|90|100" },
         { "nuance_timing_overlay", "Timing / FPS Overlay; disabled|auto|11|12|13|14" },
-        { "nuance_max_fps", "Tempest 3000: Frame Rate Hack; unlimited|30|24|20|15" },
+        { "nuance_max_fps", "Maximum game frame rate; config file|unlimited|30|24|20|15" },
         { "nuance_t3k_high_scores", "Tempest 3000: High Score Save Hack; disabled|keep" },
         {},
     };
@@ -971,6 +1002,8 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
 void retro_init(void)
 {
     log_printf("libretro: retro_init start\n");
+    SetEngineLogHandlers(libretro_log_info, EngineLogLine);
+
     SetSamsungBoardNotice(FirmwareNotice);
     fflush(stderr);
     // Defer heavy init to retro_load_game
@@ -1113,6 +1146,8 @@ static void ResetGuest(bool bootMiniBios = true, bool preserveExternalRam = fals
         nuonEnv.compilerOptions.bArm64NativeCode = arm64Native;
     }
     configScanlines = nuonEnv.bUseCRTshader;
+    CaptureConfigFrameRate();
+    ApplyFrameRateLimit();
 }
 
 #ifdef NUANCE_DVD_PLAYBACK
@@ -1521,6 +1556,7 @@ static bool LoadContent(std::string path, bool restarting)
         log_printf("libretro: flash save could not be read; leaving it intact\n");
     InitGuestWithSelectedEngine(true);
     configScanlines = nuonEnv.bUseCRTshader;
+    CaptureConfigFrameRate();
     SetVideoFrameRateLimit(0);
     log_printf("libretro: nuonEnv.Init() done\n"); fflush(stderr);
 

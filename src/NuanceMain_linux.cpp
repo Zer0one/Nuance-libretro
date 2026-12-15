@@ -28,6 +28,7 @@
 #include "NuanceUI.h"
 #include "archive.h"
 #include "liveaudio.h"
+#include "MachineScheduler.h"
 
 #ifdef NUANCE_MAC_STANDALONE
 #include <filesystem>
@@ -199,6 +200,9 @@ int main(int argc, char* argv[])
   GenerateMirrorLookupTable();
   GenerateSaturateColorTables();
 
+  // The standalone feeds only the first controller port.
+  nuonGamepadConnected[1] = false;
+
   nuonEnv.Init();
 
 #if defined(NUANCE_MAC_STANDALONE) && defined(USE_A64_JIT)
@@ -249,66 +253,20 @@ int main(int argc, char* argv[])
     display.MessagePump();
 
     uint64 cycles = 0;
-    while (bRun && !nuonEnv.trigger_render_video)
+    if (bRun)
     {
-      cycles++;
-
-      nuonEnv.ExecuteCycle();
-
-      if ((cycles % 500) == 0)
-      {
-        static uint64 last_time0 = useconds_since_start();
-        static uint64 last_time1 = useconds_since_start();
-        static uint64 last_time2 = useconds_since_start();
-        static uint64 last_time3 = useconds_since_start();
-        static uint64 last_time4 = useconds_since_start();
-        const uint64 new_time = useconds_since_start();
-
-        if (nuonEnv.timer_rate[0] > 0) {
-          if (new_time >= last_time0 + (uint64)nuonEnv.timer_rate[0]) {
-            nuonEnv.ScheduleInterrupt(INT_SYSTIMER0);
-            last_time0 = new_time;
-          }
-        } else last_time0 = new_time;
-
-        if (nuonEnv.timer_rate[1] > 0) {
-          if (new_time >= last_time1 + (uint64)nuonEnv.timer_rate[1]) {
-            nuonEnv.ScheduleInterrupt(INT_SYSTIMER1);
-            last_time1 = new_time;
-          }
-        } else last_time1 = new_time;
-
-        // sysTimer2 (User)
-        if (nuonEnv.timer_rate[3] > 0) {
-          if (new_time >= last_time4 + (uint64)nuonEnv.timer_rate[3]) {
-            nuonEnv.ScheduleInterrupt(INT_SYSTIMER2);
-            last_time4 += (uint64)nuonEnv.timer_rate[3];
-            if (new_time - last_time4 > 50000)
-              last_time4 = new_time;
-          }
-        } else last_time4 = new_time;
-
-        if (nuonEnv.timer_rate[2] > 0) {
-          if (new_time >= last_time2 + (uint64)nuonEnv.timer_rate[2]) {
-            nuonEnv.OnVideoField();
-            LiveAudio_Poll();   // live audio injection mailbox (liveaudio.h)
-            last_time2 = new_time;
-          }
-        } else last_time2 = new_time;
-
-        // audTimer - push one Nuon audio period into the host audio ring (byte-swapped), advance the
-        // DMA half pointer, fire INT_AUDIO. Ring full -> skip this iteration
-        if (nuonEnv.timer_rate[2] > 0) {
-          if ((new_time >= last_time3 + (uint64)nuonEnv.timer_rate[2]) && nuonEnv.AudioPeriodRequested()) {
-            if (nuonEnv.TryPushAudioPeriod())
-              last_time3 = new_time;
-          }
-        } else last_time3 = new_time;
-
-        nuonEnv.PumpSampleAudio(new_time);
-      }
-
-      nuonEnv.TriggerScheduledInterrupts();
+      // One video field of the machine on the 54 MHz scheduler shared with
+      // the libretro core: MPEs, communication bus, devices, timers, audio.
+      static uint64 lastPackets = 0;
+      // A system reset comes only from the Samsung firmware, which the
+      // standalone does not boot yet.
+      if (RunMachineField({}) == MachineFieldEnd::SystemReset)
+        bRun = false;
+      const uint64 packets = perf_packets[0] + perf_packets[1] + perf_packets[2] + perf_packets[3];
+      cycles = packets - lastPackets;
+      lastPackets = packets;
+      if (nuonEnv.trigger_render_video)
+        LiveAudio_Poll(); // live audio injection mailbox (liveaudio.h)
     }
 
     if (nuonEnv.trigger_render_video)

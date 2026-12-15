@@ -4,11 +4,9 @@
 #include "basetypes.h"
 #include <string>
 #include <vector>
-#ifdef LIBRETRO
 #include "CdMedium.h"
 CdMedium* PlayerROM_Cd();
 CdMedium* SamsungDriveCd();
-#endif
 
 class MPE;
 
@@ -47,11 +45,7 @@ bool PlayerROM_Boot(MPE& mpe, const char* path);
 // The player application is running
 bool PlayerROM_IsPlayerRunning();
 // The disc in the player: a DVD image, or none ("")
-#ifdef LIBRETRO
 void PlayerROM_SetDisc(const std::string& image, std::shared_ptr<CdMedium> cd = {});
-#else
-void PlayerROM_SetDisc(const std::string& image);
-#endif
 const std::string& PlayerROM_Disc();
 bool PlayerROM_DualLayer();
 // A file of the disc in the player by its path on the disc ("NUON/nuon.dat"), read whole;

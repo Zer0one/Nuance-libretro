@@ -1,23 +1,18 @@
 #include "basetypes.h"
 #include <cstdio>
+#include "EngineLog.h"
 #include "byteswap.h"
 #include "mpe.h"
 #include "comm.h"
 #include "mpeg_hw.h"
 #include "player_rom.h"
-#ifdef LIBRETRO
 #include "AriesAudioDma.h"
 #include "AriesDisplayDma.h"
 #include "AriesSubPicture.h"
-#endif
 #include "BduBitstream.h"
-#ifdef LIBRETRO
 #include "SamsungSpb.h"
 extern SamsungSpb samsungSpb;
-#endif
-#ifdef LIBRETRO
 #include "video.h"
-#endif
 #include "NuonEnvironment.h"
 #include "pe_loader.h"
 
@@ -29,11 +24,9 @@ FILE *commLogFile;
 #endif
 
 static uint32 currentTransmitID = 0;
-#ifdef LIBRETRO
 void (*onMissingCommDevice)(uint32, uint32) = nullptr;
 uint32 GetCommTransmitter() { return currentTransmitID; }
 void RestoreCommTransmitter(uint32 id) { currentTransmitID = id & 3; }
-#endif
 
 struct BusRegister
 {
@@ -101,7 +94,6 @@ static BusRegister FindBusRegister(uint32 target, uint32 address, bool write, ui
   return {nullptr, 0};
 }
 
-#ifdef LIBRETRO
 // The VDG sets the window and display mode. Field DMA supplies the source.
 struct AriesScanout
 {
@@ -340,14 +332,13 @@ static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
   }
   if (mpegLine && !PresentAriesMpegLine(next))
   {
-    extern void libretro_log_info(const char *);
     char text[320];
     snprintf(text, sizeof(text),
              "Aries main DMA: mode=%u video=%u main=%u planes=%08x,%08x pairs=%u row=%u lines=%u phase=%x step=%x layout=%06x fetch=%06x window=%u,%u,%u,%u",
              next.mode, unsigned(next.videoEnabled), unsigned(next.mainEnabled), next.base, next.chromaBase,
              next.width, next.sourceY, next.fieldLines, next.firstLine, next.lineStep, next.layout, next.fetch,
              next.mainWindow.left, next.mainWindow.right, next.mainWindow.top, next.mainWindow.bottom);
-    libretro_log_info(text);
+    EngineLog(text);
     return false;
   }
   if (subDataFetch && subControlFetch) return false;
@@ -455,7 +446,6 @@ static void ApplyVideoControlPacket(const uint32 (&words)[4])
   if (o.fetch) UpdateAriesOverlay();
   UpdateAriesScanout();
 }
-#endif
 
 // One communication packet carries four independent DMA register operations.
 // Decode all four before committing, so an unsupported packet remains pending
@@ -540,22 +530,19 @@ void DoCommBusController(void)
 
   const uint32 target = nuonEnv.mpe[currentTransmitID].commctl & COMM_TARGET_ID_BITS;
 
-#ifdef LIBRETRO
   if(onMissingCommDevice)
   {
     static const bool tracePackets = getenv("NUANCE_PERF_EVENTS") != nullptr;
     if(tracePackets)
     {
-      extern void libretro_log_info(const char *);
       const MPE &sender = nuonEnv.mpe[currentTransmitID];
       char line[160];
       snprintf(line, sizeof(line), "N501 bus MPE%u PC=%08x target=%02x packet=%08x %08x %08x %08x txStatus=%02x",
                currentTransmitID, sender.pcexec, target, sender.commxmit[0], sender.commxmit[1],
                sender.commxmit[2], sender.commxmit[3], sender.comminfo & 0xffu);
-      libretro_log_info(line);
+      EngineLog(line);
     }
   }
-#endif
 
   // Logical targets 00-3F are MPEs (OEM Rev. 26, pp. 161-163).
   // If the player addresses an unassigned ID there is no receiver. Use
@@ -665,7 +652,6 @@ void DoCommBusController(void)
     const bool cdiIo = target == COMM_ID_CDI && tag == 0xa0;
     const uint32 cdiAddress = command & 0x7fffffffu;
     const bool cdiControl = cdiIo && cdiAddress == 4;
-#ifdef LIBRETRO
     const auto &cdi = nuonEnv.busConfig;
     const unsigned cdiReceiver = (cdi.cdiConfig >> 5) & 0x7fu;
     // A command result is independent of the sector receiver enable (bit 1).
@@ -678,9 +664,6 @@ void DoCommBusController(void)
       if(!bLocked) currentTransmitID = (currentTransmitID + 1) & 3u;
       return;
     }
-#else
-    constexpr bool getIntermediateMaster = false;
-#endif
     if(cdiIo && cdiAddress == 3)
     {
       auto &bus = nuonEnv.busConfig;
@@ -712,12 +695,9 @@ void DoCommBusController(void)
     }
     const bool dmaReply = dmaConfigPacket && readDmaControl;
     const bool mainDmaAccepted = target == COMM_ID_MAIN_DMA && (dmaConfigPacket
-#ifdef LIBRETRO
         || (nuonEnv.executePlayerFlash && ApplyDisplayDmaPacket(sender.commxmit))
-#endif
         );
     (void)mainDmaAccepted; // Unsupported-device reporting is provided by the frontend.
-#ifdef LIBRETRO
     extern bool WriteAriesTimer0(uint32 reload);
     bool timerWrite = false;
     uint32 timerValue = data;
@@ -808,7 +788,6 @@ void DoCommBusController(void)
         return;
       }
     }
-#endif
     // A read needs a free receive slot. Preserve an unread packet and use
     // the same retry/failure convention as an MPE-to-MPE transfer.
     if(((dmaReply || (reg.value && !write)) && (sender.commctl & COMM_DISABLED_BITS)) ||
@@ -837,21 +816,18 @@ void DoCommBusController(void)
         sender.commrecv[0] = dmaControlReply;
         sender.commrecv[1] = sender.commrecv[2] = sender.commrecv[3] = 0;
       }
-#ifdef LIBRETRO
       else if(spbCommand)
       {
         std::copy_n(samsungSpb.command.begin(), 4, sender.commrecv);
         static const bool traceSpb = getenv("NUANCE_PERF_EVENTS") != nullptr;
         if(traceSpb)
         {
-          extern void libretro_log_info(const char *);
           char line[128];
           snprintf(line, sizeof(line), "N501 SPB readback MPE%u: %08x %08x %08x %08x",
                    currentTransmitID, sender.commrecv[0], sender.commrecv[1], sender.commrecv[2], sender.commrecv[3]);
-          libretro_log_info(line);
+          EngineLog(line);
         }
       }
-#endif
       else if(cdiIo || cdiConfig)
       {
         sender.commrecv[0] = *reg.value;
@@ -872,24 +848,20 @@ void DoCommBusController(void)
     else if(reg.value)
     {
       *reg.value = data & reg.latchedBits;
-#ifdef LIBRETRO
       if(spb && address == 1 && (data & (1u << 31)))
       {
         samsungSpb.eeprom.pending.reset();
         samsungSpb.encoderNext.reset();
       }
-#endif
       if(cdiControl && (data & 1u)) nuonEnv.busConfig.cdiPostFilter = 0;
       if((cdiControl || cdiConfig) && (data & 1u))
       {
         nuonEnv.busConfig.cdiCommand = AriesBusConfig::CdiHalt;
         nuonEnv.busConfig.pendingCdiReceiver = AriesBusConfig::NoCdiReceiver;
       }
-#ifdef LIBRETRO
       if(cdiIo && cdiAddress == 3 && data == AriesBusConfig::CdiReadSector)
         ++nuonEnv.busConfig.cdiReadGeneration;
       if(getIntermediateMaster) nuonEnv.busConfig.pendingCdiReceiver = cdiReceiver;
-#endif
     }
     else if (nuonEnv.executePlayerFlash && target == COMM_ID_EXTERNAL_HOST)
     {
@@ -907,9 +879,7 @@ void DoCommBusController(void)
 #endif
     }
     else if(target == COMM_ID_AUDIO
-#ifdef LIBRETRO
             && !audioWrite
-#endif
             )
     {
       //audio target
@@ -933,18 +903,14 @@ void DoCommBusController(void)
     }
     else if(target == COMM_ID_BDU)
     {
-#ifdef LIBRETRO
       if (UseBiosBitstream())
         BduReceivePacket(nuonEnv.mpe[currentTransmitID].commxmit);
       else
-#endif
         MpegHW_CommBDU(currentTransmitID, nuonEnv.mpe[currentTransmitID].commxmit);
     }
     else if(target == COMM_ID_VDG)
     {
-#ifdef LIBRETRO
       if(nuonEnv.executePlayerFlash) ApplyVideoControlPacket(sender.commxmit);
-#endif
       //vdg target
       uint32 cmdValue = nuonEnv.mpe[currentTransmitID].commxmit[0];
       switch(cmdValue >> 31)

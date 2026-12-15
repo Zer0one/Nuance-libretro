@@ -2,9 +2,8 @@
 #include <algorithm>
 #include <chrono>
 #include "basetypes.h"
-#ifdef LIBRETRO
 #include "DiscBios.h"
-#endif
+#include "EngineLog.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <string>
@@ -25,15 +24,10 @@
 #include "NuanceMac.h"
 #endif
 
-// The NUANCE_PERF reports below go to the frontend's log in the libretro core, and to stderr elsewhere
+// The NUANCE_PERF reports below go to the engine log (the frontend's log in the libretro core)
 static void PerfLog(const char* text)
 {
-#ifdef LIBRETRO
-  extern void libretro_log_info(const char* text);
-  libretro_log_info(text);
-#else
-  fprintf(stderr, "%s\n", text);
-#endif
+  EngineLog(text);
 }
 
 // MEDIA_ASYNC_CALLBACKS makes MediaRead/MediaWrite defer the callback dispatch
@@ -600,7 +594,6 @@ struct ReadAhead
 } g_readAhead;
 }
 
-#ifdef LIBRETRO
 void MediaAdvanceVideoWait(const uint64 fieldUs)
 {
 #ifdef MEDIA_ASYNC_CALLBACKS
@@ -612,9 +605,7 @@ void MediaAdvanceVideoWait(const uint64 fieldUs)
                         (1000000ULL * BLOCK_SIZE_DVD);
 #endif
 }
-#endif
 
-#ifdef LIBRETRO
 // Rebuild DVD handles under the currently mounted image's extraction directory.
 static bool RelativeMediaName(const std::string &name)
 {
@@ -725,13 +716,10 @@ bool RestoreMediaState(LibretroMediaState s)
   InstallPreparedMediaState(std::move(s));
   return true;
 }
-#endif
 
 void MediaResetForReload()
 {
-#ifdef LIBRETRO
   DiscBios::Reset();
-#endif
   // The read-ahead task can still be using the previous game's disc image.
   if(g_readAhead.task.valid())
     g_readAhead.task.wait();

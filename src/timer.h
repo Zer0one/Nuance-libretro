@@ -27,7 +27,6 @@ uint64 useconds_since_start();
 void SetDeterministicTiming(const uint32 cyclesPerUs);
 uint32 GetDeterministicTiming();
 
-#ifdef LIBRETRO
 // These timestamps share the guest epoch, including a timer already due when saved.
 struct GuestClockState {
   uint64 elapsedUs;
@@ -41,7 +40,6 @@ void SetFrameClock(bool enabled);
 void AdvanceFrameClock(uint64 deltaUs);
 void SetSystemTimer2Period(uint32 periodUs);
 void PollSystemTimer2(uint64 nowUs);
-#endif
 
 void TimeElapsed(MPE &mpe);
 void TimeOfDay(MPE &mpe);

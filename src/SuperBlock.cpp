@@ -1,4 +1,5 @@
 #include "basetypes.h"
+#include "EngineLog.h"
 #include "Handlers.h"
 #include "InstructionCache.h"
 #include "InstructionDependencies.h"
@@ -1437,12 +1438,7 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
                   snprintf(line, sizeof(line), "blocker: MPE%u %08X slot1 %s%s%s%s slot2 %s%s%s%s", pMPE->mpeIndex, packet.pcexec,
                     (packetDelaySlot1.packetInfo & PACKETINFO_ECU) ? "ecu " : "", (packetDelaySlot1.packetInfo & PACKETINFO_MEMORY_INDIRECT) ? "indirect " : "", (packetDelaySlot1.packetInfo & PACKETINFO_NEVERCOMPILE) ? "never " : "", (packetDelaySlot1.packetInfo & PACKETINFO_BRANCH_NOP) ? "(nop-branch) " : "",
                     (packetDelaySlot2.packetInfo & PACKETINFO_ECU) ? "ecu " : "", (packetDelaySlot2.packetInfo & PACKETINFO_MEMORY_INDIRECT) ? "indirect " : "", (packetDelaySlot2.packetInfo & PACKETINFO_NEVERCOMPILE) ? "never " : "", (packetDelaySlot2.packetInfo & PACKETINFO_BRANCH_NOP) ? "(nop-branch) " : "");
-#ifdef LIBRETRO
-                  extern void libretro_log_info(const char* text);
-                  libretro_log_info(line);
-#else
-                  fprintf(stderr, "%s\n", line);
-#endif
+                  EngineLog(line);
                 }
               }
 #endif

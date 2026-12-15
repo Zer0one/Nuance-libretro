@@ -7,10 +7,8 @@
 #include <cstring>
 #include "mpe.h"
 #include "coff.h"
-#ifdef LIBRETRO
 #include <algorithm>
 #include <vector>
-#endif
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 #include "miniz.h"
@@ -50,7 +48,6 @@ struct SCNHDR
   uint32  s_flags;    /* flags                            */
 };
 
-#ifdef LIBRETRO
 namespace {
 // NUON's in-memory COFF files use 44-byte section headers, with 32-bit
 // relocation and line counts. The data offsets are relative to the image.
@@ -141,7 +138,6 @@ void MemLoadCoffX(MPE &mpe)
   const auto *image = static_cast<const uint8 *>(nuonEnv.GetPointerToMemory(mpe.mpeIndex, source));
   mpe.regs[0] = LoadCoffImage(target, image, available, false, false);
 }
-#endif
 
 bool MPE::LoadCoffFile(const char * const filename, bool bSetEntryPoint, int handle)
 {

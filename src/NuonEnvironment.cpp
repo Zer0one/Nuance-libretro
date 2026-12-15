@@ -329,7 +329,6 @@ void NuonEnvironment::SetAudioVolume(uint32 volume)
 #endif
 }
 
-#ifdef LIBRETRO
 #include "LibretroAudioState.h"
 #include <array>
 #include <memory>
@@ -427,7 +426,6 @@ bool NuonEnvironment::RestoreAudioState(const LibretroAudioState &s)
   pNuonAudioBuffer = dma;
   return true;
 }
-#endif
 
 bool NuonEnvironment::WriteAudioRing(const uint8* pData, const uint32 numBytes)
 {
@@ -1321,6 +1319,7 @@ bool NuonEnvironment::SaveConfigFile(const char* const fileName)
     fprintf_s(configFile, "%u\n\n", maxGameFps);
   else
     fprintf_s(configFile, "Disabled\n\n");
+
 
   fprintf_s(configFile, "[MPE3PacketHack]\n");
   fprintf_s(configFile, "%s\n\n", compilerOptions.bMPE3PacketHack ? (compilerOptions.bMPE3PacketHack == 2 ? "T3K" : "Enabled") : "Disabled");

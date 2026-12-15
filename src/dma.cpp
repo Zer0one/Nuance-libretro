@@ -9,11 +9,10 @@
 #include "bdma_type12.h"
 #include "byteswap.h"
 #include "dma.h"
-#ifdef LIBRETRO
 #include "comm.h"
+#include "EngineLog.h"
 #include <cstdio>
 #include <cstdlib>
-#endif
 #include "BduBitstream.h"
 #include "mpe.h"
 #include "NuonMemoryMap.h"
@@ -627,7 +626,6 @@ static bool MainSdramDisabled(uint32 address)
          !(nuonEnv.busConfig.mainDma.memory & MainDmaConfig::EnableMemory);
 }
 
-#ifdef LIBRETRO
 // NIC11's uartsally driver accesses the board's CS0 through scalar DMA.
 // Its write-side acknowledgements and read-side event flags share an address.
 // With no serial traffic pending, writing the acknowledgement bits leaves
@@ -643,7 +641,6 @@ static void SamsungCs0Dma(MPE &mpe, uint32 flags, uint32 address, uint32 local)
   if(SamsungCs0Access(mpe.mpeIndex, mpe.pcexec, flags, address, value, word != nullptr) && read)
     *word = SwapBytes(value);
 }
-#endif
 
 void DMAOtherBus(MPE &requester, uint32 flags, uint32 base, uint32 internal)
 {
@@ -679,13 +676,11 @@ void DMAOtherBus(MPE &requester, uint32 flags, uint32 base, uint32 internal)
 
 void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32 intaddr)
 {
-#ifdef LIBRETRO
   if((baseaddr >> 24) == 0x90 && nuonEnv.executePlayerFlash)
   {
     SamsungCs0Dma(mpe, flags, baseaddr, intaddr);
     return;
   }
-#endif
   if(MainSdramDisabled(baseaddr)) return;
   const bool bRemote = flags & (1U << 28);
   const bool bDirect = flags & (1U << 27);
@@ -811,7 +806,6 @@ void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32
       pSrc32++;
       pDest32++;
     }
-#ifdef LIBRETRO
     // Trace the destination after a single vector has actually been copied.
     if(onMissingCommDevice && ((flags >> 16) & 0xffu) == 4 &&
        (baseaddr >> 28) == (MAIN_BUS_BASE >> 28))
@@ -819,17 +813,15 @@ void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32
       static const bool traceVectors = std::getenv("NUANCE_PERF_EVENTS") != nullptr;
       if(traceVectors)
       {
-        extern void libretro_log_info(const char *);
         const uint32 *v = pDest32 - 4;
         char line[160];
         std::snprintf(line, sizeof(line),
                       "N501 MDMA %s MPE%u PC=%08x main=%08x local=%08x copied=%08x %08x %08x %08x",
                       bRead ? "read" : "write", mpe.mpeIndex, mpe.pcexec, baseaddr, intaddr,
                       SwapBytes(v[0]), SwapBytes(v[1]), SwapBytes(v[2]), SwapBytes(v[3]));
-        libretro_log_info(line);
+        EngineLog(line);
       }
     }
-#endif
     return;
   }
   // continue with more complicated non-specialized DMA cases:

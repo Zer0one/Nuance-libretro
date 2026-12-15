@@ -106,9 +106,9 @@ Options that matter here:
 
 - `[Arm64NativeCode]`: `Enabled`, `Disabled` or `Auto`. `NUANCE_ARM64_JIT=0`
   in the environment switches the compiler off for one run.
-- `[MaxFrameRate]`: a cap on how fast a game draws, for example `30`. Tempest
-  3000 does not wait for the display and plays faster when it draws faster,
-  so 30 is the setting to use for it. `Disabled` by default.
+- `[MaxFrameRate]`: a cap on how fast a game draws, for example `30`.
+  `Disabled` by default. In the libretro core the same setting is the
+  **Maximum game frame rate** option.
 - `NUANCE_PERF=1` logs emulation speed, stalls and what the compiler could
   not compile; `NUANCE_LOG_FILE=<path>` writes the core's log to a file.
 
@@ -134,10 +134,9 @@ scaling. Close and reopen content after changing the renderer.
 changed while content is running. **Configuration File** uses the value loaded
 at game startup. For the RetroArch display effect, copy the [Nuance shader folder](dist/shaders/Nuance) into the frontend shader directory. With the `gl` video driver, set **CRT Filter** to **Disabled**, then select **Quick Menu → Shaders → Load Preset → Nuance → Nuance CRT.glslp**.
 
-**Tempest 3000: Frame Rate Hack** is always visible and defaults to **Disabled**.
-It can slow gameplay in the retail Tempest 3000 (USA, Europe) release. The core
-identifies the game by its boot program, so the hack applies to that release
-regardless of the disc image format or filename.
+**Maximum game frame rate** caps how fast every game draws (**Unlimited**, 30,
+24, 20 or 15 FPS); **Configuration File**, the default, uses `[MaxFrameRate]`
+from `nuance.cfg` (`Disabled` unless changed).
 
 **Quick Menu → Core Options → Video → Timing / FPS Overlay** uses the Model2EmuEx timing panel. Off is the default. Auto uses 13 px. Sizes from 11 to 14 px apply on resume. Each sample covers 61 frontend callbacks. **Actual** measures their wall-clock cadence. **Machine**, **Video**, **Audio** and **Audio Submit** show where callback time goes. **Worst** is the longest callback in the window. **Engine cap** estimates capacity from machine plus video time, and **Callback cap** uses total callback time. Both include any waits inside the measured code.
 
@@ -164,7 +163,8 @@ Enable `NUANCE_DVD_PLAYBACK` at configure time to build the experimental DVD
 path with FFmpeg. CMake finds `libavformat`, `libavcodec`, `libavutil` and
 `libswresample` through pkg-config. A reduced FFmpeg build needs the MPEG-PS
 and MPEG-video demuxers, MPEG-2 and AC-3 decoders, and their parsers.
-The optional Libretro build flag `-DNUANCE_DVD_CSS=ON` adds libdvdread (6.1 or later). Protected Samsung playback also needs its libdvdcss backend. DVD-Video packs are read from the mounted ISO or CHD. The Samsung firmware navigates the disc.
+Both DVD flags apply to the core and the standalone app and are off by default.
+The optional build flag `-DNUANCE_DVD_CSS=ON` adds libdvdread (6.1 or later). Protected Samsung playback also needs its libdvdcss backend. DVD-Video packs are read from the mounted ISO or CHD. The Samsung firmware navigates the disc.
 
 This path plays contiguous DVD cells from the mounted disc. The Libretro core reads DVD CHDs and single-track cooked MODE1 CD CHDs on demand with libchdr. Only the boot executable is extracted. Other CHD layouts retain the existing ISO extraction path.
 
@@ -211,6 +211,11 @@ Set `NUANCE_DATA_DIR` when launching from a shell to use a separate data directo
 The shared Arm64 JIT was backported from [jake74's macos-arm64 branch](https://github.com/jake74/NuanceResurrection/tree/796f1b5b26145613ae645b6e45805757eee6e142).
 It is enabled by default and falls back to the interpreter if its startup
 self-test fails. The macOS standalone app uses SDL and a macOS OpenGL context.
+
+The standalone app runs the same engine as the libretro core, on the same
+54 MHz machine scheduler: disc BIOS, direct CHD reading, guest file rules and
+timers behave as in the core with the Nuance BIOS. It feeds the first
+controller port only and does not boot the Samsung DVD-N501 firmware yet.
 
 ## Roadmap
 
