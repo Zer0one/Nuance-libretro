@@ -10,6 +10,7 @@
 #include "pe_loader.h"
 #include "archive.h"
 #include "DvdPhysicalFrame.h"
+#include "AriesDisplayDma.h"
 #include "AriesSubPicture.h"
 #include "Bios.h"
 #include "byteswap.h"
@@ -281,6 +282,10 @@ constexpr uint32 DMAC_STEP_ONE = 0x4000;
 // $02 scales it across the display: frame columns for each column shown, in 1/$800).
 constexpr uint32 DMAC_LINE = 8;
 constexpr uint32 DMAC_FETCH = 0xB;
+// The main channel's other fetch registers; AriesDisplayDma.h decodes all of them
+constexpr uint32 DMAC_FORMAT = 9;
+constexpr uint32 DMAC_ROWS = 0xA;
+constexpr uint32 DMAC_PHASE = 0xC;
 constexpr uint32 VDG2_MAIN_HSTEP = 0x02;
 // First line of a field the full display shows
 constexpr uint32 VDG_FIRST_LINE = 0x17;
@@ -292,6 +297,9 @@ uint32 dmacMainBase2;
 uint32 dmacMainStep;
 uint32 dmacMainLine;
 uint32 dmacMainFetch;
+uint32 dmacMainFormat;
+uint32 dmacMainRows;
+uint32 dmacMainPhase;
 uint32 dmacOsdBase;
 uint32 dmacSpBase;
 uint32 dmacHighlightBase;
@@ -312,6 +320,7 @@ uint32 dmacHighlightBase;
 constexpr uint32 VDG2_SP_CTRL = 0x04;       // bit 18: subpicture on
 constexpr uint32 VDG_SP_ENABLE = 0x40000;
 constexpr uint32 VDG2_MAIN_HSTART = 0x0D;
+constexpr uint32 VDG2_MAIN_HEND = 0x0E;
 constexpr uint32 VDG2_SP_ADDRESS = 0x2E;
 constexpr uint32 VDG2_SP_HSTART = 0x2F;     // quarter pixels, as the main channel's
 constexpr uint32 VDG2_SP_HEND = 0x30;
@@ -905,6 +914,12 @@ void SetDMACRegister(const uint32 command)
     dmacMainLine = data;
   else if(channel == DMAC_MAIN && reg == DMAC_FETCH)
     dmacMainFetch = data;
+  else if(channel == DMAC_MAIN && reg == DMAC_FORMAT)
+    dmacMainFormat = data;
+  else if(channel == DMAC_MAIN && reg == DMAC_ROWS)
+    dmacMainRows = data;
+  else if(channel == DMAC_MAIN && reg == DMAC_PHASE)
+    dmacMainPhase = data;
   else if(channel == DMAC_OSD && reg == DMAC_BASE)
     dmacOsdBase = data;
   else if(channel == DMAC_SP && reg == DMAC_BASE)
@@ -1104,6 +1119,18 @@ void UpdateDisplay()
   if(!bEnabled && !(vdgCtrl1 & VDG_CTRL1_OSD_ENABLE) && !bDisplayTaken)
     return;
   bDisplayTaken = true;
+
+  if(bEnabled && mode < VDG_MODE_MPEG_PROGRESSIVE)
+  {
+    //a pixmap the player draws itself (its screens, VLM-2), not a decoded frame
+    const AriesDisplayDma dma = { dmacMainBase << 7, dmacMainBase2 << 7, dmacMainLine, dmacMainFormat, dmacMainRows, dmacMainFetch, dmacMainPhase, dmacMainStep };
+    const AriesDisplayWindow window = { vdgRegs2[VDG2_MAIN_HSTART], vdgRegs2[VDG2_MAIN_HEND], vdgPixVstart, vdgPixVend };
+    if(VidShowDisplayChannel(mode, dma, window, VDG_FIRST_COLUMN, VDG_FIRST_LINE))
+    {
+      UpdateOsd();
+      return;
+    }
+  }
 
   const uint32 width = vdgPixPlen >> 2;
   const uint32 height = (vdgPixVend > vdgPixVstart) ? ((vdgPixVend - vdgPixVstart) << 1) : 0;
@@ -1362,6 +1389,9 @@ void PE_Load(MPE &mpe)
   dmacMainStep = 0;
   dmacMainLine = 0;
   dmacMainFetch = 0;
+  dmacMainFormat = 0;
+  dmacMainRows = 0;
+  dmacMainPhase = 0;
   dmacOsdBase = 0;
   dmacSpBase = 0;
   dmacHighlightBase = 0;

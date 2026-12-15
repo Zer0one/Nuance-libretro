@@ -150,6 +150,15 @@ void VidShowPresentationFrame(uint32 base, uint32 width, uint32 height, bool bIn
 // channel shows those instead: width x height 32-bit pixels (pixel type 4) in host memory, which
 // the caller keeps until the next call.
 void VidShowPresentationOverlay(uint32 base, uint32 width, uint32 height, uint32 pixType, const uint32* pixels = nullptr);
+// The main channel as display hardware registers give it: the picture the DMA controller's main
+// channel fetches (dma) in the VDG's display mode, in the VDG's window (originX, originY: the
+// display's first column and line). Returns false, with nothing changed, if the registers give no
+// picture this can show; a combination that is not supported is logged with its registers.
+struct AriesDisplayDma;
+struct AriesDisplayWindow;
+bool VidShowDisplayChannel(uint32 mode, const AriesDisplayDma& dma, const AriesDisplayWindow& window, uint32 originX, uint32 originY);
+// Logs a display channel's registers, once for each combination of mode, layout and fetch
+void VidLogUnsupportedDisplay(const char* channel, uint32 mode, const AriesDisplayDma& dma);
 void VidEndPresentation();
 void InitializeColorSpaceTables();
 void RenderVideo(int width, int height);

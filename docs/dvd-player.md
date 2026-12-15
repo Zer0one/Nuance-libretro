@@ -314,6 +314,8 @@ and the DMA controller (`$47`).
   from column 80.
 - The BIOS's `VidConfig` (`$8078EDB8`) builds the same register lists from `VidChannel`s, which is
   where the meanings above come from.
+- The player's screens and VLM-2 are pixmaps, not MPEG frames: main channel mode 2 (32 bits a
+  pixel). The channel's fetch registers describe them completely, see below.
 - The PE keeps a list of register writes sorted by video line and sends each at its line, moving
   the vertical interrupt line (`$12C`) on in every interrupt.
 
@@ -321,6 +323,52 @@ The PE builds several of these register writes with `or #n,<>#m,Sk` after an imm
 of 0, which llama writes for `n` from 16 to 31 (`or #25,<>#7,r3` is `8800 0000 9b23 b547`, giving
 `$32000000`). Nuance took `n` as signed there, so those writes came out as `$F3FFFFFF`-style long
 words with bit 31 set; it now takes the extension, as for the other immediate forms.
+
+### Display channel fetch registers
+
+`src/AriesDisplayDma.h` decodes these for both firmware paths. They come from the code that builds
+them: the BIOS's register builder (`$8078E8E0`, called by `VidConfig`, with its filter table at
+`$8066E0B4`) and the PE's line lists (`$805F6614`-`$805F6CCE`, `$805F7D82`-`$805F96C6`). "Seen"
+means observed in the register writes but not explained by that code.
+
+| Register | Bits | Meaning |
+| --- | --- | --- |
+| 0, 2 | 0-23 | base address / 128; register 2 the MPEG chroma plane |
+| 8 | 0-11 | row distance in units of 16 bytes: 32, 8, 16, 4 pixels of types 1, 2 (and 5), 3, 4 (and 6); 16 of an MPEG plane. Bits 10-11 never seen set |
+| 8 | 12-13 | 2 with the four-tap filter, otherwise 0 (probably the tap on the line itself) |
+| 8 | 14-15 | rows filtered for a line, less 1: 0 none, 1 two-tap, 3 four-tap |
+| 8 | 16-19 | `$F` from the BIOS. Bit 19 is clear in some MPEG line lists. Unknown |
+| 9 | 0-2 | stream: 7 pixmap, 5 MPEG 4:2:0 planes, 1 bytes (a subpicture's, `$1801`) |
+| 9 | 3-6 | MPEG: chroma phase of the line or field; 0 for a pixmap |
+| 9 | 7-10 | pixmap: NUON pixel type. MPEG: 2, and bit 10 in some lists of enlarged pictures (probably chroma interpolation) |
+| 9 | 11-13 | vertical filter: 3 none, 1 or 5 two-tap, 0 or 4 four-tap |
+| 9 | 14 | row distance counts 32 bytes instead of 16 (cluster pixmaps, and row skips over 7) |
+| 9 | 15 | 1 for pixmaps and progressive MPEG, 0 for interlaced MPEG (seen) |
+| 9 | 16 | 1 with the four-tap filter |
+| 9 | 17 | set by the BIOS always, by the PE for MPEG only. Unknown |
+| 9 | 18 | 16-bit pixels expanded to 32 bits (with a vertical filter): the VDG is in mode 2 |
+| 9 | 20-22 | rows of the picture for a step of 1: 1 progressive, 2 the two fields woven |
+| `$A` | 0-11 | lines fetched for the field (1 in a line list) |
+| `$A` | 12-23 | first row; the second field of a woven picture starts at row 1 |
+| `$B` | 0-11, 12-23 | pixels fetched of each row, first column; in units of 4 pixels (type 1), 2 (type 3, MPEG) or 1 |
+| `$C` | 0-23 | vertical position of the first line, in 1/`$4000` |
+| `$D` | 1-23 | vertical step for each line of a field, in 1/`$4000`; bit 0 a flag seen with MPEG |
+
+Line `i` of a field shows row `first + skip * floor((C + i * D) / $4000)`. The BIOS gives a
+progressive picture phases of 0 and half a step for the two fields; a step of 2 or more is halved
+and the row skip doubled.
+
+| Picture | Register 8 | Register 9 | `$A`-`$D` |
+| --- | --- | --- | --- |
+| player screen, 720 x 480 woven | `$0F005A` | `$22DA07` | 240 lines, 720 pixels, step `$4000` |
+| the same, two-tap filter | `$0F405A` | `$20EA07` | the same |
+| player screen, progressive | `$0F00xx` | `$129A07` | phase 0 or half the step |
+| VLM-2, 180 x 120 of rows 360 pixels apart, full screen | `$0F405A` | `$10AA07` | 240 lines, 180 pixels, step `$2000`, phase 0 or `$1000` |
+| player menu (OSD, mode 9) | `$0F002D` | `$209987` | 240 lines, 360 pairs, step `$4000` |
+
+Not modelled: the vertical filters themselves (the renderer scales the picture), main channel
+CLUT pixmaps, MPEG modes 16-19 fetched as a whole field in the firmware (Full) path. The core logs
+a combination it cannot show once, with its registers.
 
 ### Subpictures
 

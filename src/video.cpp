@@ -18,6 +18,7 @@
 void libretro_log_info(const char* text); // libretro.cpp
 #endif
 #include "video.h"
+#include "AriesDisplayDma.h"
 #ifdef LIBRETRO
 #include "TimingHud.h"
 #endif
@@ -852,7 +853,7 @@ void DrawSoftwareChannel(uint32 *framebuffer, const VidChannel &channel)
   {
     const int64 relative = int64(y) - channel.dest_yoff;
     const uint32 sourceY = uint32(channel.src_yoff + relative * channel.src_height / channel.dest_height);
-    const uint32 row = sourceY * uint32(channel.src_width);
+    const uint32 row = sourceY * ChannelStride(channel);
     uint32 *out = framebuffer + y * VIDEO_WIDTH;
     for (int x = left; x < right; ++x)
     {
@@ -1572,36 +1573,22 @@ static void SetChannelsChanged(const bool bLayout)
   }
 }
 
-void VidShowPresentationFrame(const uint32 base, const uint32 width, const uint32 height, const bool bInterlaced,
-                              const uint32 chroma, const uint32 frameHeight, const uint32 top, const uint32 shownHeight,
-                              const PresentationColumns& columns)
+// Keeps the program's channels for VidEndPresentation
+static void BeginPresentation()
 {
-  presentationColumns = columns;
-  presentationChroma = chroma;
-  presentationFrameHeight = frameHeight;
-  presentationTop = top;
-  presentationShownHeight = shownHeight;
+  if(bPresentation)
+    return;
+  presentationMainChannel = structMainChannel;
+  presentationOverlayChannel = structOverlayChannel;
+  bPresentationMainChannelActive = bMainChannelActive;
+  bPresentationOverlayChannelActive = bOverlayChannelActive;
+  presentationChannelState = channelState;
+  bPresentation = true;
+}
 
-  if(!bPresentation)
-  {
-    presentationMainChannel = structMainChannel;
-    presentationOverlayChannel = structOverlayChannel;
-    bPresentationMainChannelActive = bMainChannelActive;
-    bPresentationOverlayChannelActive = bOverlayChannelActive;
-    presentationChannelState = channelState;
-    bPresentation = true;
-  }
-
-  const bool bActive = (base != 0);
-  VidChannel channel;
-  memset(&channel, 0, sizeof(channel));
-  channel.dmaflags = bInterlaced ? 1 : 0;
-  channel.base = (int32)base;
-  channel.dest_width = structMainDisplay.dispwidth;
-  channel.dest_height = structMainDisplay.dispheight;
-  channel.src_width = (int32)width;
-  channel.src_height = (int32)height;
-
+static void SetPresentationMain(const VidChannel& channel)
+{
+  const bool bActive = (channel.base != 0);
   const bool bLayout = (bMainChannelActive != bActive) ||
     (bActive && ((channel.dmaflags != structMainChannel.dmaflags) || (memcmp(&channel.dest_xoff, &structMainChannel.dest_xoff, 8*sizeof(int32) + 4*sizeof(uint8)) != 0)));
   if(!bLayout && (!bActive || (channel.base == structMainChannel.base)))
@@ -1616,6 +1603,89 @@ void VidShowPresentationFrame(const uint32 base, const uint32 width, const uint3
   channelStatePrev = channelState;
   channelState = (channelState & CHANNELSTATE_OVERLAY_ACTIVE) | (bActive ? CHANNELSTATE_MAIN_ACTIVE : 0);
   SetChannelsChanged(bLayout);
+}
+
+void VidLogUnsupportedDisplay(const char* const channel, const uint32 mode, const AriesDisplayDma& dma)
+{
+  static uint32 logged[16][3];
+  static uint32 count = 0;
+  for(uint32 i = 0; i < (std::min)(count, 16U); i++)
+    if(logged[i][0] == mode && logged[i][1] == dma.layout && logged[i][2] == dma.fetch)
+      return;
+  uint32* const entry = logged[count++ % 16U];
+  entry[0] = mode;
+  entry[1] = dma.layout;
+  entry[2] = dma.fetch;
+
+  char text[256];
+  snprintf(text, sizeof(text), "Aries display: unsupported %s channel: mode %u, base %08X, chroma %08X, layout %06X, fetch %06X, lines %06X, columns %06X, phase %06X, step %06X",
+    channel, mode, dma.base, dma.chroma, dma.layout, dma.fetch, dma.lines, dma.columns, dma.phase, dma.step);
+#ifdef LIBRETRO
+  libretro_log_info(text);
+#else
+  fprintf(stderr, "%s\n", text);
+#endif
+}
+
+bool VidShowDisplayChannel(const uint32 mode, const AriesDisplayDma& dma, const AriesDisplayWindow& window, const uint32 originX, const uint32 originY)
+{
+  const AriesDisplaySource source = DecodeAriesDisplay(mode, dma);
+  if(source.kind == AriesDisplaySource::Kind::None)
+    return false;
+  const uint32 bytes = (source.pixelType == 4) ? 4 : 2;
+  // The renderers have no main channel CLUT, and keep a row's length in units of 8 pixels
+  if(source.kind != AriesDisplaySource::Kind::Pixmap || (source.pixelType != 2 && source.pixelType != 4) ||
+     source.width > VIDEO_WIDTH || source.height > VIDEO_HEIGHT || (source.pitch & 7U) || source.pitch > 0x7F8U ||
+     source.base < MAIN_BUS_BASE || source.base - MAIN_BUS_BASE > MAIN_BUS_SIZE - source.pitch * source.height * bytes)
+  {
+    VidLogUnsupportedDisplay("main", mode, dma);
+    return false;
+  }
+
+  BeginPresentation();
+  presentationColumns = {};
+  presentationChroma = presentationFrameHeight = presentationTop = presentationShownHeight = 0;
+  playerChromaBase = 0;
+  if(!bCanDisplayVideo)
+  {
+    structMainDisplay.bordcolor = 0x10808000; // Black
+    bCanDisplayVideo = true;
+  }
+  const AriesDisplayArea area = AriesWindowArea(window, source.fieldLines, originX, originY, VIDEO_WIDTH, VIDEO_HEIGHT);
+  VidChannel channel;
+  memset(&channel, 0, sizeof(channel));
+  channel.dmaflags = (int32)(((source.pitch / 8) << 16) | (source.pixelType << 4));
+  channel.base = (int32)source.base;
+  channel.dest_xoff = area.left;
+  channel.dest_yoff = area.top;
+  channel.dest_width = (int32)area.width;
+  channel.dest_height = (int32)area.height;
+  channel.src_width = (int32)source.width;
+  channel.src_height = (int32)source.height;
+  SetPresentationMain(channel);
+  return true;
+}
+
+void VidShowPresentationFrame(const uint32 base, const uint32 width, const uint32 height, const bool bInterlaced,
+                              const uint32 chroma, const uint32 frameHeight, const uint32 top, const uint32 shownHeight,
+                              const PresentationColumns& columns)
+{
+  presentationColumns = columns;
+  presentationChroma = chroma;
+  presentationFrameHeight = frameHeight;
+  presentationTop = top;
+  presentationShownHeight = shownHeight;
+
+  BeginPresentation();
+  VidChannel channel;
+  memset(&channel, 0, sizeof(channel));
+  channel.dmaflags = bInterlaced ? 1 : 0;
+  channel.base = (int32)base;
+  channel.dest_width = structMainDisplay.dispwidth;
+  channel.dest_height = structMainDisplay.dispheight;
+  channel.src_width = (int32)width;
+  channel.src_height = (int32)height;
+  SetPresentationMain(channel);
 }
 
 void VidShowPresentationOverlay(const uint32 base, const uint32 width, const uint32 height, const uint32 pixType, const uint32* const pixels)
@@ -2423,6 +2493,8 @@ void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width
 void VideoReset()
 {
   playerChromaBase = 0;
+  bPresentation = false;
+  presentationOverlayPixels = nullptr;
   frameLimitDue = 0.0;
   bCanDisplayVideo = false;
   bMainChannelActive = false;

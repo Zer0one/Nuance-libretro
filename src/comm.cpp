@@ -7,6 +7,7 @@
 #include "player_rom.h"
 #ifdef LIBRETRO
 #include "AriesAudioDma.h"
+#include "AriesDisplayDma.h"
 #include "AriesSubPicture.h"
 #endif
 #include "BduBitstream.h"
@@ -184,39 +185,21 @@ static bool FetchSubPicture(const AriesScanout &v, bool commands)
   return true;
 }
 
+static AriesDisplayDma MainDisplayDma(const AriesScanout &v)
+{
+  return {v.base, v.chromaBase, v.layout, v.fetch, (v.sourceY << 12) | v.fieldLines, v.width, v.firstLine, v.lineStep};
+}
+
 static void UpdateAriesScanout()
 {
   const auto &v = scanout;
   // Once the field list ends, leave its picture on screen as the next
   // field's registers arrive. An explicit VDG disable still blanks video.
   if((v.fieldComplete || v.mode == 16) && v.videoEnabled && v.mainEnabled) return;
-  const uint32 stride = (v.layout & 0xfffu) * 8;
-  // Linear, full-width packed Y/Cr/Cb/control, two interlaced fields.
-  // NIC11 encodes each field's size separately; consecutive rows in RAM
-  // belong to alternate fields. Present the two fields as one woven frame.
-  // The player field-list generator selects two fetch configurations for
-  // the same linear packed picture. Both use a physical stride in 8-pixel units.
-  const bool packedField = ((v.layout & 0xfff000u) == 0x0f0000u && v.fetch == 0x22da07u) ||
-                           ((v.layout & 0xfff000u) == 0x0f4000u && v.fetch == 0x20ea07u);
-  const bool woven = packedField && stride == v.width && v.sourceY <= 1 &&
-                     v.lineStep == 0x4000 && (v.firstLine == 0 || v.firstLine == 0x2000);
-  // In the scaled packed-pixel field list the pitch is in four-pixel units.
-  // The field phase is zero or half a step. Both fields sample the same
-  // progressive pixmap, advancing by a 14-fractional-bit step per field line.
-  const bool scaled = (v.layout & 0xfff000u) == 0x0f0000u && v.fetch == 0x129a07u &&
-                      (v.layout & 0xfffu) * 4 == v.width && !v.sourceY && v.lineStep &&
-                      (v.firstLine == 0 || v.firstLine == v.lineStep / 2);
-  const uint32 height = scaled ? uint32((uint64(v.lineStep) * v.fieldLines + 0x3fffu) >> 14)
-                               : v.fieldLines * 2;
-  if(!v.videoEnabled || !v.mainEnabled || v.mode != 2 || !v.width || v.width > VIDEO_WIDTH ||
-     (!woven && !scaled) || !v.fieldLines || v.fieldLines > VIDEO_HEIGHT / 2 ||
-     !height || height > VIDEO_HEIGHT || v.base < MAIN_BUS_BASE ||
-     v.base - MAIN_BUS_BASE > MAIN_BUS_SIZE - v.width * height * 4)
-  {
+  const auto &w = v.mainWindow;
+  if(!v.videoEnabled || !v.mainEnabled ||
+     !VidShowDisplayChannel(v.mode, MainDisplayDma(v), {w.left, w.right, w.top, w.bottom}, v.originX, v.originY))
     ShowPresentationMain(false);
-    return;
-  }
-  SetPresentationPixmap(false, (v.width / 8 << 16) | (4u << 4), v.base, v.width, height);
 }
 
 // Mode 16 repeats chroma across both rows of each progressive 4:2:0
@@ -225,25 +208,17 @@ static void UpdateAriesScanout()
 static bool PresentAriesMpegLine(const AriesScanout &v)
 {
   const auto &w = v.mainWindow;
-  const uint32 pitch = (v.layout & 0xfffu) * 16;
-  // Register B packs a count of pixel pairs and a crop origin in 8-pixel units.
-  const uint32 width = (v.width & 0x3fffu) * 2;
-  const uint32 sourceX = ((v.width >> 14) & 15u) * 8;
-  const uint32 fieldFetch = v.fetch & ~0x400u;
-  const bool fullRate = v.lineStep == 0x4001 &&
-                        (fieldFetch == 0x22196du || (fieldFetch & ~0x40u) == 0x129905u);
-  // The scaled field list varies the fetch phase by source row and field.
-  // Source format, pitch and window are common across those line requests.
-  const uint32 fetchFormat = v.fetch & 0xfffb0fu;
-  // For the linear MPEG layout the display presenter samples the programmed
-  // planes directly, as the PE does in Fast. Field and filter phases affect
-  // individual fetches, not the plane addresses, pitch or output window.
-  // The field list changes bits 19 and 14 while displaying the same
-  // progressive picture. The linear pitch remains the low ten bits.
-  const bool planar = (v.layout & 0xf7bc00u) == 0x070000u;
-  const bool scaled = v.lineStep && (planar || fetchFormat == 0x22090du || fetchFormat == 0x128905u);
-  if (v.mode != 16 || !v.videoEnabled || !v.mainEnabled || !width || width > VIDEO_WIDTH ||
-      (v.width >> 18) || pitch > VIDEO_WIDTH || sourceX + width > pitch || v.fieldLines != 1 || (!fullRate && !scaled)) return false;
+  // The firmware can turn the display off before the end of a line list. The
+  // rest of the list still reaches the DMA controller, with nothing to show.
+  if (!v.videoEnabled || !v.mainEnabled) return true;
+  // Field and filter phases and the source row belong to one line's fetch.
+  // The plane addresses, pitch and columns are common to the whole list.
+  const AriesDisplaySource source = DecodeAriesDisplay(v.mode, MainDisplayDma(v));
+  const uint32 pitch = source.pitch;
+  const uint32 width = source.width;
+  const uint32 sourceX = source.left;
+  if (v.mode != 16 || source.kind != AriesDisplaySource::Kind::MpegPlanes ||
+      width > VIDEO_WIDTH || pitch > VIDEO_WIDTH || v.fieldLines != 1) return false;
   if (w.bottom <= w.top || w.right <= w.left) return true;
   const uint32 destWidth = (w.right - w.left) / 4;
   const uint32 destHeight = (w.bottom - w.top) * 2;
@@ -270,33 +245,36 @@ static void UpdateAriesOverlay()
   const auto &w = v.overlayWindow;
   const auto &main = v.mainWindow;
   // Mode 9, with pixel doubling off: DMA transfers two indices per unit.
-  const uint32 width = o.pairs * 2;
-  const uint32 height = o.lines * 2;
+  const AriesDisplayDma dma = {o.base, 0, o.layout, o.fetch, (o.sourceY << 12) | o.lines, o.pairs, o.firstLine, o.lineStep};
+  const AriesDisplaySource source = DecodeAriesDisplay(o.mode, dma);
+  if (v.videoEnabled && o.enabled && source.kind == AriesDisplaySource::Kind::Unsupported)
+    VidLogUnsupportedDisplay("OSD", o.mode, dma);
+  const uint32 width = source.width;
+  const uint32 height = source.height;
   // The overlay begins one VDG tick later than main for pixel alignment.
   const bool aligned = w.left == main.left + 1 && w.right == main.right + 1 &&
                        w.top == main.top && w.bottom == main.bottom;
   if (v.videoEnabled && o.enabled && o.mode == 9 && v.fieldComplete &&
       (w.bottom <= w.top || w.right <= w.left || main.bottom <= main.top || main.right <= main.left))
     return; // Hold the last completed field through vertical blanking.
-  // A full-screen indexed menu can frame a smaller MPEG picture. Its
-  // window and source dimensions are independent of the movie window.
+  // A full-screen indexed menu can frame a smaller picture. Its
+  // window and source dimensions are independent of the main window.
   const bool fullOverlay = w.left == v.originX + 1 && width == VIDEO_WIDTH &&
                            w.right == w.left + width * 4 && height == VIDEO_HEIGHT;
   const bool coversMain = aligned && (v.mode == 16 ? width == v.width * 2
                                                     : width == v.width && o.lines == v.fieldLines);
-  const bool positioned = coversMain || (v.mode == 16 && fullOverlay);
+  const bool positioned = coversMain || fullOverlay;
   if (!v.videoEnabled || !o.enabled || o.mode != 9 || (o.control & 0x100u) ||
       !width || width > VIDEO_WIDTH || !height || height > VIDEO_HEIGHT ||
       !positioned || o.length != width * 4 || w.right - w.left != width * 4 ||
-      w.bottom - w.top != o.lines || (o.layout & 0xfff000u) != 0x0f0000u ||
-      (o.layout & 0xfffu) * 16 != width || o.fetch != 0x209987u ||
-      o.sourceY > 1 || (o.firstLine != 0 && o.firstLine != 0x2000) || o.lineStep != 0x4000 ||
-      o.base < MAIN_BUS_BASE || o.base - MAIN_BUS_BASE > MAIN_BUS_SIZE - width * height)
+      w.bottom - w.top != o.lines || source.kind != AriesDisplaySource::Kind::Pixmap ||
+      (source.pitch & 7) || source.pitch > 0x7f8 ||
+      source.base < MAIN_BUS_BASE || source.base - MAIN_BUS_BASE > MAIN_BUS_SIZE - source.pitch * height)
   {
     ShowPresentationOverlay(false);
     return;
   }
-  SetPresentationPixmap(true, ((width / 8) << 16) | (3u << 4), o.base, width, height);
+  SetPresentationPixmap(true, ((source.pitch / 8) << 16) | (3u << 4), source.base, width, height);
 }
 
 static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])

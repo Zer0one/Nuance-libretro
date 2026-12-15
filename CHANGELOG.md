@@ -16,6 +16,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - CD-Audio and Video CD playback with the Samsung firmware, read directly from
   CD CHDs.
 - Samsung front-panel display overlay (Video options).
+- VLM-2 on screen during CD-Audio playback with the Samsung firmware, in both
+  start modes. The fetch registers of the Aries display DMA controller are
+  decoded field by field in one place (`src/AriesDisplayDma.h`) for both paths,
+  in place of a list of known register values in Full and of MPEG frames only in
+  Fast. An unsupported combination is logged with its registers.
 - macOS standalone app (SDL, macOS OpenGL context, app bundle with BIOS files
   and default settings, persistent flash in `~/Library/Application Support/Nuance`),
   merged from the former `macos-standalone` branch.
@@ -34,6 +39,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - The standalone app now shares the libretro core's engine updates.
 
 ### Fixed
+- The software renderer read pixmaps whose rows are longer than the part shown
+  at the wrong row distance.
+- Full start mode could stop the Samsung firmware when it turned the display off
+  in the middle of an MPEG line list.
 - Arm64 difftest messages go to stderr outside the libretro core; the
   standalone app failed to link without it.
 - `ReplaceNewline` stopped only at a newline and ran past the end of a trimmed
