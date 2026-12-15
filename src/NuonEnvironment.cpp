@@ -1006,9 +1006,10 @@ void ReplaceNewline(char * const line, const char replaceChar, const uint32 maxI
 {
   uint32 index = 0;
 
-  while(index <= maxIndex)
+  // Stop at the terminator too: a trimmed line has no newline left to find.
+  while(index < maxIndex)
   {
-    if(line[index] == '\n')
+    if(line[index] == '\n' || line[index] == '\0')
       break;
 
     index++;
