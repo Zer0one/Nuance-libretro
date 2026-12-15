@@ -21,3 +21,6 @@ NuonEnvironment.h
 NativeCodeCache.h
 nuon-roms/
 *.extract/
+
+# Private notes, evidence and diagnostic builds
+.local/
