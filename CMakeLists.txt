@@ -262,7 +262,7 @@ if(BUILD_LIBRETRO)
     # so libchdr + miniz are linked in below for the libretro build too.
     # The Libretro panel uses the renderer backend only.
     list(FILTER NUANCE_SOURCES EXCLUDE REGEX "NuanceMain|GLWindow|InputManager|NuanceUI|imgui_impl")
-    add_library(nuance_libretro SHARED ${NUANCE_SOURCES} src/libretro.cpp src/TimingHud.cpp src/TimingHudPanel.cpp src/SamsungFrontPanel.cpp src/DiscBios.cpp src/LibretroMachineState.cpp src/LibretroSlot.cpp)
+    add_library(nuance_libretro SHARED ${NUANCE_SOURCES} src/libretro.cpp src/AriesBoard.cpp src/MachineScheduler.cpp src/TimingHud.cpp src/TimingHudPanel.cpp src/SamsungFrontPanel.cpp src/DiscBios.cpp src/LibretroMachineState.cpp src/LibretroSlot.cpp)
     set_target_properties(nuance_libretro PROPERTIES PREFIX "" OUTPUT_NAME "nuance_libretro")
     if(NOT NUANCE_GLES)
         target_sources(imgui_static PRIVATE external/imgui/backends/imgui_impl_opengl2.cpp)

@@ -17,23 +17,6 @@ void SamsungPanelOptions::Configure(const char* mode, const char* position, cons
     background = std::clamp(std::atoi(opacity), 0, 100);
 }
 
-void SamsungFrontPanel::Receive(unsigned command, const uint8_t* bytes, unsigned length)
-{
-    if (length == 4 && command >= 0x0c && command <= 0x0e) {
-        std::copy_n(bytes, numbers.size(), numbers.begin());
-    } else if (length == 1) {
-        switch (command) {
-        case 0x00: state = bytes[0]; initialized = true; break;
-        case 0x02: medium = bytes[0]; break;
-        case 0x03: indicators = bytes[0]; break;
-        case 0x04: repeat = bytes[0]; break;
-        case 0x06: special = bytes[0]; break;
-        case 0x07: speed = bytes[0]; break;
-        case 0x08: intensity = bytes[0]; break;
-        }
-    }
-}
-
 namespace {
 struct Stroke { float x1, y1, x2, y2; };
 // Perimeter, middle bar, diagonals and centre vertical. The glass leans right.

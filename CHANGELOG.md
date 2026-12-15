@@ -39,6 +39,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   no texture fill from the frame on a pixel type change; kprintf `%c`;
   nuance-cli warns about packets that cross a cache line.
 - The standalone app now shares the libretro core's engine updates.
+- The Aries board model (Samsung DVD-N501 Sally, front panel, drive, SPB,
+  CDI, raster, audio DMA, controller bus, timer 0) and the machine scheduler
+  moved from the libretro adapter into engine files, `src/AriesBoard.cpp` and
+  `src/MachineScheduler.cpp`, without changes in behaviour. The adapter hands
+  them plain values. They are built with the core only for now: the engine
+  code they use is still compiled only for libretro.
 
 ### Fixed
 - The software renderer read pixmaps whose rows are longer than the part shown

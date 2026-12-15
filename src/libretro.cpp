@@ -37,9 +37,8 @@
 #include "byteswap.h"
 #include "Utility.h"
 #include "comm.h"
-#include "AriesAudioDma.h"
-#include "AriesControllerBus.h"
-#include "SamsungSpb.h"
+#include "AriesBoard.h"
+#include "MachineScheduler.h"
 #include "dma.h"
 #include "audio.h"
 #include "mpe.h"
@@ -49,10 +48,6 @@
 #include "joystick.h"
 #include "video.h"
 #include "ExecuteMEM.h"
-#include "SamsungSally.h"
-#include "SamsungDvdDrive.h"
-#include "AriesTimer0.h"
-#include "AriesRasterTimer.h"
 #include "LibretroTiming.h"
 #include "TimingHud.h"
 #include "SamsungFrontPanel.h"
@@ -74,7 +69,6 @@
 extern TimingHud::BufferedPicture BufferedGamePicture();
 extern unsigned perfVidSyncCalls, perfVidChangeBaseCalls, perfVidSyncFields; // video.cpp
 static uint64_t perfAudioFrames = 0;
-static uint64 perf_packets[4] = {}; // packets executed per MPE since the last NUANCE_PERF report
 
 // Emulation thread state (see "Emulation thread" below).
 static std::thread emuThread;
@@ -93,14 +87,11 @@ static void CancelStateResume()
 }
 
 static double fastClockRate = 1.0;
-// Only changed while the emulation thread is stopped.
-static unsigned emuClockEpoch = 0;
 enum class WorkerRequest { Idle, Field, Stop };
 static std::atomic<WorkerRequest> workerRequest{WorkerRequest::Idle};
 static uint64 lastWorkerFieldUs = 0;
-// Incremented only at the emulated video interrupt. The worker is parked before sampling.
-static uint64 completedVideoFields = 0;
 static void StopEmuThread();
+static void FirmwareNotice(const char *text);
 
 // GLWindow stubs for libretro (no windowing needed)
 #include "GLWindow.h"
@@ -150,28 +141,6 @@ static bool game_loaded = false;
 static bool samsungFastSelectedAtLoad = false;
 static std::string frontendContentPath;
 static std::vector<uint8> n501Flash;
-static AriesAudioDma playerAudio;
-static AriesControllerBus playerControllers;
-static void PollPlayerRemote();
-static unsigned previousRemoteKeys;
-static AriesRasterTimer playerRaster;
-static MpeSchedulerState scheduler;
-uint64 PlayerSchedulerCycle() { return scheduler.schedulerCycle; }
-static SamsungDvdDrive playerDrive;
-CdMedium* SamsungDriveCd() { return playerDrive.trayOpen ? nullptr : playerDrive.cd.get(); }
-// RetroArch can request open, select and close while emulation is paused.
-// Keep the first transition until MIC2 acknowledges it, then apply the last.
-static struct {
-    std::shared_ptr<DiscSource> image;
-    std::shared_ptr<CdMedium> cd;
-    bool HasMedia() const { return image || cd; }
-    unsigned index = 0;
-    std::optional<bool> action;
-    bool requestedOpen = false;
-    bool keySent = false;
-    unsigned waitFields = 0;
-} playerDisk;
-SamsungSpb samsungSpb;
 
 // Audio buffer
 #define AUDIO_BUFFER_SIZE 4096
@@ -191,7 +160,7 @@ static uint16_t framebuffer1555[FB_WIDTH * ALLOCATED_TEXTURE_HEIGHT];
 // none of these lines - and to stderr otherwise.
 static retro_log_printf_t log_cb = nullptr;
 
-static void log_printf(const char* fmt, ...) {
+void log_printf(const char* fmt, ...) {
     char line[2048];
     va_list ap;
     va_start(ap, fmt);
@@ -719,9 +688,15 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
     DiscBios::SetButtons(buttons[0]);
 #endif
     if (nuonEnv.executePlayerFlash) {
-        PollPlayerRemote();
+        unsigned pressed = 0;
+        for (unsigned digit = 0; digit < 10; ++digit) {
+            if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
+                input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_KP0 + digit))
+                pressed |= 1u << digit;
+        }
+        PollPlayerRemote(pressed);
         for (unsigned port = 0; port < buttons.size(); ++port) {
-            auto &input = playerControllers.inputs[port];
+            auto &input = AriesControllerInput(port);
             input = {};
             input.buttons = buttons[port];
             if (nuonGamepadConnected[port] && controlMode == CONTROL_NUON_ANALOG) {
@@ -960,12 +935,6 @@ void retro_get_system_info(struct retro_system_info *info)
     info->block_extract = false; // let RetroArch extract ZIPs for us
 }
 
-static unsigned VideoFieldPeriodUs()
-{
-    const int period = nuonEnv.timer_rate[2];
-    return period > 0 ? unsigned(period) : 1000000u / VIDEO_HZ;
-}
-
 static double VideoTargetHz()
 {
     const auto period = VideoFieldPeriodUs();
@@ -977,7 +946,7 @@ static double reportedTargetHz = VIDEO_HZ;
 static unsigned reportedAudioRate = 32000;
 static unsigned OutputAudioRate()
 {
-    if (!n501Flash.empty()) return playerAudio.sampleRate;
+    if (!n501Flash.empty()) return AriesAudioRate();
     if (samsungFastSelectedAtLoad) {
 #ifdef NUANCE_DVD_PLAYBACK
         if (DvdPresentation::IsPlaying()) return 32000;
@@ -1002,6 +971,7 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
 void retro_init(void)
 {
     log_printf("libretro: retro_init start\n");
+    SetSamsungBoardNotice(FirmwareNotice);
     fflush(stderr);
     // Defer heavy init to retro_load_game
     log_printf("libretro: retro_init done\n");
@@ -1015,8 +985,7 @@ void retro_deinit(void)
     StopEmuThread();
     onMissingCommDevice = nullptr;
     n501Flash.clear();
-    playerDrive = {};
-    playerDisk = {};
+    ClearSamsungMedia();
     if (game_loaded) SetFrameClock(false);
     fastForward = false;
 #ifdef NUANCE_DVD_PLAYBACK
@@ -1129,7 +1098,7 @@ static void ResetGuest(bool bootMiniBios = true, bool preserveExternalRam = fals
     VideoReset();
     controller = nullptr;
     spinners = {};
-    ++emuClockEpoch;
+    StartNewClockEpoch();
     lastWorkerFieldUs = 0;
     nuonEnv.MPE3wait_fieldCounter = 0;
     if (!bootMiniBios && !preserveExternalRam) {
@@ -1239,337 +1208,32 @@ static bool ReadSamsungFlash(std::vector<uint8> &image)
     return true;
 }
 
-static void PauseAtMissingDevice(uint32 sender, uint32 target)
-{
-    const MPE &mpe = nuonEnv.mpe[sender];
-    log_printf("libretro: N501 MPE%u PC=%08x, unimplemented bus target %02x, packet %08x %08x %08x %08x, romCtrl=%08x, debugCtrl=%08x\n",
-               sender, mpe.pcexec, target, mpe.commxmit[0], mpe.commxmit[1], mpe.commxmit[2], mpe.commxmit[3], nuonEnv.romCtrl, nuonEnv.debugCtrl);
-    bRun = false;
-    if (target == COMM_ID_SPB && !(mpe.comminfo & 0xffu) && (mpe.commxmit[0] >> 16) == 0x03a0 && !samsungSpb.eeprom.present)
-        FirmwareNotice("Samsung DVD-N501 needs the 256-byte nuance/dvd-n501_xaa_ver1.2.nic5 EEPROM image for this transfer.");
-    else
-        FirmwareNotice("Samsung DVD-N501: firmware paused at an unemulated board device.");
-}
-
-static unsigned samsungCs0TraceCount;
-static SamsungSally samsungSally;
-static SamsungFrontPanel samsungFrontPanel;
-static bool PlayerReportedOpen()
-{
-    return playerDisk.action ? playerDisk.requestedOpen : playerDrive.trayOpen;
-}
-
 static retro_disk_control_callback playerDiskControl = {
-    [](bool open) {
-        if (!playerDisk.HasMedia()) return false;
-        playerDisk.requestedOpen = open;
-        if (!playerDisk.action && open != playerDrive.trayOpen) playerDisk.action = open;
-        return true;
-    },
-    PlayerReportedOpen,
-    [] { return playerDisk.index; },
-    [](unsigned index) {
-        if (!playerDisk.HasMedia() || !PlayerReportedOpen()) return false;
-        playerDisk.index = std::min(index, 1u);
-        return true;
-    },
-    [] { return playerDisk.HasMedia() ? 1u : 0u; },
+    SamsungTraySetEjectState,
+    SamsungTrayReportedOpen,
+    SamsungDiskIndex,
+    SamsungSetDiskIndex,
+    [] { return SamsungPlayerHasMedia() ? 1u : 0u; },
     [](unsigned, const retro_game_info *) { return false; },
     [] { return false; }
 };
 
-static void PollPlayerRemote()
-{
-    if (playerDisk.action) {
-        if (++playerDisk.waitFields > 10 * VIDEO_HZ) {
-            FirmwareNotice("Samsung DVD-N501: the player did not respond to the tray command.");
-            if (!playerDrive.trayOpen)
-                playerDisk.index = playerDrive.disc || playerDrive.cd ? 0u : 1u;
-            playerDisk.action.reset();
-            playerDisk.keySent = false;
-            playerDisk.waitFields = 0;
-        } else if (!playerDisk.keySent && !(samsungSally.status & 8)) {
-            // NIC11 maps panel code 0x0c to its state-dependent tray event.
-            playerDisk.keySent = samsungSally.ReceivePanel(0, 0x0c);
-        }
-    }
-    unsigned pressed = 0;
-    for (unsigned digit = 0; digit < 10; ++digit) {
-        if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
-            input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_KP0 + digit))
-            pressed |= 1u << digit;
-    }
-    // A held number sends one key. Keep a held new press eligible until
-    // the front panel can deliver it through Sally's receive latch.
-    previousRemoteKeys &= pressed;
-    for (unsigned digit = 0; digit < 10; ++digit) {
-        unsigned bit = 1u << digit;
-        if ((pressed & ~previousRemoteKeys & bit) && !(samsungSally.status & 8) && samsungSally.ReceivePanel(0, uint8(digit))) {
-            previousRemoteKeys |= bit;
-            break;
-        }
-    }
-}
-
-static void SetPlayerTray(bool open)
-{
-    if (playerDisk.action == open) {
-        playerDisk.action.reset();
-        if (playerDisk.requestedOpen != open) playerDisk.action = playerDisk.requestedOpen;
-        playerDisk.keySent = false;
-        playerDisk.waitFields = 0;
-    }
-    if (playerDrive.trayOpen == open) return;
-    if (!open) {
-        playerDrive.disc = playerDisk.index == 0 ? playerDisk.image : nullptr;
-        playerDrive.cd = playerDisk.index == 0 ? playerDisk.cd : nullptr;
-    }
-    playerDrive.SetTray(open, scheduler.schedulerCycle);
-    log_printf("libretro: N501 MIC2 command %02x, DVD tray %s\n", open ? 7 : 8, open ? "open" : "closed");
-}
-
-bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint32 &value, bool scalar)
-{
-    static const bool trace = getenv("NUANCE_PERF_EVENTS") != nullptr;
-    const bool read = (flags & (1u << 13)) != 0;
-    const bool handled = scalar && samsungSally.Access(read, address - 0x90000000u, value);
-    if (handled && !read && address == 0x90000010 && (samsungSally.count & 8))
-        samsungFrontPanel.Receive(samsungSally.frontPanelMode, samsungSally.tx, samsungSally.txSize);
-    if (handled && !read && address == 0x90000010 && !(samsungSally.count & 8) &&
-        playerDrive.cd && !playerDrive.trayOpen && samsungSally.txSize == 4 &&
-        samsungSally.tx[0] == 0x0b) {
-        const auto* msf = samsungSally.tx+1;
-        playerDrive.sector = msf[0]*4500u + msf[1]*75u + msf[2];
-        playerDrive.cd->Seek(playerDrive.sector);
-        playerDrive.offset = 0;
-        playerDrive.nextPacket = scheduler.schedulerCycle + 54000000/30;
-    }
-    if (handled && !read && address == 0x90000010 && samsungSally.count == 1 && playerDrive.cd && !playerDrive.trayOpen) {
-        if (samsungSally.tx[0] == 0x01 || samsungSally.tx[0] == 0x06)
-            playerDrive.nextPacket = SamsungDvdDrive::Never;
-        if (samsungSally.tx[0] == 0x43) samsungSally.ReceivePosition(playerDrive.cd->PositionQ());
-        if (samsungSally.tx[0] == 0x41) playerDrive.cd->RewindToc();
-        if (samsungSally.tx[0] == 0x42 && !samsungSally.receiveCount && !(samsungSally.status & 1))
-            samsungSally.ReceiveDriveStatus(playerDrive.cd->ReadToc());
-    }
-    if (handled && !read && address == 0x90000010 && samsungSally.count == 1 &&
-        samsungSally.tx[0] == 0x40 && !samsungSally.receiveCount && !(samsungSally.status & 1) &&
-        playerDisk.HasMedia()) {
-        const auto reply = playerDrive.Status(scheduler.schedulerCycle);
-        samsungSally.ReceiveDriveStatus(reply);
-        if (trace)
-            log_printf("libretro: N501 drive status RX %02x %02x %02x %02x %02x, DVD sectors read=%u\n",
-                       reply[0], reply[1], reply[2], reply[3], reply[4], playerDrive.sectorsRead);
-    }
-    if (handled && !read && address == 0x90000010 && samsungSally.count == 1) {
-        if (samsungSally.tx[0] == 7) SetPlayerTray(true);
-        if (samsungSally.tx[0] == 8) SetPlayerTray(false);
-    }
-    if (handled && !read && address == 0x90000010 && samsungSally.count == 5 && samsungSally.tx[0] == 5) {
-        playerDrive.RequestSector(samsungSally.tx + 1, scheduler.schedulerCycle);
-        static const bool traceSeeks = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;
-        if ((trace || traceSeeks) && playerDrive.requestedSector)
-            log_printf("libretro: N501 drive command 05 queued physical sector %08x, CDI command=%u, filter=%06x\n",
-                       *playerDrive.requestedSector, nuonEnv.busConfig.cdiCommand, nuonEnv.busConfig.cdiSectorId);
-    }
-    if (trace && handled && !read && address == 0x90000010) {
-        log_printf("libretro: N501 Sally TX %s mode=%u bytes=%u buffer=%02x %02x %02x %02x %02x\n",
-                   (samsungSally.count & 8) ? "panel" : "drive", samsungSally.frontPanelMode,
-                   samsungSally.txSize, samsungSally.tx[0], samsungSally.tx[1], samsungSally.tx[2],
-                   samsungSally.tx[3], samsungSally.tx[4]);
-    }
-    if (!handled || (trace && samsungCs0TraceCount < 24)) {
-        ++samsungCs0TraceCount;
-        log_printf("libretro: N501 CS0 MPE%u PC=%08x flags=%08x address=%08x data=%08x %s\n",
-                   mpe, pc, flags, address, value, handled ? "completed" : "pending");
-    }
-    if (!handled) {
-        bRun = false;
-        FirmwareNotice("Samsung DVD-N501: firmware paused at an unemulated CS0 board operation.");
-    }
-    return handled;
-}
-
-bool SamsungDvdHasModeledLeadIn()
-{
-    return playerDrive.disc && playerDrive.lastPosition.has_value();
-}
-
-static void SignalCdiReceive(MPE &receiver, unsigned tag)
-{
-    receiver.comminfo = (receiver.comminfo & 0xffu) | (tag << 16);
-    receiver.commctl = (receiver.commctl & ~COMM_SOURCE_ID_BITS) | (COMM_ID_CDI << 16) | COMM_RECV_BUFFER_FULL_BIT;
-    receiver.TriggerInterrupt(INT_COMMRECV);
-}
-
-static void DeliverCdiMasterResult()
-{
-    auto &bus = nuonEnv.busConfig;
-    auto &receiver = nuonEnv.mpe[bus.pendingCdiReceiver];
-    if ((bus.cdiConfig & (1u << 26)) || (receiver.commctl & COMM_DISABLED_BITS)) return;
-    // The synthesized DVD profile has no provisioned master keys. NIC11
-    // consumes the result in bits 47:32 and 23:0, including for bank B.
-    std::fill_n(receiver.commrecv, 4, 0u);
-    SignalCdiReceive(receiver, 0x80);
-    static const bool trace = getenv("NUANCE_PERF_EVENTS") != nullptr;
-    if (trace) log_printf("libretro: N501 CDI command 6 bank %c: neutral result delivered to MPE%u\n",
-                          (bus.cdiCssControl & 0x10u) ? 'A' : 'B', bus.pendingCdiReceiver);
-    bus.pendingCdiReceiver = AriesBusConfig::NoCdiReceiver;
-}
-
-// Both the drive and the CDI must be ready. A full guest receive register
-// holds off the next transfer without overwriting an unread packet.
-static void AdvanceDvdInput(uint64 cycle)
-{
-    auto &drive = playerDrive;
-    const auto &bus = nuonEnv.busConfig;
-    const unsigned dest = (bus.cdiConfig >> 5) & 0x7f;
-    if (drive.cd) {
-        const bool throughCdi=(bus.audioInput2Route & 4) != 0;
-        const unsigned target=throughCdi ? dest : (bus.audioInput2Format>>16)&127;
-        drive.nextPacket=cycle+128;
-        if (drive.trayOpen || target>=4 || ((bus.audioInput2Format >> 24) & 63) == 63 ||
-            (bus.audioInput2Format & 0x8000u) || (throughCdi && (bus.cdiConfig & (1u<<26)))) return;
-        auto& receiver=nuonEnv.mpe[target];
-        if (receiver.commctl & (COMM_DISABLED_BITS | COMM_RECV_BUFFER_FULL_BIT)) return;
-        unsigned tag,period;
-        if (!drive.cd->NextPacket(throughCdi,receiver.commrecv,tag,period)) {
-            drive.nextPacket=SamsungDvdDrive::Never;
-            return;
-        }
-        receiver.comminfo=(receiver.comminfo & 255) | (tag<<16);
-        receiver.commctl=(receiver.commctl & ~COMM_SOURCE_ID_BITS) | COMM_RECV_BUFFER_FULL_BIT |
-                         ((throughCdi ? COMM_ID_CDI : COMM_ID_AUDIO)<<16);
-        receiver.TriggerInterrupt(INT_COMMRECV);
-        drive.nextPacket=cycle+period;
-        return;
-    }
-    if (drive.readGeneration != bus.cdiReadGeneration) {
-        drive.readGeneration = bus.cdiReadGeneration;
-        drive.continuing = false;
-        if (drive.offset) {
-            drive.SkipSector(cycle);
-            return;
-        }
-    }
-    if ((bus.cdiConfig & 0x1f) != 6 || (bus.cdiConfig & (1u << 26)) ||
-        bus.cdiCommand != AriesBusConfig::CdiReadSector || dest >= 4 ||
-        bus.cdiPostFilter != 4 || (bus.cdiCssControl & 0x81)) {
-        drive.SkipSector(cycle);
-        return;
-    }
-    if (!drive.offset && !drive.continuing && !(bus.cdiCssControl & 8u) && drive.sector != bus.cdiSectorId) {
-        drive.SkipSector(cycle);
-        return;
-    }
-    auto &receiver = nuonEnv.mpe[dest];
-    if (receiver.commctl & COMM_DISABLED_BITS) {
-        drive.nextPacket = cycle + 16;
-        return;
-    }
-    if (!drive.offset && !drive.frame.Load(*drive.disc, drive.sector, drive.mediumSize)) {
-        drive.nextPacket = SamsungDvdDrive::Never;
-        return;
-    }
-    for (unsigned i = 0; i < 4; ++i) {
-        const auto *p = drive.frame.bytes.data() + drive.offset + i * 4;
-        receiver.commrecv[i] = (uint32(p[0]) << 24) | (uint32(p[1]) << 16) | (uint32(p[2]) << 8) | p[3];
-    }
-    const unsigned tag = drive.offset ? 0 : 0x20; // First byte of a new pack
-    SignalCdiReceive(receiver, tag);
-    drive.offset += 16;
-    drive.nextPacket = cycle + SamsungDvdDrive::CyclesPerSector / (drive.frame.bytes.size() / 16);
-    if (drive.offset == drive.frame.bytes.size()) {
-        static const bool trace = getenv("NUANCE_PERF_EVENTS") != nullptr;
-        static const bool traceSectors = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;
-        if (traceSectors || (trace && (drive.sector == *drive.requestedSector || drive.sector == DvdPhysicalFrame::DataStart)))
-            log_printf("libretro: N501 DVD physical sector %06x delivered to MPE%u (%u bytes)\n", drive.sector, dest, drive.offset);
-        drive.Advance();
-        drive.offset = 0;
-        drive.continuing = (bus.cdiCssControl & 4u) != 0;
-
-    }
-}
-
 static void LoadSamsungSettings()
 {
-    samsungSpb = {};
     const char *system = nullptr;
-    if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system) && system && *system) {
-        const auto path = std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic5";
-        if (FILE *file = fopen(path.c_str(), "rb")) {
-            samsungSpb.eeprom.present = fread(samsungSpb.eeprom.bytes.data(), 1, samsungSpb.eeprom.bytes.size(), file) == samsungSpb.eeprom.bytes.size() &&
-                                    fgetc(file) == EOF && !ferror(file);
-            fclose(file);
-        }
-    }
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system)) system = nullptr;
+    LoadSamsungSettings(system);
 }
 
 static void ResetSamsungPlayer(bool chipReset = false)
 {
-    samsungCs0TraceCount = 0;
-    const uint32 debugConfig = nuonEnv.debugCtrl & NuonEnvironment::DebugCtrlConfigMask;
-    if (chipReset) {
-        // The drive is outside Aries. Drop the chip-side stream and keep
-        // the mounted medium and the last position reported by the pickup.
-        playerDrive.nextPacket = SamsungDvdDrive::Never;
-        playerDrive.offset = 0;
-        playerDrive.continuing = false;
-        playerDrive.readGeneration = 0;
-        playerDrive.mediaSince = 0;
-    } else {
-        samsungSally = {};
-        samsungFrontPanel = {};
-        playerDrive = {};
-        playerDisk = {};
-        playerDrive.disc = DiscSource::openDvd(frontendContentPath.c_str());
-        if (!playerDrive.disc && !frontendContentPath.empty())
-            playerDrive.cd = CdMedium::Open(frontendContentPath.c_str());
-        playerDisk.image = playerDrive.disc;
-        playerDisk.cd = playerDrive.cd;
-        if (playerDisk.HasMedia())
-            environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
-    }
-    playerAudio = {};
-    if (playerDrive.cd) playerAudio.sampleRate=44100;
-    if (getenv("NUANCE_TRACE_IEC958")) {
-        playerAudio.digitalSink = [](unsigned index, uint32 left, uint32 right) {
-            if (index == 0)
-                log_printf("libretro: N501 IEC 958 block start: control=%08x left=%08x right=%08x\n",
-                           nuonEnv.busConfig.iecControl, left, right);
-        };
-    }
-    playerControllers = {};
-    previousRemoteKeys = 0;
-    playerRaster = {};
-    samsungSpb.command = {};
-    samsungSpb.completed = false;
-    if (!chipReset) samsungSpb.encoderRegisters = {};
-    samsungSpb.encoderNext.reset();
-    samsungSpb.eeprom.command = {};
-    if (!chipReset) samsungSpb.eeprom.pointer = 0;
-    samsungSpb.eeprom.pending.reset();
-    ResetAriesScanout();
-    if (!chipReset) {
-        nuonEnv.flashEEPROM.DiscardSaveFile();
-        nuonEnv.flashEEPROM.Reset();
-        memcpy(nuonEnv.flashEEPROM.GetBasePointer(), n501Flash.data(), n501Flash.size());
-    }
+    const uint32 debugConfig = BeginSamsungBoardReset(chipReset, frontendContentPath, n501Flash);
+    if (!chipReset && SamsungPlayerHasMedia())
+        environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
     ResetGuest(false, chipReset);
-    if (chipReset) nuonEnv.debugCtrl = debugConfig;
-    nuonEnv.busConfig.mainDma.memory = 0;
-    nuonEnv.executePlayerFlash = true;
-    RestoreCommTransmitter(0);
-    onMissingCommDevice = PauseAtMissingDevice;
-    // Model the internal loader handoff. NIC11 supplies the subsequent ODMA
-    // commands and branch addresses. No stage-two data is preloaded.
-    MPE &cpu = nuonEnv.mpe[0];
-    DMALinear(cpu, (32u << 16) | (1u << 13), ROM_BIOS_BASE, MPE_IRAM_BASE);
+    FinishSamsungBoardReset(chipReset, debugConfig);
     emuThreadWanted = false;
     SetFrameClock(false);
-    cpu.Go();
-    bRun = true;
-    log_printf("libretro: N501 reset: MPE0 PC=%08x, 128-byte NIC11 bootstrap\n", cpu.pcexec);
 }
 
 void retro_reset(void)
@@ -1835,7 +1499,7 @@ static bool LoadContent(std::string path, bool restarting)
     }
 
     log_printf("libretro: nuonEnv.Init()...\n"); fflush(stderr);
-    ++emuClockEpoch;
+    StartNewClockEpoch();
     lastWorkerFieldUs = 0;
     nuonEnv.MPE3wait_fieldCounter = 0;
     VideoReset();
@@ -1938,8 +1602,7 @@ static void UnloadContent(bool releaseRenderer)
     tempest3000Loaded = false;
     SetVideoFrameRateLimit(0);
     n501Flash.clear();
-    playerDrive = {};
-    playerDisk = {};
+    ClearSamsungMedia();
     onMissingCommDevice = nullptr;
     frontendContentPath.clear();
     if (releaseRenderer && !useSoftwareVideo && gl_initialized)
@@ -1965,329 +1628,22 @@ void retro_unload_game(void)
     UnloadContent(true);
 }
 
-static AriesTimer0 hardwareTimer0;
-
-static void AdvancePlayerRaster(uint64 cycle)
+static bool WorkerStopRequested()
 {
-    const uint64 deadline = playerRaster.next;
-    if (!playerRaster.Advance(cycle)) return;
-    nuonEnv.TriggerVideoInterrupt();
-    static const bool trace = getenv("NUANCE_TRACE_RASTER") != nullptr;
-    if (trace)
-        log_printf("libretro: VDG compare line %u tick %u due %llu delivered %llu\n",
-                   playerRaster.vertical, playerRaster.horizontal,
-                   (unsigned long long)deadline, (unsigned long long)cycle);
+    return workerRequest.load(std::memory_order_relaxed) == WorkerRequest::Stop;
 }
 
-void WriteAriesRasterTiming(uint32 reg, uint32 data)
-{
-    const uint64 cycle = scheduler.schedulerCycle;
-    AdvancePlayerRaster(cycle);
-    playerRaster.Write(reg, data, cycle);
-}
-
-
-bool WriteAriesAudioDma(uint32 reg, uint32 data)
-{
-    return playerAudio.Configure(nuonEnv, reg, data, scheduler.schedulerCycle);
-}
-
-bool StartAriesControllers(uint32 word)
-{
-    return playerControllers.Start(nuonEnv.busConfig, word, scheduler.schedulerCycle);
-}
-
-uint32 AriesControllerStatus()
-{
-    return scheduler.schedulerCycle < playerControllers.next && playerControllers.next != AriesControllerBus::Never ? 1u << 31 : 0;
-}
-
-uint32 ReadAriesAudioPointer() { return playerAudio.pointer; }
-
-static void AdvanceAriesTimer0(uint64 cycle)
-{
-    if (hardwareTimer0.Advance(cycle))
-        nuonEnv.ScheduleInterrupt(INT_SYSTIMER0);
-}
-
-bool AccessAriesTimer0(uint32 reg, bool write, uint32 &value)
-{
-    if (reg > 1 || (write && value > (reg ? 0xfffffu : 0xffu))) return false;
-    const uint64 cycle = scheduler.schedulerCycle;
-    AdvanceAriesTimer0(cycle);
-    if (write) {
-        hardwareTimer0.Write(reg, value);
-        if (!reg) nuonEnv.busConfig.timerPrescale = value;
-    } else {
-        value = hardwareTimer0.Read(reg, cycle);
-    }
-    return true;
-}
-static unsigned schedulerEpoch = ~0u;
-static uint64 lastHostTimingCheck;
-
-static void EnsureSchedulerStarted(uint64 guestNow)
-{
-    if (schedulerEpoch == emuClockEpoch)
-        return;
-    scheduler = {};
-    hardwareTimer0 = {};
-    scheduler.lastTimer0Us = scheduler.lastTimer1Us = scheduler.lastVideoUs = scheduler.lastAudioUs = guestNow;
-    scheduler.mpeCreditTime = guestNow;
-    scheduler.mpeCredit = 1;
-    schedulerEpoch = emuClockEpoch;
-    lastHostTimingCheck = 0;
-}
-
-// timerPre=53 divides the Aries 54 MHz clock to one tick per microsecond.
-bool WriteAriesTimer0(uint32 reload)
-{
-    if (reload > 0xfffffu) return false;
-    const int period = reload ? int(reload + 1) : -1;
-    if (nuonEnv.timer_rate[0] == period) return true;
-    // A changed reload for a running hardware counter takes effect only at
-    // rollover. Leave that operation pending until this path models it.
-    if (nuonEnv.timer_rate[0] > 0) return false;
-    const uint64 now = GuestTimeUs(useconds_since_start());
-    EnsureSchedulerStarted(now);
-    scheduler.lastTimer0Us = now;
-    nuonEnv.timer_rate[0] = period;
-    return true;
-}
-
-EmulationTimingState CaptureEmulationTiming()
-{
-    const auto clock = CaptureGuestClock(useconds_since_start());
-    EnsureSchedulerStarted(clock.elapsedUs);
-    return {clock, scheduler, {nuonEnv.timer_rate[0], nuonEnv.timer_rate[1], nuonEnv.timer_rate[2]}};
-}
-
-void RestoreEmulationTiming(const EmulationTimingState &state)
-{
-    RestoreGuestClock(state.clock, useconds_since_start());
-    scheduler = state.scheduler;
-    std::copy(state.timerRates.begin(), state.timerRates.end(), nuonEnv.timer_rate);
-    schedulerEpoch = ++emuClockEpoch;
-    lastHostTimingCheck = 0;
-}
-
-// Run the four MPEs, communication bus and devices up to the next video
-// field. The frontend and the dedicated worker use the same field boundary.
+// Run the machine up to the next video field. The frontend and the
+// dedicated worker use the same field boundary.
 static void RunEmulation(const bool bThreaded)
 {
-    nuonEnv.trigger_render_video = false;
-    uint32 cycles = 0;
-    const uint64 frame_budget_start = useconds_since_start();
-    const uint64 guestStart = GuestTimeUs(frame_budget_start);
-    EnsureSchedulerStarted(guestStart);
-    auto &[last_time0, last_time1, last_time2, last_time3, mpeCredit, schedulerCycle,
-           nextMpeCycle, mpeCreditTime, cycleFraction, init_frames] = scheduler;
-    // Give the BIOS more execution time during the first 100 frames.
-    const uint64 frame_budget_us = (init_frames < 100) ? 50000 : (n501PalProfile ? VideoFieldPeriodUs() : 16000u);
-    if (init_frames < 100)
-        ++init_frames;
-    // No MPE runs faster than the real one: an Aries MPE executes at most one
-    // packet per cycle of its 54 MHz clock. Games that do not wait for the
-    // display, Tempest 3000 among them, otherwise play too fast once the host
-    // can outrun the hardware. Elapsed host time supplies a common cycle budget
-    // for the four processors. NUANCE_MPE_HZ=<packets per second>
-    // changes the rate; 0 removes the limit.
-    static const int64_t mpeHz = getenv("NUANCE_MPE_HZ") ? atoll(getenv("NUANCE_MPE_HZ")) : 54000000;
-    const bool unlimited = fastForward && fastClockRate == 0.0;
-    const uint64 clockHz = mpeHz > 0 ? uint64(mpeHz) : 54000000;
-    uint64 clockCycle = schedulerCycle;
-    if (!unlimited)
-        cycleFraction = 0;
-    while (bRun && !nuonEnv.trigger_render_video)
-    {
-        cycles++;
-
-        // A native block can contain many packets. Schedule the MPE's next
-        // turn at the end of that block so peers can run in the meantime.
-        uint32 packetsThisRound = 0;
-        if (unlimited || !mpeHz || mpeCredit > 0) {
-            uint64 nextCycle = UINT64_MAX;
-            for (int i = 3; i >= 0; --i) {
-                MPE &mpe = nuonEnv.mpe[i];
-                if (!(mpe.mpectl & MPECTRL_MPEGO) || (i == 3 && nuonEnv.MPE3wait_fieldCounter))
-                    continue;
-                if (nextMpeCycle[i] <= schedulerCycle) {
-                    mpe.FetchDecodeExecute();
-                    const uint32 packets = mpe.cycleCounter;
-                    perf_packets[i] += packets;
-                    packetsThisRound += packets;
-                    nextMpeCycle[i] = schedulerCycle + std::max(1u, packets);
-                }
-                nextCycle = std::min(nextCycle, nextMpeCycle[i]);
-            }
-            if (nextCycle != UINT64_MAX) {
-                if (!unlimited && mpeHz)
-                    mpeCredit -= static_cast<int64_t>(nextCycle - schedulerCycle);
-                schedulerCycle = nextCycle;
-            } else if (unlimited) {
-                // No runnable MPE. Let the devices reach their next interrupt.
-                schedulerCycle += std::max<uint64>(1, clockHz * 16 / 1000000);
-            } else if ((nuonEnv.bPEPump && PlayerROM_IsPlayerRunning()) ||
-                       (nuonEnv.executePlayerFlash &&
-                        std::min({hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket}) != AriesTimer0::Never)) {
-                // A halted MPE may be waiting for this timer. Let its clock
-                // run even when there are no instruction packets to execute.
-                const auto nextDevice = std::min({hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket});
-                uint64 idleCycles = std::min<uint64>(864, nextDevice > schedulerCycle ? nextDevice - schedulerCycle : 1);
-                if (mpeHz) {
-                    idleCycles = std::min<uint64>(idleCycles, mpeCredit);
-                    mpeCredit -= static_cast<int64_t>(idleCycles);
-                }
-                schedulerCycle += idleCycles;
-            }
-        }
-        const bool bIdleRound = (unlimited || mpeHz) && packetsThisRound == 0;
-
-        if (schedulerCycle >= hardwareTimer0.nextInterrupt)
-            AdvanceAriesTimer0(schedulerCycle);
-
-        if (nuonEnv.executePlayerFlash && schedulerCycle >= playerRaster.next)
-            AdvancePlayerRaster(schedulerCycle);
-        if (nuonEnv.executePlayerFlash && schedulerCycle >= playerControllers.next)
-            playerControllers.Advance(nuonEnv, schedulerCycle);
-        if (nuonEnv.executePlayerFlash && schedulerCycle >= playerAudio.next)
-            playerAudio.Advance(nuonEnv, schedulerCycle);
-        if (nuonEnv.pendingCommRequests)
-            DoCommBusController();
-
-        if (nuonEnv.executePlayerFlash && (nuonEnv.debugCtrl & NuonEnvironment::SystemReset)) {
-            log_printf("libretro: N501 Aries system reset requested by firmware\n");
-            ResetSamsungPlayer(true);
-            return; // The next field starts a fresh scheduler epoch.
-        }
-
-        if (nuonEnv.executePlayerFlash && nuonEnv.busConfig.pendingCdiReceiver != AriesBusConfig::NoCdiReceiver)
-            DeliverCdiMasterResult();
-        if (nuonEnv.executePlayerFlash && schedulerCycle >= playerDrive.nextPacket)
-            AdvanceDvdInput(schedulerCycle);
-        if (DiscBios::cdStreaming) DiscBios::AdvanceCd(schedulerCycle);
-
-        if ((cycles % 5000) == 0 || bIdleRound ||
-            (nuonEnv.IsAudioSampleInterruptEnabled() && (cycles & 127u) == 0))
-        {
-            if (bIdleRound && bThreaded)
-                usleep(50);
-            const uint64 hostNow = useconds_since_start();
-            if (unlimited) {
-                // A zero frontend rate means run freely. Retired scheduler
-                // cycles advance every peripheral on the same virtual clock.
-                // Keep sub-microsecond precision across checks and fields.
-                cycleFraction += (schedulerCycle - clockCycle) * 1000000;
-                AdvanceFrameClock(cycleFraction / clockHz);
-                cycleFraction %= clockHz;
-                clockCycle = schedulerCycle;
-            } else if (fastForward) {
-                // Timers still run while a busy MPE executes. Compress idle
-                // waits, and use the frontend's target rate for busy periods.
-                // Keep fractions by measuring from the start of this call.
-                const uint64 due = guestStart + uint64((hostNow - frame_budget_start) * fastClockRate);
-                const uint64 current = GuestTimeUs(hostNow);
-                if (due > current)
-                    AdvanceFrameClock(due - current);
-                else if (bIdleRound || !mpeHz)
-                    AdvanceFrameClock(16);
-            }
-            const uint64 new_time = GuestTimeUs(hostNow);
-            {
-                // NUANCE_PERF: report any gap of more than 20 ms between two looks
-                // at the clock - the emulation stood still for that long.
-                static const bool bStalls = getenv("NUANCE_PERF") != nullptr;
-                if (bStalls && lastHostTimingCheck && hostNow - lastHostTimingCheck > 20000)
-                    log_printf("libretro: perf: emulation stalled for %.0f ms (MPE pcs %08X %08X %08X %08X)\n", (hostNow - lastHostTimingCheck) / 1000.0,
-                        nuonEnv.mpe[0].pcexec, nuonEnv.mpe[1].pcexec, nuonEnv.mpe[2].pcexec, nuonEnv.mpe[3].pcexec);
-                lastHostTimingCheck = hostNow;
-            }
-            if (unlimited) {
-                // Resume paced execution without accumulating catch-up credit.
-                mpeCreditTime = new_time;
-                mpeCredit = 1;
-            } else if (mpeHz) {
-                // At most 4 ms of credit, so a stall is not followed by a burst.
-                const int64_t earned = (int64_t)((new_time - mpeCreditTime) * (uint64)mpeHz / 1000000);
-                const int64_t most = (int64_t)mpeHz / 250;
-                mpeCredit = std::min(most, mpeCredit + earned);
-                mpeCreditTime = new_time;
-            }
-            // Keep shutdown and input responsive if a field takes unusually long.
-            if (bThreaded && workerRequest.load(std::memory_order_relaxed) == WorkerRequest::Stop)
-                break;
-            if ((hostNow - frame_budget_start) >= ((unlimited || bThreaded) ? 300000 : frame_budget_us)) {
-                static int flog = 0;
-                if (flog < 5) { fprintf(stderr, "FRAME[%u]: %u cycles in %lums budget=%lums\n", init_frames, cycles, (unsigned long)(hostNow - frame_budget_start)/1000, (unsigned long)frame_budget_us/1000); flog++; }
-                break;
-            }
-
-            PollSystemTimer2(new_time);
-
-            if (nuonEnv.timer_rate[0] > 0 && new_time >= last_time0 + (uint64)nuonEnv.timer_rate[0]) {
-                nuonEnv.ScheduleInterrupt(INT_SYSTIMER0); last_time0 = new_time;
-            } else if (nuonEnv.timer_rate[0] <= 0) last_time0 = new_time;
-
-            if (nuonEnv.timer_rate[1] > 0 && new_time >= last_time1 + (uint64)nuonEnv.timer_rate[1]) {
-                nuonEnv.ScheduleInterrupt(INT_SYSTIMER1); last_time1 = new_time;
-            } else if (nuonEnv.timer_rate[1] <= 0) last_time1 = new_time;
-
-            {
-                const uint64 vidRate = VideoFieldPeriodUs();
-                if (new_time >= last_time2 + vidRate) {
-                    IncrementVideoFieldCounter();
-                    ++completedVideoFields;
-                    if (!nuonEnv.executePlayerFlash || !playerRaster.configured)
-                        nuonEnv.TriggerVideoInterrupt();
-                    nuonEnv.trigger_render_video = true;
-                    const uint32 fieldCounter = SwapBytes(*((uint32*)&nuonEnv.systemBusDRAM[VIDEO_FIELD_COUNTER_ADDRESS & SYSTEM_BUS_VALID_MEMORY_MASK]));
-                    if (nuonEnv.MPE3wait_fieldCounter)
-                        MediaAdvanceVideoWait(vidRate);
-                    if (fieldCounter >= nuonEnv.MPE3wait_fieldCounter)
-                        nuonEnv.MPE3wait_fieldCounter = 0;
-                    // Keep the field phase across ordinary polling lateness. A
-                    // long stall starts a new interval rather than creating
-                    // a burst of guest interrupts for missed fields.
-                    last_time2 += vidRate;
-                    if (new_time - last_time2 >= vidRate)
-                        last_time2 = new_time;
-                }
-            }
-
-            // Audio: feed the host audio ring (RetroArch drains it via
-            // DrainAudioRing below). Push one Nuon audio period when the game has
-            // re-armed its HALF/WRAP interrupt and INT_AUDIO is not already
-            // pending. The pacing interval is the period's TRUE playback duration
-            // at the Nuon rate (AudioPeriodIntervalUs), not the 60Hz video field:
-            // a period is half the game-chosen DMA buffer (1K..64K), so pacing on
-            // the field overproduces for >4K buffers (RetroArch audio_sync then
-            // throttles the whole frontend -> slowdown) and underruns for <4K.
-            const uint64 audioIntervalUs = nuonEnv.AudioPeriodIntervalUs();
-            if (audioIntervalUs > 0) {
-                if (!nuonEnv.IsSampleAudioActive() && nuonEnv.pNuonAudioBuffer &&
-                    (new_time >= last_time3 + audioIntervalUs) &&
-                    ((nuonEnv.nuonAudioChannelMode & ENABLE_AUDIO_DMA && nuonEnv.IsAudioSampleInterruptEnabled()) ||
-                     ((nuonEnv.nuonAudioChannelMode ^ nuonEnv.oldNuonAudioChannelMode) & (ENABLE_WRAP_INT | ENABLE_HALF_INT))) &&
-                    ((((nuonEnv.mpe[0].intsrc & nuonEnv.mpe[0].inten1) | (nuonEnv.mpe[1].intsrc & nuonEnv.mpe[1].inten1) | (nuonEnv.mpe[2].intsrc & nuonEnv.mpe[2].inten1) | (nuonEnv.mpe[3].intsrc & nuonEnv.mpe[3].inten1)) & INT_AUDIO) == 0)) {
-                    if (nuonEnv.TryPushAudioPeriod()) {
-                        // Keep to the schedule, not to when this check happened to run:
-                        // the check is only made every few thousand emulation steps and
-                        // not at all between retro_run calls, so restarting the interval
-                        // from "now" made every period a little late and delivered less
-                        // audio than playback consumes - audible as gaps. If the game has
-                        // fallen a whole period behind there is nothing to catch up to,
-                        // so start again from here.
-                        last_time3 += audioIntervalUs;
-                        if (new_time - last_time3 >= audioIntervalUs)
-                            last_time3 = new_time;
-                    }
-                }
-            } else last_time3 = new_time;
-            if (!nuonEnv.executePlayerFlash) nuonEnv.PumpSampleAudio(new_time);
-        }
-
-        nuonEnv.TriggerScheduledInterrupts();
-    }
+    MachineFieldOptions options;
+    options.threaded = bThreaded;
+    options.fastForward = fastForward;
+    options.fastClockRate = fastClockRate;
+    options.stopRequested = bThreaded ? WorkerStopRequested : nullptr;
+    if (RunMachineField(options) == MachineFieldEnd::SystemReset)
+        ResetSamsungPlayer(true);
 }
 
 // The frontend requests one field and waits for its completion. The worker
@@ -2530,7 +1886,7 @@ void retro_run(void)
         const uint64 guest = GuestTimeUs(now);
         const uint32 field = SwapBytes(*reinterpret_cast<const uint32 *>(
             &nuonEnv.systemBusDRAM[VIDEO_FIELD_COUNTER_ADDRESS & SYSTEM_BUS_VALID_MEMORY_MASK]));
-        const bool sameWindow = sampleEpoch == emuClockEpoch && sampleFastForward == fastForward;
+        const bool sameWindow = sampleEpoch == ClockEpoch() && sampleFastForward == fastForward;
         if (sameWindow) {
             ++submissions;
             if (field != lastField)
@@ -2544,7 +1900,7 @@ void retro_run(void)
                     (unsigned long long)(guest - sampleGuest), field - sampleField,
                     submissions, freshFields, perfVidChangeBaseCalls - sampleFlips,
                     perfVidSyncCalls - sampleSyncs, (unsigned long long)(traceAudioFrames - sampleAudio));
-            sampleEpoch = emuClockEpoch;
+            sampleEpoch = ClockEpoch();
             sampleFastForward = fastForward;
             sampleHost = now;
             sampleGuest = guest;
@@ -2637,8 +1993,8 @@ void retro_run(void)
         retro_get_system_av_info(&av);
         environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
     }
-    const SamsungFrontPanel* panel = !n501Flash.empty() && samsungPanelOptions.size && samsungFrontPanel.initialized
-        ? &samsungFrontPanel : nullptr;
+    const SamsungFrontPanel* panel = !n501Flash.empty() && samsungPanelOptions.size
+        ? SamsungFrontPanelState() : nullptr;
     const auto videoStart = stamp();
     if (omitPicture) {
         video_cb(nullptr, FB_WIDTH, FB_HEIGHT, 0);
@@ -2718,7 +2074,7 @@ void retro_run(void)
     uint32 frames = nuonEnv.DrainAudioRing(audio_buffer, AUDIO_BUFFER_SIZE / 2);
 #endif
     if (nuonEnv.executePlayerFlash)
-        frames = playerAudio.Drain(audio_buffer, AUDIO_BUFFER_SIZE / 2);
+        frames = DrainAriesAudio(audio_buffer, AUDIO_BUFFER_SIZE / 2);
     perfAudioFrames += frames;
     if (traceTiming) traceAudioFrames += frames;
     const auto submitStart = stamp();
@@ -2736,7 +2092,7 @@ void retro_run(void)
 #endif
         const auto now = stamp();
         times.run = now - runStart;
-        TimingHud::Sample(now, completedVideoFields, emuClockEpoch, targetHz, fastForward,
+        TimingHud::Sample(now, CompletedVideoFields(), ClockEpoch(), targetHz, fastForward,
                           !omitPicture && (useSoftwareVideo || gl_initialized), image, times);
     }
 }
