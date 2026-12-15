@@ -302,6 +302,7 @@ void PutGuest32(const MPE& mpe, const uint32 address, const uint32 value)
 }
 
 // HAL entry offsets
+constexpr uint32 HAL_BYTECOPY = 0x160;
 constexpr uint32 HAL_NVGETSIZE = 0x1B8;
 constexpr uint32 HAL_NVGETSTATUS = 0x1C0;
 constexpr uint32 HAL_NVINSTALL = 0x1C8;
@@ -667,6 +668,18 @@ bool HAL_Call(MPE& mpe, const uint32 offset)
     case HAL_SIRESET:
     case HAL_SIGETSTATUS:
       break;
+    case HAL_BYTECOPY:
+    {
+      //r0 source, r1 destination, r2 bytes, of any alignment. The HAL's routine stores nothing but
+      //the bytes copied, and returns with r0 and r1 after the last ones.
+      const uint32 length = mpe.regs[2];
+      for(uint32 i = 0; i < length; i++)
+        *Guest(mpe, mpe.regs[1] + i) = *Guest(mpe, mpe.regs[0] + i);
+      mpe.regs[1] += length;
+      mpe.regs[2] = 0;
+      result = (int32)(mpe.regs[0] + length);
+      break;
+    }
     case HAL_NVGETSIZE:
       result = NV_SIZE;
       break;

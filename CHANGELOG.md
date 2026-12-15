@@ -21,6 +21,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   decoded field by field in one place (`src/AriesDisplayDma.h`) for both paths,
   in place of a list of known register values in Full and of MPEG frames only in
   Fast. An unsupported combination is logged with its registers.
+- The HAL's `HALBYTECOPY` in Fast start mode, which VLM-2 uses to collect its
+  audio samples.
 - macOS standalone app (SDL, macOS OpenGL context, app bundle with BIOS files
   and default settings, persistent flash in `~/Library/Application Support/Nuance`),
   merged from the former `macos-standalone` branch.
