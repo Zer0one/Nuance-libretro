@@ -42,7 +42,9 @@ extern NuonEnvironment nuonEnv;
 extern NuancePrintHandler printHandlers[];
 extern NativeEmitHandler emitHandlers[];
 extern void (*a64MemoryTraceHook)(uint32 address, void *pointer);
+#ifdef LIBRETRO
 void libretro_log_info(const char* text);
+#endif
 
 namespace {
 
@@ -104,7 +106,11 @@ void Log(const char * const fmt, ...)
   va_start(ap, fmt);
   vsnprintf(line, sizeof(line), fmt, ap);
   va_end(ap);
+#ifdef LIBRETRO
   libretro_log_info(line);
+#else
+  fprintf(stderr, "%s\n", line);
+#endif
 }
 
 // Everything about the MPE a run can change and the test compares or restores.
