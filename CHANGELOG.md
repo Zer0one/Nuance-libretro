@@ -23,6 +23,14 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ### Changed
 - Merged the official project (andkrau/NuanceResurrection) at `95e0e6c`,
   including the Samsung application/PE fast-start path and MPE0 ROM tables.
+- Merged the official project at `2382c4f`: BIOS calls accept pointers into
+  another MPE's memory; `DeviceDetect` returns -1 for slots outside the
+  Controller array; a connected controller is announced with `status` set;
+  `MediaInitMPE` starts the media MPE without a pending branch; writing `cc`
+  leaves `cf0`/`cf1` alone (interpreter and both compilers); pixel type 6
+  stores Z with `st_pz`; pixel DMA indexes are signed for backward transfers;
+  no texture fill from the frame on a pixel type change; kprintf `%c`;
+  nuance-cli warns about packets that cross a cache line.
 - The standalone app now shares the libretro core's engine updates.
 
 ### Fixed

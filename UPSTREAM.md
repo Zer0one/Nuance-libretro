@@ -17,11 +17,21 @@ ported and credited in the commit message. Record every integration here.
 | --- | --- |
 | Repository | [andkrau/NuanceResurrection](https://github.com/andkrau/NuanceResurrection) |
 | Branch | `master` |
-| Integrated revision | `95e0e6c` (2026-12-12, "Merge pull request #157 from MoparStephen/mpe0-rom-tables") |
-| How | Full merge, commit `1947764` (33 conflicts resolved) |
-| Not yet integrated | 18 commits up to `2382c4f` (2026-12-15), checked 2026-12-15 |
+| Integrated revision | `2382c4f` (2026-12-15, "Merge pull request #163 from jim-edwards/kprintf-char") |
+| How | Full merges: `1947764` up to `95e0e6c` (33 conflicts resolved), then the merge of `2382c4f` (18 commits; conflicts in `src/dma.cpp`, `src/video.cpp`, `src/joystick.cpp`, resolved as below) |
+| Not yet integrated | Nothing, checked 2026-12-15 |
 | License | `License.txt` (non-commercial redistribution) |
 | Push | Disabled |
+
+Merge of `2382c4f`: `src/dma.cpp` and `src/video.cpp` take the official
+version (the same fixes were already here; the official comments are kept).
+In `src/joystick.cpp`, `ControllerInitialize` keeps this fork's per-slot
+initialization, where a slot has a controller only when one is connected (a
+DVD player needs no controller), and takes the official status rule: a
+connected controller has `status` set as well as `changed` when it is
+announced (`a0cc854`). The official "controller 1 is always connected" is not
+adopted. `DeviceDetect` takes the official -1 (unchanged) for slots outside
+the Controller array or before it exists (`5ecbbf3`).
 
 ## libretro: libretro mirror
 
@@ -29,7 +39,7 @@ ported and credited in the commit message. Record every integration here.
 | --- | --- |
 | Repository | [libretro/NuanceResurrection](https://git.libretro.com/libretro/NuanceResurrection) (GitLab) |
 | Branch | `master` |
-| State | Identical to `upstream` at `95e0e6c` when last fetched (2026-12-15) |
+| State | Identical to `upstream` at `2382c4f` when last fetched (2026-12-15) |
 | Why tracked | It could diverge from andkrau in the future |
 | Push | Disabled |
 

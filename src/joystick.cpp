@@ -40,17 +40,21 @@ void ControllerInitialize(MPE &mpe)
   for(uint32 i = 0; i < NUM_CONTROLLER_ENTRIES; i++)
   {
     controller[i] = {};
+    //a connected controller has status set either way: a program that clears changed itself and
+    //then reads status would otherwise see no controller
     if (GamepadConnected(i))
-      controller[i].config = SwapBytes((uint32)(nuonControllerAnnounceAtBoot ? CONTROLLER_CHANGED_BIT : CONTROLLER_STATUS_BIT) | nuonControllerProperties);
+      controller[i].config = SwapBytes((uint32)(nuonControllerAnnounceAtBoot ? CONTROLLER_CHANGED_BIT : 0) | (uint32)CONTROLLER_STATUS_BIT | nuonControllerProperties);
   }
 }
 
 void DeviceDetect(MPE &mpe)
 {
   const uint32 slot = mpe.regs[0];
-  if (!controller || slot >= NUM_CONTROLLER_ENTRIES)
+
+  // no such slot (programs also pass -1), or no Controller array yet: nothing changed
+  if((slot >= NUM_CONTROLLER_ENTRIES) || !controller)
   {
-    mpe.regs[0] = 0;
+    mpe.regs[0] = 0xFFFFFFFFU;
     return;
   }
 #ifndef LIBRETRO

@@ -1356,8 +1356,10 @@ render_main_buffer:
         ? pMainChannelBuffer : (void*)mainChannelBuffer;
     if(bMainTexturePixType != pixType) // format change or never created?
     {
-      glTexImage2D(TEXTURE_TARGET, 0, mainInternalTextureFormat, ALLOCATED_TEXTURE_WIDTH, ALLOCATED_TEXTURE_HEIGHT,
-                   0, mainExternalTextureFormat, mainPixelType, nullptr);
+      // Storage only: the frame holds src_width x src_height pixels (at its own stride), not the
+      // allocated size, so filling the whole texture from it read rows at the wrong stride and past
+      // its end (a frame of garbage at each pixel type change). The upload below fills it.
+      glTexImage2D(TEXTURE_TARGET,0,mainInternalTextureFormat, ALLOCATED_TEXTURE_WIDTH, ALLOCATED_TEXTURE_HEIGHT, 0,mainExternalTextureFormat,mainPixelType, nullptr);
       bMainTexturePixType = pixType;
     }
     UploadChannelTexture(videoTexInfo.mainTexPBO, structMainChannel.src_width, structMainChannel.src_height, mainInternalTextureBPC, mainExternalTextureFormat, mainPixelType, mainPixels,
@@ -1382,8 +1384,8 @@ render_main_buffer:
         ? pOverlayChannelBuffer : (void*)overlayChannelBuffer;
     if(bOverlayTexturePixType != pixType) // format change or never created?
     {
-      glTexImage2D(TEXTURE_TARGET, 0, osdInternalTextureFormat, ALLOCATED_TEXTURE_WIDTH, ALLOCATED_TEXTURE_HEIGHT,
-                   0, osdExternalTextureFormat, osdPixelType, nullptr);
+      // Storage only, as the main channel's: the upload below fills it
+      glTexImage2D(TEXTURE_TARGET,0,osdInternalTextureFormat, ALLOCATED_TEXTURE_WIDTH, ALLOCATED_TEXTURE_HEIGHT, 0,osdExternalTextureFormat, osdPixelType, nullptr);
       bOverlayTexturePixType = pixType;
     }
     UploadChannelTexture(videoTexInfo.osdTexPBO, structOverlayChannel.src_width, structOverlayChannel.src_height, osdInternalTextureBPC, osdExternalTextureFormat, osdPixelType, osdPixels,
@@ -1522,7 +1524,7 @@ void UpdateBufferLengths()
 
 void VidQueryConfig(MPE &mpe)
 {
-  VidDisplay * const displayStruct = (VidDisplay *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, mpe.regs[0]);
+  VidDisplay * const displayStruct = (VidDisplay *)nuonEnv.GetPointerToBiosParam(mpe, mpe.regs[0], sizeof(VidDisplay));
 
   displayStruct->dispwidth = structMainDisplay.dispwidth;
   displayStruct->dispheight = structMainDisplay.dispheight;
@@ -1676,7 +1678,7 @@ void VidConfig(MPE &mpe)
   VidDisplay maindisplay;
   if(display_addr)
   {
-    const VidDisplay *const pMainDisplay = (VidDisplay *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, display_addr);
+    const VidDisplay *const pMainDisplay = (VidDisplay *)nuonEnv.GetPointerToBiosParam(mpe, display_addr);
     memcpy(&maindisplay,pMainDisplay,sizeof(VidDisplay));
     SwapScalarBytes((uint32 *)&maindisplay.bordcolor);
   }
@@ -1709,7 +1711,7 @@ void VidConfig(MPE &mpe)
   VidChannel mainchannel;
   if(main)
   {
-    const VidChannel * const pMainChannel = (VidChannel *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, main);
+    const VidChannel * const pMainChannel = (VidChannel *)nuonEnv.GetPointerToBiosParam(mpe, main);
     memcpy(&mainchannel,pMainChannel,sizeof(VidChannel));
     SwapVectorBytes((uint32 *)&mainchannel.dmaflags);
     SwapVectorBytes((uint32 *)&mainchannel.dest_width);
@@ -1723,7 +1725,7 @@ void VidConfig(MPE &mpe)
   VidChannel osdchannel;
   if(osd)
   {
-    const VidChannel * const pOSDChannel = (VidChannel *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, osd);
+    const VidChannel * const pOSDChannel = (VidChannel *)nuonEnv.GetPointerToBiosParam(mpe, osd);
     memcpy(&osdchannel,pOSDChannel,sizeof(VidChannel));
     SwapVectorBytes((uint32 *)&osdchannel.dmaflags);
     SwapVectorBytes((uint32 *)&osdchannel.dest_width);
@@ -2354,7 +2356,7 @@ void VidSetCLUTRange(MPE &mpe)
   if(colors)
   {
     uint32 index = mpe.regs[0];
-    const uint32 * const pColors = (uint32 *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, colors);
+    const uint32 * const pColors = (uint32 *)nuonEnv.GetPointerToBiosParam(mpe, colors);
 
     for(; (index < 256) && (count < numColors); index++, count++)
     {

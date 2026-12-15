@@ -872,7 +872,7 @@ static uint64 GetStackInt64(const MPE& mpe, uint32& stackPtr)
 static const void* GetStackPtr(const MPE& mpe, uint32& stackPtr)
 {
   const uint32 ptr = SwapBytes(*(uint32*)(nuonEnv.GetPointerToMemory(mpe.mpeIndex, stackPtr, true)));
-  const void* ret = nuonEnv.GetPointerToMemory(mpe.mpeIndex, ptr, true);
+  const void* ret = nuonEnv.GetPointerToBiosParam(mpe, ptr);
   stackPtr += 4;
   return ret;
 }
@@ -1048,6 +1048,14 @@ static const char *BuildFmtString(MPE& mpe, uint32& stackPtr, char* fmtString, c
       doEnding = false;
       break;
 
+    case 'c':
+      // A char is passed as an int.
+      *fmtString++ = c;
+      srcFmtString++;
+      typeOut = NPF_TYPE_INT;
+      doEnding = false;
+      break;
+
     case 'p':
       *fmtString++ = '#';
       *fmtString++ = 'x';
@@ -1163,7 +1171,7 @@ void KPrintf(MPE &mpe)
 
   if(pStr)
   {
-    const char* const str = (const char *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,pStr,true));
+    const char* const str = (const char *)(nuonEnv.GetPointerToBiosParam(mpe, pStr));
 
     char buf[4096];
     NuonSprintf(mpe, stackPtr + 4, buf, sizeof(buf), str);

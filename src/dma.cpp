@@ -1690,6 +1690,8 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
 
     while(bCount--)
     {
+      //signed: the steps are negative for decrementing transfers, and an
+      //unsigned index would wrap past the end of memory
       int32 srcA = 0;
       int32 destA = 0;
       uint32 aCount = aCountInit;
@@ -1775,6 +1777,8 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
 
     while(bCount--)
     {
+      //signed: the steps are negative for decrementing transfers, and an
+      //unsigned index would wrap past the end of memory
       int32 srcA = 0;
       int32 destA = 0;
       uint32 aCount = aCountInit;

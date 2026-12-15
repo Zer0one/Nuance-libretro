@@ -66,7 +66,7 @@ automatically copied to the build directory by CMake.
 
 ## Installation (macOS)
 
-The fork integrates the [official Libretro master](https://git.libretro.com/libretro/NuanceResurrection) at `95e0e6c`.
+The fork integrates the [official Libretro master](https://git.libretro.com/libretro/NuanceResurrection) at `2382c4f`.
 
 On macOS, Nuance runs as a libretro core inside RetroArch or as a standalone app
 (see [Standalone app](#standalone-app-macos) below). The core was tested on Apple
@@ -470,6 +470,12 @@ work without a display (`DISPLAY` unset, CI). `--no-video` skips GL entirely. At
 goes to stdout: the result, frame and cycle counts, the screenshots, and each MPE's `pcexec`, `mpectl`
 and `cc` (`--regs` adds the registers). kprintf output goes to stderr, or to `--kprintf FILE`.
 
+A NUON fetches code in external memory through its instruction cache, and a packet that crosses one
+of the cache's 32-byte lines runs wrongly there, though it runs in the emulator. Code assembled with
+`llama -c` (as `mgcc` does) is padded so this does not happen; code assembled without it is fine only
+where it does not run in place. nuance-cli warns on stderr when the program ran such packets, and lists
+the first 64 in the report's `cache_line_crossings`.
+
 Exit codes: 0 ran all frames, 2 load failed, 3 all MPEs halted, 4 breakpoint (`--break ADDR`),
 5 timeout (`--timeout SECONDS`), 6 bad script. `nuance-cli --help` lists all options.
 
@@ -718,10 +724,10 @@ and then tested on real Nuon HW.
 The emulator supports BIOS calls but not all BIOS functions are implemented
 at this time.  It is safe to call unimplemented BIOS functions but they will
 not perform any useful actions.  Please read bios_support.txt for a list of
-implemented BIOS calls.  The current BIOS implementation does not pass
-pointer parameters that point to a remote MPE address.  For example, if
-MPE3 makes a BIOS call that takes a pointer parameter, the pointer must point
-to local memory on MPE3.
+implemented BIOS calls.  Pointer parameters may point to SDRAM, system RAM, the
+local memory of the calling MPE ($20000000 and up) or that of another MPE ($20800000 and up
+for MPE1, $21000000 for MPE2, $21800000 for MPE3).  MPE0 has no address of its own here, as
+$20000000 always means the calling MPE.
 
 ### MINIbios
 
@@ -969,6 +975,7 @@ At the moment the emulator is hardwired to assume an Aries 2 generation chip.
 - Fix regression in Y color saturation (negative Y now 0 again, as intended)
 - Fix video channels stepping of framebuffer rows (now uses the (clamped) DMA-flags width)
 - Fix IL blocks to keep NOP delay slots, so the branch is taken after the second delay slot
+- kprintf prints `%c` (it printed the letter c and skipped the argument)
 - Properly report the analog stick axes: now reports -128..127 instead of -1/0/+1
 - Add `StartFullscreen`, `LockAspect4x3`, `WindowSize`, `WindowPosition` and `RememberWindow` options to nuance.cfg
 - Add `ANALOG_X` and `ANALOG_Y` to the `Controller1Mappings` in nuance.cfg, also configurable in the UI
@@ -981,6 +988,9 @@ At the moment the emulator is hardwired to assume an Aries 2 generation chip.
 - nuance-cli: add `--player-rom FILE`
 - Implement system timer 2 (`TimerInit(2, rate)` and its interrupt); Iron Soldier 3's levels hung on a black screen without it
 - Recompile a packet whose compiled code was dropped from the native code cache, instead of interpreting it until the next full flush
+- Pixel type 6 (32-bit pixels with 32-bit Z): `st_pz` stores the Z value, and the pixel's low byte goes to and from bits 7-0 of the third element, as on a Samsung DVD-N501
+- Writing `cc` no longer changes the coprocessor flags `cf0` and `cf1` (bits 9 and 10), as on a Samsung DVD-N501; the interpreter and both dynamic compilers agree
+- Fix a crash on pixel DMA transfers that step backwards (the A and B mode bits): the copy loops' indexes were unsigned
 - Fix The Next Tetris' audio skipping and crashes: the memory manager now records a block allocated above all existing ones (MemFree could not find it), and the program's interrupt handlers, comm receive handlers and async media callbacks now run on their own stack, so they no longer overwrite registers that compiled code keeps below r31
 - Implement the BIOS call `_MemLoadCoffX` (load a COFF image from memory); Iron Soldier 3 boot-looped without it
 - MemAlloc no longer hands out system RAM (it gave a program's own code and data away, starting at `$80010000`): as in the VM Labs BIOS, system RAM joins the pool only through `_MemAdd`, which is now implemented
@@ -998,6 +1008,7 @@ At the moment the emulator is hardwired to assume an Aries 2 generation chip.
 - Generate the AC-3 tables of the MPE 0 data ROM, which AC-3 decoders read
 - Clang/GCC builds now enforce SSSE3
 - Add optional deterministic timing (`SetDeterministicTiming`): emulated time follows the executed emulation loop cycles instead of the host clock, so a run can be repeated exactly
+- nuance-cli: warn about packets in external memory that cross a 32-byte cache line, which a NUON runs wrongly (`cache_line_crossings` in the report)
 - Add `nuance-cli` (`-DNUANCE_BUILD_CLI=ON`, Linux): runs a program without a window, with deterministic timing, scripted controller input and screenshots, for automated tests (see Headless runner (nuance-cli))
 - Add `make bios` to rebuild bios.cof, minibios.cof and minibiosX.cof from their sources with the VM Labs SDK (see Building the BIOS)
 - BIOS: the comm receive handler queues packets for `CommRecvInfo`, `CommRecvInfoQuery`, `_comm_recv` and `_comm_query` instead of keeping only the latest one (Iron Soldier 3 no longer hangs at the end of a movie)

@@ -8,6 +8,8 @@
 #include <string>
 #include <cstdio>
 #include <atomic>
+#include <algorithm>
+#include <vector>
 #include "audio.h"
 #include "mpe.h"
 #include "InputManager.h"
@@ -245,6 +247,10 @@ public:
   void *GetPointerToMemoryUntraced(const uint32 mpe_idx, const uint32 address, const bool bCheckAddress);
 #endif
   void *GetPointerToSystemMemory(const uint32 address, const bool bCheckAddress = true);
+  // A pointer that a program passed to a BIOS call. As GetPointerToMemory, but an address in the memory of
+  // another MPE ($20800000 + for MPE1, $21000000 + for MPE2, $21800000 + for MPE3) leads to that MPE.
+  // $20000000 + is the calling MPE. writeLength: number of bytes the call writes there, 0 if it only reads
+  void *GetPointerToBiosParam(const MPE &caller, const uint32 address, const uint32 writeLength = 0);
   void InitBios();
   void InitAudio();
   void CloseAudio();
@@ -480,6 +486,17 @@ public:
 
   static constexpr size_t KPRINT_RING_SIZE = 32;
   static constexpr size_t KPRINT_LINE_LENGTH = 100;
+
+  // Packets in external memory that cross a 32-byte cache line, each noted
+  // once (the first 64): a NUON fetches them through its instruction cache
+  // and runs them wrongly, though they run here.
+  std::vector<uint32> cacheLineCrossings;
+  void NoteCacheLineCrossing(uint32 address)
+  {
+    if (cacheLineCrossings.size() < 64 &&
+        std::find(cacheLineCrossings.begin(), cacheLineCrossings.end(), address) == cacheLineCrossings.end())
+      cacheLineCrossings.push_back(address);
+  }
 
 private:
   bool StrToCtrlrBitnum(const char* str, unsigned int *bitnum);
