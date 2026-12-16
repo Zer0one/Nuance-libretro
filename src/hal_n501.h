@@ -37,7 +37,8 @@ struct N501PlayerSettings
 extern N501PlayerSettings n501Settings;
 constexpr uint32 N501_EEPROM_SIZE = 256;
 // The settings in an image of the player's EEPROM, as it is read at the player's start
-void N501ApplyEepromSettings(uint8* eeprom);
+// (crcChecked: the reader checks the settings' CRC, as the firmware's HAL does)
+void N501ApplyEepromSettings(uint8* eeprom, bool crcChecked = true);
 // The settings in the HAL of a copy of the XAA v1.2 flash (2 MB, at $F0000000), as a region free
 // firmware has them. False, and the copy unchanged, if the HAL isn't the one the patch is for.
 bool N501PatchFirmware(uint8* flash, uint32 size);

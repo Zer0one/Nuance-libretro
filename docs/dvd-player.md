@@ -26,8 +26,17 @@ The player keeps its settings (menu language, parental level and password, TV ty
 file next to the ROM, `<rom>.nv`, the 256 byte EEPROM of the board. Without one it starts with the
 HAL's factory defaults. With `[PlayerEEPROM]` naming a dump of the board's EEPROM (`.nic5`), the
 player starts with that instead and keeps changes only until it quits: the dump is never written.
-The libretro core reads `nuance/dvd-n501_xaa_ver1.2.nic5` this way in both start modes, as the
-board does in Full. Game saves in `FlashEEPROM.bin` are not touched: while the player runs,
+In Full the libretro core gives the board `nuance/dvd-n501_xaa_ver1.2.nic5`, read only. For now
+Fast start mode does not read the EEPROM (`[PlayerEEPROM]` included): it starts from `<rom>.nv`
+or, without one, from the factory defaults, with the selected DVD region and TV system. When the
+player saves its settings in Fast (its Setup menu), the HAL model writes them to `<rom>.nv`, in
+the libretro core `nuance/dvd-n501_xaa_ver1.2.nic11.nv` in the system directory, and from then
+on Fast starts from that file; delete it to return to the factory settings. With a used player's settings the
+firmware's switch to PAL seldom happens in Fast: once a field it checks its line count, which must
+be past 274, and the check lands at 270-271 because MPE packets pay no memory wait states. Riddick
+(PAL, region 2) reached 576 lines in 7 of 10 Fast starts from the factory settings and in about 1
+of 2 from a used player's EEPROM. This is provisional: Fast reads the EEPROM again with the MPE
+speed stage ([ROADMAP](../ROADMAP.md)). Game saves in `FlashEEPROM.bin` are not touched: while the player runs,
 the flash shows the ROM and the save contents stay aside.
 
 The standard build accepts unencrypted discs. The Libretro build can also read protected DVD-Video packs with `NUANCE_DVD_CSS`, libdvdread and libdvdcss. The player software still handles disc navigation and video presentation.
@@ -51,7 +60,8 @@ systems. With PAL the copy of the EEPROM the board reads also selects PAL output
 updated (an EEPROM whose CRC already fails is left as it is). The patch table
 in `src/hal_n501.cpp` lists each change with the HAL's bytes; if they differ the patch is not
 applied and the log says so. **Firmware Default** leaves the firmware and the EEPROM as they are.
-In Fast start the HAL model builds its settings image with the same values. The files in the
+In Fast start the HAL model builds its settings image with the same values, from the factory
+settings for now (see [Using it](#using-it)). The files in the
 system directory are never written. The standalone app has the same settings as `[DVDRegion]`
 and `[DVDVideoSystem]` in `nuance.cfg`.
 

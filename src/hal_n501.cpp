@@ -256,7 +256,14 @@ void LoadNV()
     return;
   bNVLoaded = true;
   memset(nv, 0xFF, sizeof(nv));
-  bNVReadOnly = ReadPlayerEEPROM();
+  // Provisional: Fast start mode begins from the factory settings (plus the selected DVD region
+  // and TV system), not from the player's EEPROM. With the settings of a used player the
+  // firmware's switch to PAL seldom happens here: its once-a-field check of the line count needs
+  // it past 274 and lands at 270-271, as MPE packets pay no memory wait states. Riddick (PAL,
+  // region 2) reached 576 lines in 7 of 10 starts from the factory settings and in about 1 of 2
+  // from a used player's EEPROM. Back to the EEPROM with the MPE speed stage (ROADMAP).
+  constexpr bool bReadPlayerEEPROM = false;
+  bNVReadOnly = bReadPlayerEEPROM && ReadPlayerEEPROM();
   if(!bNVReadOnly)
   {
     const std::string name = NVFileName();
@@ -272,7 +279,8 @@ void LoadNV()
       memcpy(&nv[NV_SETTINGS_OFFSET], &settings[SETTINGS_NV_START], SETTINGS_NV_LENGTH);
     }
   }
-  N501ApplyEepromSettings(nv);
+  // The model's HAL reads the settings without checking their CRC
+  N501ApplyEepromSettings(nv, false);
 }
 
 void StoreNV()
@@ -625,7 +633,7 @@ uint32 SettingsCrc(const uint8* const data, const uint32 length)
 }
 } // namespace
 
-void N501ApplyEepromSettings(uint8* const eeprom)
+void N501ApplyEepromSettings(uint8* const eeprom, const bool crcChecked)
 {
   // The TV system (setting 28, image byte $3E) is kept at EEPROM byte $4A: 0 NTSC, 1 PAL
   constexpr uint32 TV_SYSTEM = NV_SETTINGS_OFFSET + 0x3E - SETTINGS_NV_START;
@@ -634,7 +642,7 @@ void N501ApplyEepromSettings(uint8* const eeprom)
   if(!n501Settings.pal || eeprom[TV_SYSTEM] == 1)
     return;
   // Settings the player would not accept stay as they are: it replaces them with its defaults
-  if(SettingsCrc(eeprom + CRC_START, CRC_LENGTH) != ReadBE16(eeprom + CRC))
+  if(crcChecked && SettingsCrc(eeprom + CRC_START, CRC_LENGTH) != ReadBE16(eeprom + CRC))
   {
     fprintf(stderr, "N501: the EEPROM's settings fail their check; TV system not set\n");
     return;

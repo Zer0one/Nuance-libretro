@@ -28,6 +28,14 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   merged from the former `macos-standalone` branch.
 
 ### Changed
+- Samsung DVD-N501, provisional: Fast start begins from the player's factory
+  settings with the selected DVD region and TV system, and no longer reads the
+  `.nic5` EEPROM (`[PlayerEEPROM]` in the standalone app). With a used player's
+  settings the firmware's switch to PAL seldom happened in Fast (Riddick: about
+  1 start in 2; 7 of 10 from the factory settings), because MPE packets
+  pay no memory wait states. Fast reads the EEPROM again with the MPE speed
+  stage. Fixed: without an EEPROM, Fast did not apply PAL (the factory settings
+  failed the firmware's CRC check, which the HAL model does not make).
 - Samsung DVD-N501: the DVD region and the TV system are set as a region free
   firmware sets them. At the start the core patches its copy of the XAA v1.2
   flash, whose HAL fixes region 1 and NTSC, and with PAL selects PAL output in
