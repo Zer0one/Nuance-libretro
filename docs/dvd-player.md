@@ -418,8 +418,10 @@ The first column of the full display depends on the raster: `$21F` with lines of
 `$237` with 3456 (PAL), from VDG `$0A`.
 
 Fast and Full start send the same packets, as the same PE builds them. Both keep the registers in
-one place (`PE_SetDisplayRegisters` in `src/pe_loader.cpp`) and draw the subpicture with the same
-code, into the overlay channel with the OSD above it. A translucent OSD pixel, such as those of
+one place (`PE_SetDisplayRegisters` in `src/pe_loader.cpp`) and draw the film (`ShowMpegFrame`) and
+the subpicture with the same code, the subpicture into the overlay channel with the OSD above it. A
+film's line list has one entry for each line of the field; its planes and step are the same in the
+whole list on the test discs, so Nuance takes them at the field's end. A translucent OSD pixel, such as those of
 the player's information panel, shows the subpicture as it shows the film. That is how Nuance mixes
 them: the registers seen so far do not tell how the chip does.
 

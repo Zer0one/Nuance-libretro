@@ -96,7 +96,7 @@ static BusRegister FindBusRegister(uint32 target, uint32 address, bool write, ui
 // The VDG sets the window and display mode. Field DMA supplies the source.
 struct AriesScanout
 {
-  uint32 base, chromaBase, width, fieldLines, sourceY, firstLine, lineStep, layout, fetch;
+  AriesDisplayDma main;
   struct Window {
     uint32 left, right, top, bottom;
   } mainWindow, overlayWindow;
@@ -105,7 +105,7 @@ struct AriesScanout
     uint32 mode, control, length;
     bool enabled;
   } overlay;
-  uint32 originX, originY; // Active picture origin from the last full-size VDG window.
+  uint32 originX, originY; // of the full display
   uint32 mode;
   bool videoEnabled, mainEnabled, fieldComplete;
 };
@@ -118,57 +118,16 @@ void ResetAriesScanout()
   subPictureShown = false;
 }
 
-static AriesDisplayDma MainDisplayDma(const AriesScanout &v)
-{
-  return {v.base, v.chromaBase, v.layout, v.fetch, (v.sourceY << 12) | v.fieldLines, v.width, v.firstLine, v.lineStep};
-}
-
 static void UpdateAriesScanout()
 {
   const auto &v = scanout;
   // Once the field list ends, leave its picture on screen as the next
   // field's registers arrive. An explicit VDG disable still blanks video.
-  if((v.fieldComplete || v.mode == 16) && v.videoEnabled && v.mainEnabled) return;
+  if((v.fieldComplete || v.mode >= 16) && v.videoEnabled && v.mainEnabled) return;
   const auto &w = v.mainWindow;
   if(!v.videoEnabled || !v.mainEnabled ||
-     !VidShowDisplayChannel(v.mode, MainDisplayDma(v), {w.left, w.right, w.top, w.bottom}, v.originX, v.originY))
+     !VidShowDisplayChannel(v.mode, v.main, {w.left, w.right, w.top, w.bottom}, v.originX, v.originY))
     ShowPresentationMain(false);
-}
-
-// Mode 16 repeats chroma across both rows of each progressive 4:2:0
-// sample. NIC11 requests one row at a time; the renderer samples the two
-// live RAM planes at frame presentation instead of copying each DMA row.
-static bool PresentAriesMpegLine(const AriesScanout &v)
-{
-  const auto &w = v.mainWindow;
-  // The firmware can turn the display off before the end of a line list. The
-  // rest of the list still reaches the DMA controller, with nothing to show.
-  if (!v.videoEnabled || !v.mainEnabled) return true;
-  // Field and filter phases and the source row belong to one line's fetch.
-  // The plane addresses, pitch and columns are common to the whole list.
-  const AriesDisplaySource source = DecodeAriesDisplay(v.mode, MainDisplayDma(v));
-  const uint32 pitch = source.pitch;
-  const uint32 width = source.width;
-  const uint32 sourceX = source.left;
-  if (v.mode != 16 || source.kind != AriesDisplaySource::Kind::MpegPlanes ||
-      width > VIDEO_WIDTH || pitch > VIDEO_WIDTH || v.fieldLines != 1) return false;
-  if (w.bottom <= w.top || w.right <= w.left) return true;
-  const uint32 destWidth = (w.right - w.left) / 4;
-  const uint32 destHeight = (w.bottom - w.top) * 2;
-  if (!destWidth || destWidth > VIDEO_WIDTH * 2 || destHeight > VIDEO_HEIGHT) return false;
-  // The field scaler uses a 14-bit fractional step. Both fields sample
-  // the same progressive source, including when the window is reduced.
-  uint32 height = uint32((uint64(destHeight) * v.lineStep + 0x2000u) >> 14);
-  if (auto* cd=SamsungDriveCd(); cd && cd->codedWidth && pitch==cd->codedWidth)
-    height=cd->codedHeight;
-  if (!height || height > VIDEO_HEIGHT_PAL || v.base < MAIN_BUS_BASE || v.chromaBase < MAIN_BUS_BASE ||
-      v.base - MAIN_BUS_BASE > MAIN_BUS_SIZE - pitch * height ||
-      v.chromaBase - MAIN_BUS_BASE > MAIN_BUS_SIZE - pitch * ((height + 1) / 2)) return false;
-  const int left = (int(w.left) - int(v.originX)) / 4;
-  const int top = (int(w.top) - int(v.originY)) * 2;
-  SetPresentationPixmap(false, (pitch / 8) << 16, v.base + sourceX, width, height, v.chromaBase + sourceX,
-                        left, top, destWidth, destHeight);
-  return true;
 }
 
 static void UpdateAriesOverlay()
@@ -195,8 +154,8 @@ static void UpdateAriesOverlay()
   // window and source dimensions are independent of the main window.
   const bool fullOverlay = w.left == v.originX + 1 && width == VIDEO_WIDTH &&
                            w.right == w.left + width * 4 && height == VIDEO_HEIGHT;
-  const bool coversMain = aligned && (v.mode == 16 ? width == v.width * 2
-                                                    : width == v.width && o.lines == v.fieldLines);
+  const bool coversMain = aligned && (v.mode == 16 ? width == v.main.columns * 2
+                                                    : width == v.main.columns && o.lines == (v.main.lines & 0xfffu));
   const bool positioned = coversMain || fullOverlay;
   if (!v.videoEnabled || !o.enabled || o.mode != 9 || (o.control & 0x100u) ||
       !width || width > VIDEO_WIDTH || !height || height > VIDEO_HEIGHT ||
@@ -217,31 +176,23 @@ static void ReadDisplayRegisters()
 {
   auto &v = scanout;
   const auto vdg = PE_VDGRegister;
-  const AriesDisplayDma main = PE_DisplayChannelDMA(0), osd = PE_DisplayChannelDMA(1);
+  const AriesDisplayDma osd = PE_DisplayChannelDMA(1);
+  v.main = PE_DisplayChannelDMA(0);
+  PE_DisplayOrigin(v.originX, v.originY);
   v.videoEnabled = (vdg(0) & 16) != 0;
   v.mode = vdg(1) & 31;
   v.mainEnabled = (vdg(1) & 0x80u) != 0;
   v.mainWindow = {vdg(0x0d), vdg(0x0e), vdg(0x13), vdg(0x14)};
   v.overlayWindow = {vdg(0x0f), vdg(0x10), vdg(0x15), vdg(0x16)};
-  v.base = main.base;
-  v.chromaBase = main.chroma;
-  v.layout = main.layout;
-  v.fetch = main.fetch;
   // The firmware packs the source row above the 12-bit line count.
   // For interlaced scanout rows 0 and 1 address the two fields of
   // the same woven framebuffer.
-  v.fieldLines = main.lines & 0xfffu;
-  v.sourceY = main.lines >> 12;
-  v.width = main.columns;
-  v.firstLine = main.phase;
-  v.lineStep = main.step;
   v.overlay = {osd.base, osd.layout, osd.fetch, osd.columns, osd.lines & 0xfffu, osd.lines >> 12, osd.phase, osd.step,
                (vdg(1) >> 8) & 31, vdg(0x2b), vdg(0x2c), (vdg(1) & 0x8000u) != 0};
 }
 
 static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
 {
-  bool mpegLine = false;
   bool overlayFetch = false, fieldEnd = false;
   PE_SetDisplayRegisters(COMM_ID_MAIN_DMA, words);
   for(uint32 word : words)
@@ -252,7 +203,7 @@ static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
       case 0x09: scanout.fieldComplete = false; break;
       case 0x19: overlayFetch = true; break;
       case 0x50: break;
-      case 0x52: mpegLine = true; break;
+      case 0x52: break; // one line of the film's list
       case 0x58: // bit n: channel n's list ends
         if(!(data & 1)) break;
         scanout.fieldComplete = fieldEnd = true;
@@ -263,23 +214,13 @@ static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
     }
   }
   ReadDisplayRegisters();
-  const AriesScanout &next = scanout;
-  if (mpegLine && !PresentAriesMpegLine(next))
-  {
-    char text[320];
-    snprintf(text, sizeof(text),
-             "Aries main DMA: mode=%u video=%u main=%u planes=%08x,%08x pairs=%u row=%u lines=%u phase=%x step=%x layout=%06x fetch=%06x window=%u,%u,%u,%u",
-             next.mode, unsigned(next.videoEnabled), unsigned(next.mainEnabled), next.base, next.chromaBase,
-             next.width, next.sourceY, next.fieldLines, next.firstLine, next.lineStep, next.layout, next.fetch,
-             next.mainWindow.left, next.mainWindow.right, next.mainWindow.top, next.mainWindow.bottom);
-    EngineLog(text);
-    return false;
-  }
   UpdateAriesScanout();
   if (fieldEnd)
   {
+    if (scanout.videoEnabled && scanout.mainEnabled && scanout.mode >= 16 && !PE_ShowFilm())
+      VidLogUnsupportedDisplay("main", scanout.mode, scanout.main);
     const bool wasShown = subPictureShown;
-    subPictureShown = PE_ShowSubpicture(scanout.originY);
+    subPictureShown = PE_ShowSubpicture();
     overlayFetch |= wasShown && !subPictureShown; // the OSD alone again
   }
   if (overlayFetch) UpdateAriesOverlay();
@@ -314,13 +255,8 @@ static void ApplyVideoControlPacket(const uint32 (&words)[4])
   } else if (!(words[0] >> 31) || (words[0] & 0xffffu) == 0x12c || ((words[0] & 0xffffu) >= 0x200 && (words[0] & 0xffffu) < 0x300)) return;
   ReadDisplayRegisters();
   if (!scanout.videoEnabled || !(PE_VDGRegister(1) & 0x800000u)) subPictureShown = false;
-  const auto &main = scanout.mainWindow;
   // The generator temporarily closes its windows during vertical blanking.
   // Present the last completed field until the next overlay fetch or disable.
-  // Only a complete full-size axis defines an origin. Closed windows
-  // during blanking and the smaller preview leave that reference intact.
-  if (main.right == main.left + VIDEO_WIDTH * 4) scanout.originX = main.left;
-  if (main.bottom == main.top + VIDEO_HEIGHT / 2) scanout.originY = main.top;
   if (scanout.overlay.fetch) UpdateAriesOverlay();
   UpdateAriesScanout();
 }

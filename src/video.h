@@ -159,8 +159,7 @@ void VideoSetCoreProfile(bool enabled);
 #endif
 void VideoDebugState(char *out, size_t size);
 void VideoReinstallShaders();
-void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height, uint32 chromaBase = 0,
-                           int left = 0, int top = 0, uint32 destWidth = VIDEO_WIDTH, uint32 destHeight = VIDEO_HEIGHT);
+void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height);
 void ShowPresentationMain(bool visible);
 void ShowPresentationOverlay(bool visible);
 void SetPresentationPalette(const void *colors, uint32 count);

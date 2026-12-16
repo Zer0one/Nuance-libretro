@@ -35,6 +35,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   the subpicture switch is VDG register 1 bit 23, and the first column follows
   the PAL or NTSC raster. Subtitles no longer shift by a line while the player's
   information panel opens.
+- Samsung DVD-N501: Full start shows films with the official project's MPEG frame
+  code, as Fast start does, instead of composing the picture itself. The software
+  renderer uses it too, so films in Fast are no longer solid green there. While a
+  PAL disc starts in the 525-line raster, its picture fills the display. Frames
+  with rows narrower than the display keep their full width on DVDs as well as
+  on Video CDs.
 - Merged the official project (andkrau/NuanceResurrection) at `95e0e6c`,
   including the Samsung application/PE fast-start path and MPE0 ROM tables.
 - Merged the official project at `2382c4f`: BIOS calls accept pointers into

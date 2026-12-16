@@ -148,8 +148,6 @@ void VideoSetCoreProfile(bool enabled)
 }
 #endif
 
-// The player field list supplies a separate chroma base for MPEG scanout.
-static uint32 playerChromaBase = 0;
 static uint32 mainChannelBuffer[ALLOCATED_TEXTURE_WIDTH*ALLOCATED_TEXTURE_HEIGHT];
 static uint32 overlayChannelBuffer[ALLOCATED_TEXTURE_WIDTH*ALLOCATED_TEXTURE_HEIGHT];
 
@@ -748,19 +746,67 @@ static void UploadChannelTexture(const GLuint pbo, const GLsizei width, const GL
   glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
-// The video BIOS describes a contiguous 4:2:0 pixmap. The two chroma
-// samples follow the luma plane in Cr,Cb pairs at half resolution.
-static uint32 MpegVideoPixel(const VidChannel& channel, uint32 x, uint32 y)
+// The main channel's MPEG frame as channel.src_width x channel.src_height opaque YCrCb pixels, for
+// the OpenGL and the software renderer
+static void ConvertMpegFrame(const VidChannel& channel, uint32* const pixels)
 {
-  const uint32 stride = ((uint32(channel.dmaflags) >> 16) & 255) * 8u;
-  const uint32 base = uint32(channel.base);
-  const uint32 chromaPlane = nuonEnv.executePlayerFlash && playerChromaBase
-                           ? playerChromaBase : base + stride * uint32(channel.src_height);
-  const uint32 chroma = chromaPlane + (y/2)*stride + (x & ~1u);
-  const uint8* ram = nuonEnv.mainBusDRAM;
-  return ram[(base+y*stride+x) & MAIN_BUS_VALID_MEMORY_MASK]
-       | (uint32(ram[chroma & MAIN_BUS_VALID_MEMORY_MASK]) << 8)
-       | (uint32(ram[(chroma+1) & MAIN_BUS_VALID_MEMORY_MASK]) << 16) | 0xff000000u;
+  //MPEG frame buffer: the luma map is followed by a map of interleaved Cr,Cb pairs
+  //with one pair per 2x2 luma pixels (4:2:0). The whole frame buffer is the source.
+  const uint32 w = (channel.src_width < ALLOCATED_TEXTURE_WIDTH) ? channel.src_width : ALLOCATED_TEXTURE_WIDTH;
+  const uint32 h = (channel.src_height < ALLOCATED_TEXTURE_HEIGHT) ? channel.src_height : ALLOCATED_TEXTURE_HEIGHT;
+  const PresentationColumns& columns = presentationColumns;
+  const uint32 stride = columns.stride ? columns.stride : channel.src_width;
+  const uint8* const luma = (const uint8*)nuonEnv.GetPointerToSystemMemory((uint32)channel.base);
+  const uint32 frameHeight = presentationFrameHeight ? presentationFrameHeight : channel.src_height;
+  const uint8* const chroma = presentationChroma ? (const uint8*)nuonEnv.GetPointerToSystemMemory(presentationChroma) : luma + stride * frameHeight;
+  const bool interlaced = (channel.dmaflags & 1) != 0;
+  const uint32 top = presentationShownHeight ? presentationTop : 0;
+  const uint32 shown = presentationShownHeight ? presentationShownHeight : h;
+  uint32* ptrMainDisplayBuffer = pixels;
+
+  for(uint32 line = 0; line < h; line++)
+  {
+    //letterbox: black outside the lines the frame shows in, the frame scaled to them
+    if(line < top || line >= top + shown)
+    {
+      for(uint32 col = 0; col < w; col++)
+        *ptrMainDisplayBuffer++ = (0xFFu << 24) | (0x80u << 16) | (0x80u << 8) | 0x10u;
+      continue;
+    }
+    uint32 row = (line - top) * frameHeight / shown;
+    //keep the field of the display line
+    if(interlaced && ((row ^ line) & 1))
+      row = (row + 1 < frameHeight) ? (row + 1) : (row - 1);
+    //interlaced source: take the chroma line from the same field
+    const uint32 crow = interlaced ? (((row >> 2) << 1) | (row & 1)) : (row >> 1);
+    const uint8* const pY = luma + row * stride;
+    const uint8* const pC = chroma + crow * stride;
+    if(columns.shownWidth)
+    {
+      //the frame's columns left to left + shownWidth - 1 scaled across the display from x
+      const uint32 end = columns.left + columns.shownWidth;
+      for(uint32 col = 0; col < w; col++)
+      {
+        const int32 shown = (int32)col - columns.x;
+        const uint32 src = columns.left + (uint32)(((uint64)(shown < 0 ? 0 : shown) * columns.step) / PRESENTATION_STEP_ONE);
+        if(shown < 0 || src >= end || src >= stride)
+        {
+          *ptrMainDisplayBuffer++ = (0xFFu << 24) | (0x80u << 16) | (0x80u << 8) | 0x10u;
+          continue;
+        }
+        *ptrMainDisplayBuffer++ = (0xFFu << 24) | ((uint32)pC[src | 1U] << 16) | ((uint32)pC[src & ~1U] << 8) | (uint32)pY[src];
+      }
+      continue;
+    }
+    for(uint32 col = 0; col < w; col++)
+    {
+      const uint8 Y  = pY[col];
+      const uint8 CR = pC[col & ~1U];
+      const uint8 CB = pC[col | 1U];
+      //Alpha for main channel is opaque
+      *ptrMainDisplayBuffer++ = (0xFFu << 24) | ((uint32)CB << 16) | ((uint32)CR << 8) | (uint32)Y;
+    }
+  }
 }
 
 namespace {
@@ -818,13 +864,14 @@ uint32 BlendSoftwareOverlay(const uint32 over, const uint32 under, const uint32 
   return color;
 }
 
-template<bool overlay, bool rawYcc = false>
+template<bool overlay>
 void DrawSoftwareChannel(uint32 *framebuffer, const VidChannel &channel)
 {
   const unsigned type = (uint32(channel.dmaflags) >> 4) & 0xF;
   const uint32 base = uint32(channel.base);
-  const uint32 *const hostPixels = overlay ? reinterpret_cast<const uint32 *>(presentationOverlayPixels) : nullptr;
-  if ((overlay && type == 0) || type > 6 || (!hostPixels && (base < MAIN_BUS_BASE || base >= SYSTEM_BUS_BASE)) ||
+  const bool mpeg = !overlay && type == 0;
+  const uint32 *const hostPixels = overlay ? reinterpret_cast<const uint32 *>(presentationOverlayPixels) : mpeg ? mainChannelBuffer : nullptr;
+  if ((overlay && type == 0) || type > 6 || ((!hostPixels || mpeg) && (base < MAIN_BUS_BASE || base >= SYSTEM_BUS_BASE)) ||
       channel.src_width <= 0 || channel.src_height <= 0 ||
       channel.dest_width <= 0 || channel.dest_height <= 0)
     return;
@@ -835,6 +882,9 @@ void DrawSoftwareChannel(uint32 *framebuffer, const VidChannel &channel)
   const int bottom = int(std::clamp<int64>(int64(channel.dest_yoff) + channel.dest_height, 0, VIDEO_HEIGHT));
   if (left >= right || top >= bottom)
     return;
+
+  if (mpeg) ConvertMpegFrame(channel, mainChannelBuffer);
+  const uint32 stride = mpeg ? uint32(channel.src_width) : ChannelStride(channel);
 
   uint32 columns[VIDEO_WIDTH];
   for (int x = left; x < right; ++x)
@@ -847,12 +897,11 @@ void DrawSoftwareChannel(uint32 *framebuffer, const VidChannel &channel)
   {
     const int64 relative = int64(y) - channel.dest_yoff;
     const uint32 sourceY = uint32(channel.src_yoff + relative * channel.src_height / channel.dest_height);
-    const uint32 row = sourceY * ChannelStride(channel);
+    const uint32 row = sourceY * stride;
     uint32 *out = framebuffer + y * VIDEO_WIDTH;
     for (int x = left; x < right; ++x)
     {
       const uint32 pixel = hostPixels ? hostPixels[row + columns[x]]
-                                     : type == 0 ? MpegVideoPixel(channel, columns[x], sourceY)
                                      : SoftwarePixel(type, base, row + columns[x], channel.alpha);
       if constexpr (overlay)
       {
@@ -864,7 +913,7 @@ void DrawSoftwareChannel(uint32 *framebuffer, const VidChannel &channel)
         out[x] = transparency ? BlendSoftwareOverlay(rgb, out[x], transparency) : rgb;
       }
       else
-        out[x] = rawYcc ? pixel : SoftwareRgb(pixel);
+        out[x] = SoftwareRgb(pixel);
     }
   }
 }
@@ -893,13 +942,6 @@ TimingHud::BufferedPicture BufferedGamePicture()
   return {nuonEnv.mainBusDRAM + offset, bytes, c.src_width, c.src_height};
 }
 #endif
-
-static void ComposeAriesBackground(uint32 *frame)
-{
-  std::fill_n(frame, VIDEO_WIDTH * VIDEO_HEIGHT, SwapBytes(uint32(structMainDisplay.bordcolor)));
-  if (bMainChannelActive)
-    DrawSoftwareChannel<false, true>(frame, structMainChannel);
-}
 
 void RenderSoftwareVideo(uint32 *framebuffer)
 {
@@ -1053,63 +1095,7 @@ static void RenderFrame(const int winwidth, const int winheight, const uint8 *dv
 
     if (pixType == 0)
     {
-      //MPEG frame buffer: the luma map is followed by a map of interleaved Cr,Cb pairs
-      //with one pair per 2x2 luma pixels (4:2:0). The whole frame buffer is the source.
-      const uint32 w = (structMainChannel.src_width < ALLOCATED_TEXTURE_WIDTH) ? structMainChannel.src_width : ALLOCATED_TEXTURE_WIDTH;
-      const uint32 h = (structMainChannel.src_height < ALLOCATED_TEXTURE_HEIGHT) ? structMainChannel.src_height : ALLOCATED_TEXTURE_HEIGHT;
-      const PresentationColumns& columns = presentationColumns;
-      const uint32 stride = columns.stride ? columns.stride : structMainChannel.src_width;
-      const uint8* const luma = (const uint8*)nuonEnv.GetPointerToSystemMemory((uint32)structMainChannel.base);
-      const uint32 frameHeight = presentationFrameHeight ? presentationFrameHeight : structMainChannel.src_height;
-      const uint8* const chroma = presentationChroma ? (const uint8*)nuonEnv.GetPointerToSystemMemory(presentationChroma) : luma + stride * frameHeight;
-      const bool interlaced = (structMainChannel.dmaflags & 1) != 0;
-      const uint32 top = presentationShownHeight ? presentationTop : 0;
-      const uint32 shown = presentationShownHeight ? presentationShownHeight : h;
-      uint32* ptrMainDisplayBuffer = mainChannelBuffer;
-
-      for(uint32 line = 0; line < h; line++)
-      {
-        //letterbox: black outside the lines the frame shows in, the frame scaled to them
-        if(line < top || line >= top + shown)
-        {
-          for(uint32 col = 0; col < w; col++)
-            *ptrMainDisplayBuffer++ = (0xFFu << 24) | (0x80u << 16) | (0x80u << 8) | 0x10u;
-          continue;
-        }
-        uint32 row = (line - top) * frameHeight / shown;
-        //keep the field of the display line
-        if(interlaced && ((row ^ line) & 1))
-          row = (row + 1 < frameHeight) ? (row + 1) : (row - 1);
-        //interlaced source: take the chroma line from the same field
-        const uint32 crow = interlaced ? (((row >> 2) << 1) | (row & 1)) : (row >> 1);
-        const uint8* const pY = luma + row * stride;
-        const uint8* const pC = chroma + crow * stride;
-        if(columns.shownWidth)
-        {
-          //the frame's columns left to left + shownWidth - 1 scaled across the display from x
-          const uint32 end = columns.left + columns.shownWidth;
-          for(uint32 col = 0; col < w; col++)
-          {
-            const int32 shown = (int32)col - columns.x;
-            const uint32 src = columns.left + (uint32)(((uint64)(shown < 0 ? 0 : shown) * columns.step) / PRESENTATION_STEP_ONE);
-            if(shown < 0 || src >= end || src >= stride)
-            {
-              *ptrMainDisplayBuffer++ = (0xFFu << 24) | (0x80u << 16) | (0x80u << 8) | 0x10u;
-              continue;
-            }
-            *ptrMainDisplayBuffer++ = (0xFFu << 24) | ((uint32)pC[src | 1U] << 16) | ((uint32)pC[src & ~1U] << 8) | (uint32)pY[src];
-          }
-          continue;
-        }
-        for(uint32 col = 0; col < w; col++)
-        {
-          const uint8 Y  = pY[col];
-          const uint8 CR = pC[col & ~1U];
-          const uint8 CB = pC[col | 1U];
-          //Alpha for main channel is opaque
-          *ptrMainDisplayBuffer++ = (0xFFu << 24) | ((uint32)CB << 16) | ((uint32)CR << 8) | (uint32)Y;
-        }
-      }
+      ConvertMpegFrame(structMainChannel, mainChannelBuffer);
       goto process_overlay_buffer;
     }
 
@@ -1414,6 +1400,7 @@ render_main_buffer:
   if(bUseSeparateThread) gfx_lock.unlock();
 }
 
+#ifdef NUANCE_DVD_PLAYBACK
 static void RenderComposedVideo(int width, int height, const uint8 *pixels, bool playerOSD)
 {
   if (!pixels)
@@ -1447,15 +1434,10 @@ static void RenderComposedVideo(int width, int height, const uint8 *pixels, bool
   // The texture now belongs to the DVD frame, so refresh the guest picture.
   bMainTexturePixType = -1;
 }
-
+#endif
 
 void RenderVideo(int width, int height)
 {
-  if (bCanDisplayVideo && nuonEnv.executePlayerFlash && bMainChannelActive && playerChromaBase) {
-    ComposeAriesBackground(mainChannelBuffer);
-    RenderComposedVideo(width, height, reinterpret_cast<const uint8 *>(mainChannelBuffer), true);
-    return;
-  }
   RenderFrame(width, height, nullptr);
 }
 
@@ -1561,6 +1543,11 @@ static void SetChannelsChanged(const bool bLayout)
 // Keeps the program's channels for VidEndPresentation
 static void BeginPresentation()
 {
+  if(!bCanDisplayVideo)
+  {
+    structMainDisplay.bordcolor = 0x10808000; // Black
+    bCanDisplayVideo = true;
+  }
   if(bPresentation)
     return;
   presentationMainChannel = structMainChannel;
@@ -1626,12 +1613,6 @@ bool VidShowDisplayChannel(const uint32 mode, const AriesDisplayDma& dma, const 
   BeginPresentation();
   presentationColumns = {};
   presentationChroma = presentationFrameHeight = presentationTop = presentationShownHeight = 0;
-  playerChromaBase = 0;
-  if(!bCanDisplayVideo)
-  {
-    structMainDisplay.bordcolor = 0x10808000; // Black
-    bCanDisplayVideo = true;
-  }
   const AriesDisplayArea area = AriesWindowArea(window, source.fieldLines, originX, originY, VIDEO_WIDTH, VIDEO_HEIGHT);
   VidChannel channel;
   memset(&channel, 0, sizeof(channel));
@@ -2437,11 +2418,9 @@ void ShowPresentationMain(bool visible)
   ShowPresentationOverlay(bOverlayChannelActive);
 }
 
-void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height, uint32 chromaBase,
-                           int left, int top, uint32 destWidth, uint32 destHeight)
+void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height)
 {
   if (overlay) presentationOverlayPixels = nullptr;
-  else playerChromaBase = chromaBase;
   if (!bCanDisplayVideo)
     structMainDisplay.bordcolor = 0x10808000; // studio-range YCrCb black
   VidChannel &channel = overlay ? structOverlayChannel : structMainChannel;
@@ -2450,12 +2429,10 @@ void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width
   channel.base = base;
   channel.src_width = width;
   channel.src_height = height;
-  channel.dest_xoff = left;
-  channel.dest_yoff = top;
-  channel.dest_width = destWidth;
-  channel.dest_height = destHeight;
-  (overlay ? overlayChannelScaleX : mainChannelScaleX) = float(destWidth) / width;
-  (overlay ? overlayChannelScaleY : mainChannelScaleY) = float(destHeight) / height;
+  channel.dest_width = VIDEO_WIDTH;
+  channel.dest_height = VIDEO_HEIGHT;
+  (overlay ? overlayChannelScaleX : mainChannelScaleX) = float(VIDEO_WIDTH) / width;
+  (overlay ? overlayChannelScaleY : mainChannelScaleY) = float(VIDEO_HEIGHT) / height;
   if (!overlay) bMainChannelActive = true;
   bCanDisplayVideo = true;
   ShowPresentationOverlay(overlay || bOverlayChannelActive);
@@ -2467,7 +2444,6 @@ void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width
 // garbage (magenta, on the tablet it was seen on) before the real picture.
 void VideoReset()
 {
-  playerChromaBase = 0;
   bPresentation = false;
   presentationOverlayPixels = nullptr;
   frameLimitDue = 0.0;

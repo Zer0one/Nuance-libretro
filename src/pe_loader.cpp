@@ -241,6 +241,7 @@ constexpr uint32 VDG_FIRST_LINE = 0x17;
 constexpr uint32 VDG_FIRST_COLUMN = 0x21F;
 // It moves with the length of the raster's line, in 1/54 us: $21F with the 3432 of NTSC, $237 with
 // the 3456 of PAL. The 720 pixels take 2880 of them.
+constexpr uint32 VDG2_LINES = 0x0C;       // of the raster
 constexpr uint32 VDG2_LINE_LENGTH = 0x0A;
 constexpr uint32 VDG_LINE_LENGTH = 0x088;
 constexpr uint32 VDG_LINE_LENGTH_NTSC = 3432;
@@ -290,7 +291,6 @@ constexpr uint32 SP_WIDTH = 720;
 // The list and its subpictures share an aperture; RetroArch scales that
 // complete picture to the selected output standard.
 uint32 peApertureHeight = VIDEO_HEIGHT_NTSC;
-uint32 peFirstLine = VDG_FIRST_LINE; // the line shown at the top of the composed overlay
 #define SP_HEIGHT peApertureHeight
 uint32 vdgRegs2[64];   // mode 2 registers as written
 uint32 dmacRegs[4][16]; // DMA controller registers as written, by channel
@@ -955,7 +955,7 @@ uint32 FirstColumn()
 void DrawSpField(const SpField& field, const uint32 bottom, uint32* const pixels)
 {
   const uint32 mainHstart = FirstColumn();
-  if(!field.bValid || (field.hstart < mainHstart) || (field.hend <= field.hstart) || (field.vstart < peFirstLine) || (field.vend < field.vstart))
+  if(!field.bValid || (field.hstart < mainHstart) || (field.hend <= field.hstart) || (field.vstart < VDG_FIRST_LINE) || (field.vend < field.vstart))
     return;
   const uint8* const data = MainBus(field.address, 4);
   if(!data)
@@ -967,7 +967,7 @@ void DrawSpField(const SpField& field, const uint32 bottom, uint32* const pixels
   uint32 nibble = 0;
   for(uint32 line = field.vstart; line < field.vend; line++)
   {
-    const uint32 y = ((line - peFirstLine) << 1) + bottom;
+    const uint32 y = ((line - VDG_FIRST_LINE) << 1) + bottom;
     if(y >= SP_HEIGHT || nibble >= maxNibbles)
       return;
 
@@ -1057,7 +1057,7 @@ bool ComposeSp(const uint32 osdBase, const uint32 osdWidth, const uint32 osdHeig
     if(!osd)
       return false;
     const uint32 x0 = (vdgOsdHstart > FirstColumn()) ? ((vdgOsdHstart - FirstColumn()) >> 2) : 0;
-    const uint32 y0 = (vdgOsdVstart > peFirstLine) ? ((vdgOsdVstart - peFirstLine) << 1) : 0;
+    const uint32 y0 = (vdgOsdVstart > VDG_FIRST_LINE) ? ((vdgOsdVstart - VDG_FIRST_LINE) << 1) : 0;
     for(uint32 y = 0; y < osdHeight && y0 + y < SP_HEIGHT; y++)
       for(uint32 x = 0; x < osdWidth && x0 + x < SP_WIDTH; x++)
       {
@@ -1120,31 +1120,15 @@ void UpdateOsd()
   VidShowPresentationOverlay(bOsd ? base : 0, width, height, pixType);
 }
 
-//once per field: the main channel shows the frame the PE displays, the OSD channel the PE's OSD
-void UpdateDisplay()
+//The film: the MPEG frame the DMA controller fetches, in the VDG's window. The DMA controller gets a
+//list with the frame's row for each line of the field, and the row's fraction of a step changes from
+//line to line, but the planes and the step are those of the whole field. False if there is none.
+bool ShowMpegFrame()
 {
   const uint32 mode = vdgCtrl1 & 0x1FU;
-  const bool bEnabled = (vdgCtrl1 & VDG_CTRL1_MAIN_ENABLE) != 0;
-  if(!bEnabled && !(vdgCtrl1 & VDG_CTRL1_OSD_ENABLE) && !bDisplayTaken)
-    return;
-  bDisplayTaken = true;
-
-  if(bEnabled && mode < VDG_MODE_MPEG_PROGRESSIVE)
-  {
-    //a pixmap the player draws itself (its screens, VLM-2), not a decoded frame
-    const AriesDisplayDma dma = { dmacMainBase << 7, dmacMainBase2 << 7, dmacMainLine, dmacMainFormat, dmacMainRows, dmacMainFetch, dmacMainPhase, dmacMainStep };
-    const AriesDisplayWindow window = { vdgRegs2[VDG2_MAIN_HSTART], vdgRegs2[VDG2_MAIN_HEND], vdgPixVstart, vdgPixVend };
-    if(VidShowDisplayChannel(mode, dma, window, FirstColumn(), VDG_FIRST_LINE))
-    {
-      UpdateOsd();
-      return;
-    }
-  }
-
   const uint32 width = vdgPixPlen >> 2;
   const uint32 height = (vdgPixVend > vdgPixVstart) ? ((vdgPixVend - vdgPixVstart) << 1) : 0;
-  uint32 frame = 0;
-  const bool mpeg = bEnabled && mode >= VDG_MODE_MPEG_PROGRESSIVE && mode <= VDG_MODE_MPEG_INTERLACED + 1 &&
+  const bool mpeg = (vdgCtrl1 & VDG_CTRL1_MAIN_ENABLE) && mode >= VDG_MODE_MPEG_PROGRESSIVE && mode <= VDG_MODE_MPEG_INTERLACED + 1 &&
                     width && width <= ALLOCATED_TEXTURE_WIDTH && height && height <= ALLOCATED_TEXTURE_HEIGHT;
   // Even an engine with a known front-buffer pointer can place chroma elsewhere
   // and display a scaled window. The programmed DMA layout describes both planes.
@@ -1182,9 +1166,9 @@ void UpdateDisplay()
       columns.shownWidth = (std::min)(width, stride - (std::min)(stride, columns.left));
       columns.step = hstep;
       columns.x = ((int32)hstart - (int32)FirstColumn()) / 4;
-      frameWidth = stride;
+      frameWidth = VIDEO_WIDTH; //x and step are in pixels of the display, whatever the frame's width
     }
-    frame = dmacMainBase << 7;
+    const uint32 frame = dmacMainBase << 7;
     const uint32 chroma = dmacMainBase2 << 7;
     static const bool traceGeometry = getenv("NUANCE_TRACE_TIMING") != nullptr;
     static uint32 previousStep = ~0u, previousStart = ~0u, previousHeight = 0;
@@ -1193,13 +1177,8 @@ void UpdateDisplay()
               frameWidth, frameHeight, displayHeight, top, height, vdgPixVstart, step, stride);
       previousStep = step; previousStart = top; previousHeight = height;
     }
-    if (auto cd=PlayerROM_Cd(); cd && cd->codedWidth && stride==cd->codedWidth) {
+    if (auto cd = PlayerROM_Cd() ? PlayerROM_Cd() : SamsungDriveCd(); cd && cd->codedWidth && stride==cd->codedWidth)
       frameHeight=cd->codedHeight;
-      if (columns.shownWidth && columns.step && columns.x >= 0) {
-        const uint32 shown=(columns.shownWidth*PRESENTATION_STEP_ONE+columns.step-1)/columns.step;
-        frameWidth=(std::min)(uint32(ALLOCATED_TEXTURE_WIDTH),shown+2u*uint32(columns.x));
-      }
-    }
     const uint32 pixels = (columns.stride ? columns.stride : frameWidth) * frameHeight;
     const auto planeFits = [](uint32 address, uint32 bytes) {
       return address >= MAIN_BUS_BASE && address - MAIN_BUS_BASE <= MAIN_BUS_SIZE - bytes;
@@ -1209,11 +1188,43 @@ void UpdateDisplay()
     {
       VidShowPresentationFrame(frame, frameWidth, displayHeight, mode >= VDG_MODE_MPEG_INTERLACED, bChroma ? chroma : 0, frameHeight,
         bLetterbox ? top : 0, bLetterbox ? height : 0, columns);
+      return true;
+    }
+  }
+  return false;
+}
+
+//once per field: the main channel shows the frame the PE displays, the OSD channel the PE's OSD
+void UpdateDisplay()
+{
+  const uint32 mode = vdgCtrl1 & 0x1FU;
+  const bool bEnabled = (vdgCtrl1 & VDG_CTRL1_MAIN_ENABLE) != 0;
+  if(!bEnabled && !(vdgCtrl1 & VDG_CTRL1_OSD_ENABLE) && !bDisplayTaken)
+    return;
+  bDisplayTaken = true;
+
+  if(bEnabled && mode < VDG_MODE_MPEG_PROGRESSIVE)
+  {
+    //a pixmap the player draws itself (its screens, VLM-2), not a decoded frame
+    const AriesDisplayDma dma = { dmacMainBase << 7, dmacMainBase2 << 7, dmacMainLine, dmacMainFormat, dmacMainRows, dmacMainFetch, dmacMainPhase, dmacMainStep };
+    const AriesDisplayWindow window = { vdgRegs2[VDG2_MAIN_HSTART], vdgRegs2[VDG2_MAIN_HEND], vdgPixVstart, vdgPixVend };
+    if(VidShowDisplayChannel(mode, dma, window, FirstColumn(), VDG_FIRST_LINE))
+    {
       UpdateOsd();
       return;
     }
   }
-  frame = mpeg && bDisplayFrameKnown ? Read32(PE_DISPLAY_FRAME) : 0;
+
+  if(ShowMpegFrame())
+  {
+    UpdateOsd();
+    return;
+  }
+  const uint32 width = vdgPixPlen >> 2;
+  const uint32 height = (vdgPixVend > vdgPixVstart) ? ((vdgPixVend - vdgPixVstart) << 1) : 0;
+  const bool mpeg = bEnabled && mode >= VDG_MODE_MPEG_PROGRESSIVE && mode <= VDG_MODE_MPEG_INTERLACED + 1 &&
+                    width && width <= ALLOCATED_TEXTURE_WIDTH && height && height <= ALLOCATED_TEXTURE_HEIGHT;
+  uint32 frame = mpeg && bDisplayFrameKnown ? Read32(PE_DISPLAY_FRAME) : 0;
   if(frame < MAIN_BUS_BASE || frame - MAIN_BUS_BASE > MAIN_BUS_SIZE - (width * height * 3 / 2))
     frame = 0;
   VidShowPresentationFrame(frame, width, height, mode >= VDG_MODE_MPEG_INTERLACED);
@@ -1342,7 +1353,6 @@ void PE_ResetDisplay()
   vdgOsdVstart = 0;
   vdgOsdVend = 0;
   peApertureHeight = VIDEO_HEIGHT;
-  peFirstLine = VDG_FIRST_LINE;
   dmacMainBase = 0;
   dmacMainBase2 = 0;
   dmacMainStep = 0;
@@ -1405,10 +1415,28 @@ AriesDisplayDma PE_DisplayChannelDMA(const uint32 channel)
   return { regs[DMAC_BASE] << 7, regs[DMAC_BASE2] << 7, regs[DMAC_LINE], regs[DMAC_FORMAT], regs[DMAC_ROWS], regs[DMAC_FETCH], regs[DMAC_PHASE], regs[DMAC_STEP] };
 }
 
-bool PE_ShowSubpicture(const uint32 firstLine)
+void PE_DisplayOrigin(uint32& column, uint32& line)
 {
-  peApertureHeight = VIDEO_HEIGHT;
-  peFirstLine = firstLine;
+  column = FirstColumn();
+  line = (vdgRegs2[VDG2_LINES] == VIDEO_LINES) ? VDG_FIRST_LINE : 0;
+}
+
+// The lines of the picture, by the raster: 525-line starts of a PAL disc fill the display too
+static void SetApertureByRaster()
+{
+  const uint32 lines = vdgRegs2[VDG2_LINES];
+  peApertureHeight = (lines == 525) ? VIDEO_HEIGHT_NTSC : (lines == 625) ? VIDEO_HEIGHT_PAL : VIDEO_HEIGHT;
+}
+
+bool PE_ShowFilm()
+{
+  SetApertureByRaster();
+  return ShowMpegFrame();
+}
+
+bool PE_ShowSubpicture()
+{
+  SetApertureByRaster();
   for(uint32 i = 0; i < 2; i++)
     spFieldsSinceSetup[i]++;
   //with no subpicture the OSD is the caller's
