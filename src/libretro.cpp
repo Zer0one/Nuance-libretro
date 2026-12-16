@@ -1820,6 +1820,15 @@ void retro_run(void)
             (perf_packets[0] + perf_packets[1] + perf_packets[2] + perf_packets[3]) / secs,
             syncs / secs, syncs ? (double)perfVidSyncFields / syncs : 0.0, flips / secs);
         perfVidSyncFields = 0;
+        // The machine clock against host time: 100% when a disc plays on time.
+        {
+            static uint64 lastCycle;
+            const uint64 cycle = MachineCycle();
+            if (cycle > lastCycle)
+                log_printf("libretro: perf: machine clock at %.1f%% of real time\n",
+                    (cycle - lastCycle) / (MACHINE_CLOCK_HZ * secs) * 100);
+            lastCycle = cycle;
+        }
         // Audio handed to the frontend against what continuous playback
         // needs. Less than the nominal rate means the game did not refill its
         // buffer in time and there are gaps in the sound.

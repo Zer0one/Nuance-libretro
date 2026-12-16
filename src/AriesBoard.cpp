@@ -169,7 +169,7 @@ static void SetPlayerTray(bool open)
         playerDrive.disc = playerDisk.index == 0 ? playerDisk.image : nullptr;
         playerDrive.cd = playerDisk.index == 0 ? playerDisk.cd : nullptr;
     }
-    playerDrive.SetTray(open, PlayerSchedulerCycle());
+    playerDrive.SetTray(open, MachineCycle());
     EngineLogf("libretro: N501 MIC2 command %02x, DVD tray %s\n", open ? 7 : 8, open ? "open" : "closed");
 }
 
@@ -187,7 +187,7 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
         playerDrive.sector = msf[0]*4500u + msf[1]*75u + msf[2];
         playerDrive.cd->Seek(playerDrive.sector);
         playerDrive.offset = 0;
-        playerDrive.nextPacket = PlayerSchedulerCycle() + 54000000/30;
+        playerDrive.nextPacket = MachineCycle() + 54000000/30;
     }
     if (handled && !read && address == 0x90000010 && samsungSally.count == 1 && playerDrive.cd && !playerDrive.trayOpen) {
         if (samsungSally.tx[0] == 0x01 || samsungSally.tx[0] == 0x06)
@@ -200,7 +200,7 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
     if (handled && !read && address == 0x90000010 && samsungSally.count == 1 &&
         samsungSally.tx[0] == 0x40 && !samsungSally.receiveCount && !(samsungSally.status & 1) &&
         playerDisk.HasMedia()) {
-        const auto reply = playerDrive.Status(PlayerSchedulerCycle());
+        const auto reply = playerDrive.Status(MachineCycle());
         samsungSally.ReceiveDriveStatus(reply);
         if (trace)
             EngineLogf("libretro: N501 drive status RX %02x %02x %02x %02x %02x, DVD sectors read=%u\n",
@@ -211,7 +211,7 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
         if (samsungSally.tx[0] == 8) SetPlayerTray(false);
     }
     if (handled && !read && address == 0x90000010 && samsungSally.count == 5 && samsungSally.tx[0] == 5) {
-        playerDrive.RequestSector(samsungSally.tx + 1, PlayerSchedulerCycle());
+        playerDrive.RequestSector(samsungSally.tx + 1, MachineCycle());
         static const bool traceSeeks = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;
         if ((trace || traceSeeks) && playerDrive.requestedSector)
             EngineLogf("libretro: N501 drive command 05 queued physical sector %08x, CDI command=%u, filter=%06x\n",
@@ -436,7 +436,7 @@ void AdvancePlayerRaster(uint64 cycle)
 
 void WriteAriesRasterTiming(uint32 reg, uint32 data)
 {
-    const uint64 cycle = PlayerSchedulerCycle();
+    const uint64 cycle = MachineCycle();
     AdvancePlayerRaster(cycle);
     playerRaster.Write(reg, data, cycle);
 }
@@ -444,17 +444,17 @@ void WriteAriesRasterTiming(uint32 reg, uint32 data)
 
 bool WriteAriesAudioDma(uint32 reg, uint32 data)
 {
-    return playerAudio.Configure(nuonEnv, reg, data, PlayerSchedulerCycle());
+    return playerAudio.Configure(nuonEnv, reg, data, MachineCycle());
 }
 
 bool StartAriesControllers(uint32 word)
 {
-    return playerControllers.Start(nuonEnv.busConfig, word, PlayerSchedulerCycle());
+    return playerControllers.Start(nuonEnv.busConfig, word, MachineCycle());
 }
 
 uint32 AriesControllerStatus()
 {
-    return PlayerSchedulerCycle() < playerControllers.next && playerControllers.next != AriesControllerBus::Never ? 1u << 31 : 0;
+    return MachineCycle() < playerControllers.next && playerControllers.next != AriesControllerBus::Never ? 1u << 31 : 0;
 }
 
 uint32 ReadAriesAudioPointer() { return playerAudio.pointer; }
@@ -468,7 +468,7 @@ void AdvanceAriesTimer0(uint64 cycle)
 bool AccessAriesTimer0(uint32 reg, bool write, uint32 &value)
 {
     if (reg > 1 || (write && value > (reg ? 0xfffffu : 0xffu))) return false;
-    const uint64 cycle = PlayerSchedulerCycle();
+    const uint64 cycle = MachineCycle();
     AdvanceAriesTimer0(cycle);
     if (write) {
         hardwareTimer0.Write(reg, value);

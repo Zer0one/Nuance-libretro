@@ -15,6 +15,7 @@
 #include "Bios.h"
 #include "byteswap.h"
 #include "comm.h"
+#include "MachineScheduler.h"
 #include "mpe.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
@@ -88,66 +89,21 @@ struct SavedMPE3
   uint32 intvec1, intvec2, intctl, inten1, inten2sel, sp;
 } savedMPE3;
 
-// PE time (usec): the clock behind the PE's timers, its video line counter, the audio output
-// and the drive. The PE expects its decoders to keep pace with these clocks and stalls when
-// they do not, so PE time follows emulated progress: each PE_Pump call is one packet on every
-// MPE, and PE time never runs ahead of host time. When the emulation is slower than the
-// hardware, the presentation plays slower, in step with its decoding.
-// The emulated decoders need more packets per second of video than the 54 MHz hardware has
-// cycles: a DVD clip deadlocks at 12 million packets per PE second and plays at 18 million.
-constexpr uint64 MPE_PACKETS_PER_SECOND = 20000000;
-constexpr uint32 PE_TIME_STEP_CALLS = 64; // PE_Pump calls per PE time update
-uint64 peTime;
-uint64 lastPlayerCycle;
-uint32 playerCycleRemainder;
-uint64 peHostTime;     // host time (usec) of the last PE time update
-uint64 pePacketUnits;  // packets * 1000000 not yet counted in peTime
-uint32 pumpCalls;
-
+// PE time (usec): the machine clock (MachineScheduler.h), behind the PE's timers, its video line
+// counter, the audio output and the drive.
 uint64 PETime()
 {
-  return peTime;
+  return MachineTimeUs();
 }
 
-void ResetPETime()
-{
-  peTime = 0;
-  lastPlayerCycle = PlayerSchedulerCycle();
-  playerCycleRemainder = 0;
-  peHostTime = useconds_since_start();
-  pePacketUnits = 0;
-  pumpCalls = 0;
-}
-
-void AdvancePETime()
-{
-  if (PlayerROM_IsPlayerRunning()) {
-    // Each native block can retire several packets. Charge the same 54 MHz
-    // scheduler cycles as the board devices, even across a frontend pause.
-    const uint64 cycle = PlayerSchedulerCycle();
-    const uint64 elapsed = (cycle >= lastPlayerCycle ? cycle - lastPlayerCycle : 0) + playerCycleRemainder;
-    lastPlayerCycle = cycle;
-    peTime += elapsed / 54;
-    playerCycleRemainder = uint32(elapsed % 54);
-    return;
-  }
-  const uint64 host = useconds_since_start();
-  const uint64 hostElapsed = host - peHostTime;
-  peHostTime = host;
-  pePacketUnits += (uint64)PE_TIME_STEP_CALLS * 1000000;
-  uint64 emulated = pePacketUnits / MPE_PACKETS_PER_SECOND;
-  pePacketUnits %= MPE_PACKETS_PER_SECOND;
-  if(emulated > hostElapsed)
-  {
-    emulated = hostElapsed;
-    pePacketUnits = 0;
-  }
-  peTime += emulated;
-}
+// What is due by PE time is counted again when PE time has moved on by this much: about the time
+// between two packets of disc data
+constexpr uint64 PE_TIME_STEP = 5;
+uint64 peTimeCounted;
 
 // System timers as programmed by the PE over the miscellaneous IO interface. The timers count
 // the 54 MHz system clock divided by (timerPre + 1).
-constexpr uint64 SYSTEM_CLOCKS_PER_USEC = 54;
+constexpr uint64 SYSTEM_CLOCKS_PER_USEC = MACHINE_CYCLES_PER_USEC;
 uint32 timerPre;
 int32 savedTimerRate[2];
 struct SystemTimer
@@ -417,13 +373,11 @@ uint64 readStart;      // PE time at which reading started
 // channel 2. The program finds the sync and the headers in the stream.
 constexpr uint32 CD_RAW_SECTOR_SIZE = 2352;
 constexpr uint32 CD_ADDRESS_OFFSET = 150;          // address of sector 0
-// The stream is paced by the packets the receiving MPE executes, so that its program sees the data
-// rate of a real drive however fast the emulation runs: one 16 byte packet per CD_PACKET_CLOCKS
+// One 16 byte packet per CD_PACKET_CLOCKS of the machine clock
 constexpr uint64 CD_SPEED = 2;                     // 2x CD speed
-constexpr uint64 CD_PACKET_CLOCKS = 54000000 / (CD_SPEED * 75 * CD_RAW_SECTOR_SIZE / 16);
-constexpr uint64 CD_SEEK_CLOCKS = 54000000 / 30;   // from the play command to the first data
-uint64 cdClock;        // packets the target MPE has executed while the drive plays
-uint64 cdNextClock;    // cdClock at which the next packet is due
+constexpr uint64 CD_PACKET_CLOCKS = MACHINE_CLOCK_HZ / (CD_SPEED * 75 * CD_RAW_SECTOR_SIZE / 16);
+constexpr uint64 CD_SEEK_CLOCKS = MACHINE_CLOCK_HZ / 30;   // from the play command to the first data
+uint64 cdNextClock;    // machine clock cycle at which the next packet is due
 bool bCD;              // reading is from the CD drive
 bool bCDPump;          // the CD drive turned the PE pump on
 std::shared_ptr<DiscSource> cdImage;         // the disc image (2048 byte sectors) the CD data comes from
@@ -504,10 +458,9 @@ void StartReadingCD(const uint32 address)
   if (!PlayerROM_Cd())
   if(!cdImage)
     cdImage = g_ISOPath.empty() ? OpenFolderImage() : DiscSource::open(g_ISOPath.c_str());
-  //PE time runs while the drive does (the PE, if loaded, keeps it running anyway)
+  //the pump runs while the drive does (the PE, if loaded, keeps it running anyway)
   if(!nuonEnv.bPEPump)
   {
-    ResetPETime();
     nuonEnv.bPEPump = true;
     bCDPump = true;
   }
@@ -518,11 +471,9 @@ void StartReadingCD(const uint32 address)
            bReading ? "" : " - no disc image", (ain2Data >> 16) & 0x7FU, (ain2Special & AIN2_CDI_ENABLE) ? COMM_ID_CDI : COMM_ID_AUDIO);
   readSector = address;
   readOffset = 0;
-  if (auto cd = PlayerROM_Cd()) {
+  if (auto cd = PlayerROM_Cd())
     cd->Seek(address);
-    cdClock = PlayerSchedulerCycle();
-  }
-  cdNextClock = cdClock + CD_SEEK_CLOCKS;
+  cdNextClock = MachineCycle() + CD_SEEK_CLOCKS;
   readDue = 0;
   readSent = 0;
 }
@@ -650,7 +601,7 @@ void PumpDisc(const bool bRefresh)
     if (auto cd=PlayerROM_Cd()) {
       const bool throughCdi=(ain2Special & AIN2_CDI_ENABLE) != 0;
       const unsigned target=(throughCdi ? cdiConfig>>5 : ain2Data>>16)&127;
-      const uint64 cycle=PlayerSchedulerCycle();
+      const uint64 cycle=MachineCycle();
       if (target>=4 || cycle<cdNextClock) return;
       MPE& dst=nuonEnv.mpe[target];
       if (dst.commctl & (COMM_DISABLED_BITS | COMM_RECV_BUFFER_FULL_BIT)) return;
@@ -667,9 +618,8 @@ void PumpDisc(const bool bRefresh)
     if(cdTarget > 3)
       return;
     MPE& dst = nuonEnv.mpe[cdTarget];
-    //PE_Pump runs after each turn of the MPEs: the packets of the target's last turn
-    cdClock += dst.cycleCounter;
-    if(cdClock < cdNextClock)
+    const uint64 cycle = MachineCycle();
+    if(cycle < cdNextClock)
       return;
     if(dst.commctl & (COMM_DISABLED_BITS | COMM_RECV_BUFFER_FULL_BIT))
       return;
@@ -686,8 +636,8 @@ void PumpDisc(const bool bRefresh)
     dst.commctl |= (COMM_RECV_BUFFER_FULL_BIT | (((ain2Special & AIN2_CDI_ENABLE) ? COMM_ID_CDI : COMM_ID_AUDIO) << 16));
     dst.TriggerInterrupt(INT_COMMRECV);
     cdNextClock += CD_PACKET_CLOCKS;
-    if(cdNextClock + 64 * CD_PACKET_CLOCKS < cdClock)
-      cdNextClock = cdClock; // no burst after a stall
+    if(cdNextClock + 64 * CD_PACKET_CLOCKS < cycle)
+      cdNextClock = cycle; // no burst after a stall
     readSent++;
     readOffset += 16;
     if(readOffset == CD_RAW_SECTOR_SIZE)
@@ -1231,7 +1181,7 @@ void SetTimer(const uint32 which, const uint32 count)
   }
   else
     t.bRunning = false;
-  //the main loop's host time timer is off while the PE runs it
+  //the scheduler's timer is off while the PE runs it
   nuonEnv.timer_rate[which] = 0;
 }
 
@@ -1330,7 +1280,6 @@ void PE_Load(MPE &mpe)
   timerPre = 0;
   timer[0].bRunning = false;
   timer[1].bRunning = false;
-  ResetPETime();
   halTable = 0;
   audioDMABase = 0;
   audioDMACtrl = 0;
@@ -1522,10 +1471,9 @@ void PE_SetDiscFile(const std::string& file)
 
 void PE_Pump()
 {
-  //advance PE time and refresh the due counts every PE_TIME_STEP_CALLS calls
-  const bool bRefresh = ((++pumpCalls % PE_TIME_STEP_CALLS) == 0);
+  const bool bRefresh = (PETime() - peTimeCounted >= PE_TIME_STEP);
   if(bRefresh)
-    AdvancePETime();
+    peTimeCounted = PETime();
 
   if(bReading)
     PumpDisc(bRefresh);

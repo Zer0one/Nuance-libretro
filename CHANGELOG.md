@@ -62,6 +62,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   outside the PE go to the BIOS bitstream decoder; MPE registers are cleared
   on a cold boot; system timer 2 keeps its phase. It still feeds only the
   first controller port and does not boot the Samsung firmware.
+- DVD and CD playback, the NUON presentation engine and the Samsung firmware
+  run on one clock, the scheduler's 54 MHz cycles: system timers, video fields,
+  audio and the disc drives follow it in both start modes. The presentation
+  engine no longer estimates its time from host time. A host that is too slow
+  plays the disc slowly but complete. Games with the Nuance BIOS keep their
+  timing.
 - Maximum game frame rate: the core option `nuance_max_fps` is again the
   official one (Configuration File, Unlimited, 30, 24, 20, 15) and applies to
   every game, as `[MaxFrameRate]` does in the standalone app.

@@ -38,13 +38,12 @@ bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet
 
 // Called by TriggerScheduledInterrupts while the PE is loaded.
 // System timer 0: the PE programs it for a 90 kHz clock (its system time clock). This raises one
-// timer 0 interrupt per elapsed timer period (host time) instead of the main loop's timer 0, each
+// timer 0 interrupt per elapsed timer period (machine clock) instead of the main loop's timer 0, each
 // as soon as the previous one has been taken.
 // Disc data: while the PE has the drive reading, sectors go to the Coded Data Interface (CDI)
 // destination MPE as communication bus packets, at a limited rate, whenever its receive buffer
 // is free.
 void PE_Pump();
-uint64 PlayerSchedulerCycle();
 // Before a frame is drawn (the MPEs stopped): the main channel shows the frame the PE displays now.
 // Once per field is not enough: MPE2 decodes into the frame displayed before, so a frame drawn
 // after the PE moved on but before the next field's update would show a picture being decoded.

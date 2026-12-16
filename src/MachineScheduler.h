@@ -7,6 +7,20 @@
 #include "basetypes.h"
 #include "LibretroTiming.h"
 
+// The machine clock: scheduler cycles, 54 million a second. The board devices,
+// the PE and the disc drives read it. While the PE, a disc drive or the Samsung
+// player runs, the system timers, video fields and audio periods follow it too
+// (see "The player's pace" in MachineScheduler.cpp); in games with the Nuance
+// BIOS these still follow host time.
+constexpr uint64 MACHINE_CLOCK_HZ = 54000000;
+constexpr uint64 MACHINE_CYCLES_PER_USEC = MACHINE_CLOCK_HZ / 1000000;
+uint64 MachineCycle();
+inline uint64 MachineTimeUs() { return MachineCycle() / MACHINE_CYCLES_PER_USEC; }
+constexpr uint64 CyclesFromUs(uint64 us) { return us * MACHINE_CYCLES_PER_USEC; }
+// For a frontend with a loop of its own (nuance-cli), which does not call
+// RunMachineField.
+void SetMachineCycle(uint64 cycle);
+
 struct MachineFieldOptions {
     bool threaded = false;          // on a worker: sleep when idle, longer budget
     bool fastForward = false;
@@ -31,5 +45,3 @@ unsigned ClockEpoch();
 uint64 CompletedVideoFields();
 // Packets executed per MPE, for the host's performance report.
 extern uint64 perf_packets[4];
-
-uint64 PlayerSchedulerCycle();

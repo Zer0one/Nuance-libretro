@@ -172,6 +172,18 @@ the chips it drives. What the player needed besides:
 - the BIOS settings calls, which the real BIOS passes to the HAL;
 - the PE's video and drive hardware below (see *Presentation engine*).
 
+### Speed
+
+While the PE, a disc drive or the Samsung firmware runs, timers, video fields, audio and the drive
+follow one clock, the scheduler's 54 MHz cycles (`src/MachineScheduler.cpp`). A host that cannot
+execute 54 million packets a second on each MPE slows the whole machine down: the disc plays slowly
+but complete.
+
+Slowing only the MPEs down, while the rest of the machine stays closer to real time, was tried and
+removed: the player's decoders do not keep up. With MPEs at 18 MHz the Riddick DVD lost about 12%
+of its intro, and with the modelled HAL the intro also started again. At 27 MHz, tried with the
+modelled HAL only, nothing was lost.
+
 ## HAL
 
 Entry names are VM Labs' (`hal.dis` in the repository root lists them; the PE build differs but

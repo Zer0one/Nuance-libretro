@@ -111,12 +111,14 @@ void RestoreGuestClock(const GuestClockState &state, uint64 hostNow)
   systemTimer2PeriodUs = state.timer2PeriodUs;
 }
 
-void SetFrameClock(bool enabled)
+bool SetFrameClock(bool enabled)
 {
+  const bool previous = frameClock;
   const uint64 now = useconds_since_start();
   clockBase = GuestTimeUs(now);
   hostBase = now;
   frameClock = enabled;
+  return previous;
 }
 
 void AdvanceFrameClock(uint64 deltaUs)

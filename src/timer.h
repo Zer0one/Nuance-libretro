@@ -36,7 +36,7 @@ struct GuestClockState {
 GuestClockState CaptureGuestClock(uint64 hostNow);
 void RestoreGuestClock(const GuestClockState &state, uint64 hostNow);
 uint64 GuestTimeUs(uint64 hostNow);
-void SetFrameClock(bool enabled);
+bool SetFrameClock(bool enabled); // returns the previous setting
 void AdvanceFrameClock(uint64 deltaUs);
 void SetSystemTimer2Period(uint32 periodUs);
 void PollSystemTimer2(uint64 nowUs);

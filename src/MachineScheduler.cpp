@@ -32,9 +32,60 @@ static unsigned emuClockEpoch = 0;
 // Incremented only at the emulated video interrupt. The worker is parked before sampling.
 static uint64 completedVideoFields = 0;
 static MpeSchedulerState scheduler;
-uint64 PlayerSchedulerCycle() { return scheduler.schedulerCycle; }
 
-void StartNewClockEpoch() { ++emuClockEpoch; }
+uint64 MachineCycle() { return scheduler.schedulerCycle; }
+void SetMachineCycle(uint64 cycle) { scheduler.schedulerCycle = cycle; }
+
+// The player's pace. While the PE, a disc drive or the Samsung player runs, all
+// devices follow the machine clock, and the machine does not run ahead of host
+// time. A host that cannot execute 54 million packets a second slows the whole
+// machine down: the player's decoders need them (docs/dvd-player.md, "Speed").
+namespace {
+constexpr uint64 PLAYER_POLL_CYCLES = CyclesFromUs(16); // timers, video field and audio are checked this often
+constexpr uint64 PLAYER_LOOK_US = 250;              // host time between two looks at the pace
+
+struct Pace {
+    bool active = false;          // the last field ran at the player's pace
+    uint64 guestBase = 0;         // guest time (usec) at cycle 0
+    uint64 lookedUs = 0;          // host time of the last look
+    int64_t dueUs = 0;            // host time at which the field is due
+    bool fieldOpen = false;       // the field has not ended yet
+    uint64 limit = 0;             // cycle that host time has reached: the machine waits there
+
+    void Enter(uint64 hostNow, int64_t fieldUs)
+    {
+        // The frontend's time between two calls belongs to the field, unless
+        // it was a pause.
+        const int64_t gap = int64_t(hostNow - lookedUs);
+        if (gap >= fieldUs) dueUs = fieldOpen ? dueUs + gap : int64_t(hostNow);
+        if (!fieldOpen) dueUs += fieldUs;
+        fieldOpen = true;
+    }
+
+    void FieldEnded(uint64 hostNow, int64_t fieldUs)
+    {
+        // A field or more late: not caught up.
+        if (int64_t(hostNow) - dueUs >= fieldUs) dueUs = int64_t(hostNow);
+        fieldOpen = false;
+        lookedUs = hostNow;
+    }
+
+    void Look(uint64 hostNow, uint64 fieldEnd, double speed)
+    {
+        lookedUs = hostNow;
+        const double leftUs = double(dueUs - int64_t(hostNow));
+        limit = uint64(std::max<int64_t>(0, int64_t(fieldEnd) - int64_t(leftUs * MACHINE_CYCLES_PER_USEC * speed)));
+    }
+};
+Pace pace;
+}
+
+void StartNewClockEpoch()
+{
+    ++emuClockEpoch;
+    scheduler.schedulerCycle = 0; // devices set up before the next field read it
+    pace = {};
+}
 unsigned ClockEpoch() { return emuClockEpoch; }
 uint64 CompletedVideoFields() { return completedVideoFields; }
 
@@ -87,6 +138,7 @@ void RestoreEmulationTiming(const EmulationTimingState &state)
 {
     RestoreGuestClock(state.clock, useconds_since_start());
     scheduler = state.scheduler;
+    pace = {};
     std::copy(state.timerRates.begin(), state.timerRates.end(), nuonEnv.timer_rate);
     schedulerEpoch = ++emuClockEpoch;
     lastHostTimingCheck = 0;
@@ -94,7 +146,9 @@ void RestoreEmulationTiming(const EmulationTimingState &state)
 
 // Run the four MPEs, communication bus and devices up to the next video
 // field. The frontend and the dedicated worker use the same field boundary.
-MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
+// Two builds of one loop: player is true at the player's pace (see Pace above)
+// and false for everything else, which then compiles without any of it.
+template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions &options)
 {
     const bool bThreaded = options.threaded;
     const bool fastForward = options.fastForward;
@@ -122,6 +176,37 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
     uint64 clockCycle = schedulerCycle;
     if (!unlimited)
         cycleFraction = 0;
+    const double playerSpeed = fastForward ? fastClockRate : 1.0;
+    const auto look = [&](uint64 hostNow) {
+        pace.Look(hostNow, CyclesFromUs(last_time2 + VideoFieldPeriodUs() - pace.guestBase), playerSpeed);
+    };
+    // Guest time is then the machine clock, not host time.
+    const auto followMachineClock = [&] {
+        const uint64 due = pace.guestBase + MachineTimeUs();
+        AdvanceFrameClock(due - GuestTimeUs(frame_budget_start));
+        return due;
+    };
+    const bool frameClockBefore = player && SetFrameClock(true);
+    uint64 nextPoll = 0;
+    if (player) {
+        if (!pace.active) {
+            pace = {};
+            pace.guestBase = guestStart - schedulerCycle / MACHINE_CYCLES_PER_USEC;
+        }
+        followMachineClock();
+        pace.Enter(frame_budget_start, int64_t(VideoFieldPeriodUs() / playerSpeed));
+        look(frame_budget_start);
+        pace.active = true;
+    }
+    const auto leavePlayer = [&] {
+        if (!player) return;
+        // Guest time goes on from here, on host time if the player stops.
+        mpeCreditTime = followMachineClock();
+        mpeCredit = 1;
+        if (nuonEnv.trigger_render_video)
+            pace.FieldEnded(useconds_since_start(), int64_t(VideoFieldPeriodUs() / playerSpeed));
+        SetFrameClock(frameClockBefore);
+    };
     while (bRun && !nuonEnv.trigger_render_video)
     {
         cycles++;
@@ -129,7 +214,8 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
         // A native block can contain many packets. Schedule the MPE's next
         // turn at the end of that block so peers can run in the meantime.
         uint32 packetsThisRound = 0;
-        if (unlimited || !mpeHz || mpeCredit > 0) {
+        const bool ahead = player && schedulerCycle >= pace.limit;
+        if (player ? !ahead : unlimited || !mpeHz || mpeCredit > 0) {
             uint64 nextCycle = UINT64_MAX;
             for (int i = 3; i >= 0; --i) {
                 MPE &mpe = nuonEnv.mpe[i];
@@ -145,24 +231,16 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
                 nextCycle = std::min(nextCycle, nextMpeCycle[i]);
             }
             if (nextCycle != UINT64_MAX) {
-                if (!unlimited && mpeHz)
+                if (!player && !unlimited && mpeHz)
                     mpeCredit -= static_cast<int64_t>(nextCycle - schedulerCycle);
                 schedulerCycle = nextCycle;
+            } else if (player) {
+                // No runnable MPE: on to the next device.
+                const uint64 next = std::min({nextPoll, hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket});
+                schedulerCycle += std::clamp<uint64>(next > schedulerCycle ? next - schedulerCycle : 1, 1, PLAYER_POLL_CYCLES);
             } else if (unlimited) {
                 // No runnable MPE. Let the devices reach their next interrupt.
                 schedulerCycle += std::max<uint64>(1, clockHz * 16 / 1000000);
-            } else if ((nuonEnv.bPEPump && PlayerROM_IsPlayerRunning()) ||
-                       (nuonEnv.executePlayerFlash &&
-                        std::min({hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket}) != AriesTimer0::Never)) {
-                // A halted MPE may be waiting for this timer. Let its clock
-                // run even when there are no instruction packets to execute.
-                const auto nextDevice = std::min({hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket});
-                uint64 idleCycles = std::min<uint64>(864, nextDevice > schedulerCycle ? nextDevice - schedulerCycle : 1);
-                if (mpeHz) {
-                    idleCycles = std::min<uint64>(idleCycles, mpeCredit);
-                    mpeCredit -= static_cast<int64_t>(idleCycles);
-                }
-                schedulerCycle += idleCycles;
             }
         }
         const bool bIdleRound = (unlimited || mpeHz) && packetsThisRound == 0;
@@ -181,6 +259,7 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
 
         if (nuonEnv.executePlayerFlash && (nuonEnv.debugCtrl & NuonEnvironment::SystemReset)) {
             EngineLogf("libretro: N501 Aries system reset requested by firmware\n");
+            leavePlayer();
             return MachineFieldEnd::SystemReset; // The next field starts a fresh scheduler epoch.
         }
 
@@ -190,13 +269,24 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
             AdvanceDvdInput(schedulerCycle);
         if (DiscBios::cdStreaming) DiscBios::AdvanceCd(schedulerCycle);
 
-        if ((cycles % 5000) == 0 || bIdleRound ||
+        if (player ? ahead || schedulerCycle >= nextPoll || (cycles % 5000) == 0 :
+            (cycles % 5000) == 0 || bIdleRound ||
             (nuonEnv.IsAudioSampleInterruptEnabled() && (cycles & 127u) == 0))
         {
-            if (bIdleRound && bThreaded)
+            if (bIdleRound && bThreaded && !player)
                 std::this_thread::sleep_for(std::chrono::microseconds(50));
             const uint64 hostNow = useconds_since_start();
-            if (unlimited) {
+            if (player) {
+                nextPoll = schedulerCycle + PLAYER_POLL_CYCLES;
+                if (ahead || hostNow - pace.lookedUs >= PLAYER_LOOK_US)
+                    look(hostNow);
+                // Wait only if the machine is still ahead by the host time of now.
+                if (bThreaded && schedulerCycle >= pace.limit) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(50));
+                    look(useconds_since_start());
+                }
+                followMachineClock();
+            } else if (unlimited) {
                 // A zero frontend rate means run freely. Retired scheduler
                 // cycles advance every peripheral on the same virtual clock.
                 // Keep sub-microsecond precision across checks and fields.
@@ -225,7 +315,7 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
                         nuonEnv.mpe[0].pcexec, nuonEnv.mpe[1].pcexec, nuonEnv.mpe[2].pcexec, nuonEnv.mpe[3].pcexec);
                 lastHostTimingCheck = hostNow;
             }
-            if (unlimited) {
+            if (unlimited || player) {
                 // Resume paced execution without accumulating catch-up credit.
                 mpeCreditTime = new_time;
                 mpeCredit = 1;
@@ -311,5 +401,17 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
 
         nuonEnv.TriggerScheduledInterrupts();
     }
+    leavePlayer();
     return MachineFieldEnd::Field;
+}
+
+MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
+{
+    // NUANCE_MPE_HZ does not change the player's pace, and an unlimited fast
+    // forward has none.
+    const bool unlimited = options.fastForward && options.fastClockRate == 0.0;
+    if (!unlimited && (nuonEnv.bPEPump || nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning()))
+        return RunField<true>(options);
+    pace.active = false;
+    return RunField<false>(options);
 }

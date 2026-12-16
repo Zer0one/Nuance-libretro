@@ -33,6 +33,7 @@
 #include "ExecuteMEM.h"
 #include "GLWindow.h"
 #include "joystick.h"
+#include "MachineScheduler.h"
 #include "mpe.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
@@ -549,6 +550,11 @@ int main(int argc, char *argv[])
   while (frame < opt.frames && !scriptEnd)
   {
     nuonEnv.ExecuteCycle();
+    // This loop stands in for the machine scheduler: the machine clock follows its emulated time
+    if (const uint32 cyclesPerUs = GetDeterministicTiming())
+      SetMachineCycle(CyclesFromUs(nuonEnv.loopCycles) / cyclesPerUs);
+    else if ((nuonEnv.loopCycles % 500) == 0)
+      SetMachineCycle(CyclesFromUs(useconds_since_start()));
 
     if ((nuonEnv.loopCycles % 500) == 0)
     {
