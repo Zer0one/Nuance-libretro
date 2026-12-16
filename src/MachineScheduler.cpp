@@ -42,6 +42,7 @@ void SetMachineCycle(uint64 cycle) { scheduler.schedulerCycle = cycle; }
 // machine down: the player's decoders need them (docs/dvd-player.md, "Speed").
 namespace {
 constexpr uint64 PLAYER_POLL_CYCLES = CyclesFromUs(16); // timers, video field and audio are checked this often
+constexpr int64_t LATE_US = 1000;
 constexpr uint64 PLAYER_LOOK_US = 250;              // host time between two looks at the pace
 
 struct Pace {
@@ -50,6 +51,7 @@ struct Pace {
     uint64 lookedUs = 0;          // host time of the last look
     int64_t dueUs = 0;            // host time at which the field is due
     bool fieldOpen = false;       // the field has not ended yet
+    bool late = false;            // the last field ended more than LATE_US after it was due
     uint64 limit = 0;             // cycle that host time has reached: the machine waits there
 
     void Enter(uint64 hostNow, int64_t fieldUs)
@@ -64,6 +66,7 @@ struct Pace {
 
     void FieldEnded(uint64 hostNow, int64_t fieldUs)
     {
+        late = int64_t(hostNow) - dueUs > LATE_US;
         // A field or more late: not caught up.
         if (int64_t(hostNow) - dueUs >= fieldUs) dueUs = int64_t(hostNow);
         fieldOpen = false;
@@ -79,6 +82,8 @@ struct Pace {
 };
 Pace pace;
 }
+
+bool PlayerBehindHostTime() { return pace.active && pace.late; }
 
 void StartNewClockEpoch()
 {
@@ -329,7 +334,10 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
             // Keep shutdown and input responsive if a field takes unusually long.
             if (bThreaded && options.stopRequested && options.stopRequested())
                 break;
-            if ((hostNow - frame_budget_start) >= ((unlimited || bThreaded) ? 300000 : frame_budget_us)) {
+            if (player && options.playerBudgetUs) {
+                if (hostNow - frame_budget_start >= options.playerBudgetUs)
+                    break;
+            } else if ((hostNow - frame_budget_start) >= ((unlimited || bThreaded) ? 300000 : frame_budget_us)) {
                 static int flog = 0;
                 if (flog < 5) { EngineLogf("FRAME[%u]: %u cycles in %lums budget=%lums", init_frames, cycles, (unsigned long)(hostNow - frame_budget_start)/1000, (unsigned long)frame_budget_us/1000); flog++; }
                 break;

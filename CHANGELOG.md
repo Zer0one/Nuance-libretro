@@ -68,6 +68,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   engine no longer estimates its time from host time. A host that is too slow
   plays the disc slowly but complete. Games with the Nuance BIOS keep their
   timing.
+- The libretro core returns to the frontend on time while a disc plays below
+  real time, and repeats the last picture. On an Apple M4 the CD-Audio test
+  disc in Full start mode went from 54% to 64-68% of real time, and the Riddick
+  DVD intro in Fast from 22% to 25-26%.
 - Maximum game frame rate: the core option `nuance_max_fps` is again the
   official one (Configuration File, Unlimited, 30, 24, 20, 15) and applies to
   every game, as `[MaxFrameRate]` does in the standalone app.

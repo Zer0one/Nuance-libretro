@@ -26,6 +26,7 @@ struct MachineFieldOptions {
     bool fastForward = false;
     double fastClockRate = 1.0;     // host fast-forward rate; 0 runs freely
     bool (*stopRequested)() = nullptr; // polled with the clock
+    uint64 playerBudgetUs = 0;      // host time to run for at the player's pace; 0: the default
 };
 
 enum class MachineFieldEnd { Field, SystemReset };
@@ -33,7 +34,11 @@ enum class MachineFieldEnd { Field, SystemReset };
 // Runs up to the next video field (or the host budget). SystemReset: the
 // firmware strobed the Aries system reset; the host resets the board (chip
 // reset) before running again.
+// nuonEnv.trigger_render_video tells whether the field ended.
 MachineFieldEnd RunMachineField(const MachineFieldOptions &options);
+// The player's last field ended late: the host cannot run the machine in real
+// time. Always false for what does not run at the player's pace.
+bool PlayerBehindHostTime();
 
 // Video field period in microseconds (the BIOS's or the nominal one).
 unsigned VideoFieldPeriodUs();

@@ -184,6 +184,10 @@ removed: the player's decoders do not keep up. With MPEs at 18 MHz the Riddick D
 of its intro, and with the modelled HAL the intro also started again. At 27 MHz, tried with the
 modelled HAL only, nothing was lost.
 
+A player below real time has video fields longer than the frontend's frames. The libretro core then
+returns to the frontend on time in the middle of a field, repeats the last picture, and gives what a
+finished field leaves of the frame to the next one.
+
 ## HAL
 
 Entry names are VM Labs' (`hal.dis` in the repository root lists them; the PE build differs but

@@ -1669,6 +1669,27 @@ static bool WorkerStopRequested()
     return workerRequest.load(std::memory_order_relaxed) == WorkerRequest::Stop;
 }
 
+// A disc player that the host cannot run in real time: its fields take longer
+// than the frontend's frames. retro_run then returns on time in the middle of a
+// field, shows the last picture again, and gives what a finished field leaves of
+// the frame to the next one. Set only while the worker is idle; 0 otherwise.
+static uint64 playerBudgetUs = 0;
+
+// Of each frontend frame, the host time left for what the frontend does outside
+// retro_run (shaders, display): it grows while calls come later than the frame
+// rate asks for and shrinks while they are on time.
+static struct FrontendReserve {
+    double us = 2000;
+    uint64 lastCallUs = 0; // 0: the call before was not of a late player
+    void Called(uint64 nowUs, double periodUs)
+    {
+        const double lateUs = double(nowUs - lastCallUs) - periodUs;
+        if (lastCallUs && lateUs < 4 * periodUs) // longer: a pause
+            us = std::clamp(us + std::clamp(lateUs, -1000.0, 1000.0) / 8 - 1, 500.0, periodUs / 2);
+        lastCallUs = nowUs;
+    }
+} frontendReserve;
+
 // Run the machine up to the next video field. The frontend and the
 // dedicated worker use the same field boundary.
 static void RunEmulation(const bool bThreaded)
@@ -1678,6 +1699,7 @@ static void RunEmulation(const bool bThreaded)
     options.fastForward = fastForward;
     options.fastClockRate = fastClockRate;
     options.stopRequested = bThreaded ? WorkerStopRequested : nullptr;
+    options.playerBudgetUs = playerBudgetUs;
     if (RunMachineField(options) == MachineFieldEnd::SystemReset)
         ResetSamsungPlayer(true);
 }
@@ -1758,6 +1780,7 @@ void retro_run(void)
             std::chrono::steady_clock::now().time_since_epoch()).count() : 0;
     };
     const auto runStart = stamp();
+    const uint64 callStartUs = useconds_since_start();
     TimingHud::FrameTimes times{};
 
     if (softwareFallbackNoticePending) {
@@ -1909,14 +1932,44 @@ void retro_run(void)
     watchdog_frames = watchdog_frames + 1;
 #endif
 
-    const auto machineStart = stamp();
-    if (presentSavedPicture)
+    const auto runMachine = [&] {
+        const auto machineStart = stamp();
+        if (emuThreadWanted && !fastForward)
+            RunWorkerField();
+        else
+            RunEmulation(false);
+        times.machine += stamp() - machineStart;
+    };
+    // Host time left in this frontend frame.
+    const auto frameTimeLeft = [&]() -> uint64 {
+        const uint64 end = callStartUs + uint64(1e6 / VideoTargetHz() - frontendReserve.us);
+        const uint64 now = useconds_since_start();
+        return end > now ? end - now : 0;
+    };
+    static bool fieldNotShown = false;
+    bool playerLate = false;
+    if (presentSavedPicture) {
         stateResume = StateResume::ResumeClock;
-    else if (emuThreadWanted && !fastForward)
-        RunWorkerField();
-    else
-        RunEmulation(false);
-    times.machine = stamp() - machineStart;
+    } else {
+        playerLate = !fastForward && PlayerBehindHostTime();
+        if (playerLate)
+            frontendReserve.Called(callStartUs, 1e6 / VideoTargetHz());
+        else
+            frontendReserve.lastCallUs = 0;
+        playerBudgetUs = playerLate ? std::max<uint64>(1, frameTimeLeft()) : 0;
+        runMachine();
+        playerBudgetUs = 0;
+    }
+    const bool repeatPicture = playerLate && !nuonEnv.trigger_render_video && !fieldNotShown;
+    fieldNotShown = false;
+    // Once the picture is drawn and before the frontend may wait for its display.
+    const auto useTimeLeft = [&] {
+        playerBudgetUs = playerLate && !repeatPicture ? frameTimeLeft() : 0;
+        if (!playerBudgetUs) return;
+        runMachine();
+        playerBudgetUs = 0;
+        fieldNotShown = nuonEnv.trigger_render_video;
+    };
 
     static uint64 traceAudioFrames;
     static const bool traceTiming = getenv("NUANCE_TRACE_TIMING") != nullptr;
@@ -2041,7 +2094,7 @@ void retro_run(void)
     const SamsungFrontPanel* panel = !n501Flash.empty() && samsungPanelOptions.size
         ? SamsungFrontPanelState() : nullptr;
     const auto videoStart = stamp();
-    if (omitPicture) {
+    if (omitPicture || repeatPicture) {
         video_cb(nullptr, FB_WIDTH, FB_HEIGHT, 0);
     } else if (useSoftwareVideo) {
 #ifdef NUANCE_DVD_PLAYBACK
@@ -2051,6 +2104,7 @@ void retro_run(void)
 #endif
             RenderSoftwareVideo(framebuffer);
         if (panel || TimingHud::Enabled()) TimingHud::DrawSoftware(framebuffer, FB_WIDTH, FB_HEIGHT, panel);
+        useTimeLeft();
         if (softwareXrgb8888) {
             video_cb(framebuffer, FB_WIDTH, FB_HEIGHT, FB_WIDTH * sizeof(framebuffer[0]));
         } else {
@@ -2100,6 +2154,7 @@ void retro_run(void)
         // RetroArch's gl driver binds its input on the current texture unit.
         glActiveTexture(GL_TEXTURE0);
         if (panel || TimingHud::Enabled()) TimingHud::DrawGL(FB_WIDTH, FB_HEIGHT, hw_render.context_type == RETRO_HW_CONTEXT_OPENGL_CORE, panel);
+        useTimeLeft();
         video_cb(RETRO_HW_FRAME_BUFFER_VALID, FB_WIDTH, FB_HEIGHT, 0);
     } else {
         // The frontend accepted hardware rendering. Wait for context_reset
@@ -2138,7 +2193,7 @@ void retro_run(void)
         const auto now = stamp();
         times.run = now - runStart;
         TimingHud::Sample(now, CompletedVideoFields(), ClockEpoch(), targetHz, fastForward,
-                          !omitPicture && (useSoftwareVideo || gl_initialized), image, times);
+                          !omitPicture && !repeatPicture && (useSoftwareVideo || gl_initialized), image, times);
     }
 }
 
