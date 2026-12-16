@@ -122,6 +122,7 @@ static SubField *subFields[] = {&subStorage[0], &subStorage[1]};
 static SubField *subStaging = &subStorage[2];
 void ResetAriesScanout()
 {
+  PE_ResetDisplay();
   scanout = {};
   for (auto *field : subFields) field->height = 0;
 }
@@ -269,67 +270,70 @@ static void UpdateAriesOverlay()
   SetPresentationPixmap(true, ((source.pitch / 8) << 16) | (3u << 4), source.base, width, height);
 }
 
+// The VDG's and the DMA controller's registers are kept in one place (pe_loader.cpp) for both ways
+// of starting the player.
+static void ReadDisplayRegisters()
+{
+  auto &v = scanout;
+  const auto vdg = PE_VDGRegister;
+  const AriesDisplayDma main = PE_DisplayChannelDMA(0), osd = PE_DisplayChannelDMA(1);
+  const AriesDisplayDma sub = PE_DisplayChannelDMA(2), commands = PE_DisplayChannelDMA(3);
+  v.videoEnabled = (vdg(0) & 16) != 0;
+  v.mode = vdg(1) & 31;
+  v.mainEnabled = (vdg(1) & 0x80u) != 0;
+  v.subEnabled = (vdg(1) & (1u << 23)) != 0;
+  v.mainWindow = {vdg(0x0d), vdg(0x0e), vdg(0x13), vdg(0x14)};
+  v.overlayWindow = {vdg(0x0f), vdg(0x10), vdg(0x15), vdg(0x16)};
+  v.subWindow = {vdg(0x2f), vdg(0x30), vdg(0x31), vdg(0x32)};
+  v.subControl = vdg(0x2e);
+  v.subCount = vdg(0x33) & 15;
+  v.subFirst = vdg(0x34);
+  v.subEnd = vdg(0x35);
+  v.subColor = vdg(0x36);
+  v.subContrast = vdg(0x37);
+  v.base = main.base;
+  v.chromaBase = main.chroma;
+  v.layout = main.layout;
+  v.fetch = main.fetch;
+  // The firmware packs the source row above the 12-bit line count.
+  // For interlaced scanout rows 0 and 1 address the two fields of
+  // the same woven framebuffer.
+  v.fieldLines = main.lines & 0xfffu;
+  v.sourceY = main.lines >> 12;
+  v.width = main.columns;
+  v.firstLine = main.phase;
+  v.lineStep = main.step;
+  v.overlay = {osd.base, osd.layout, osd.fetch, osd.columns, osd.lines & 0xfffu, osd.lines >> 12, osd.phase, osd.step,
+               (vdg(1) >> 8) & 31, vdg(0x2b), vdg(0x2c), (vdg(1) & 0x8000u) != 0};
+  v.subData = {sub.base, sub.columns, sub.lines, sub.layout, sub.phase, sub.step};
+  v.subCommands = {commands.base, commands.columns, commands.lines, commands.layout, commands.phase, commands.step};
+}
+
 static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
 {
-  AriesScanout next = scanout;
   bool mpegLine = false;
   bool overlayFetch = false;
   bool subDataFetch = false, subControlFetch = false;
+  PE_SetDisplayRegisters(COMM_ID_MAIN_DMA, words);
   for(uint32 word : words)
   {
     const uint32 data = word & 0x00ffffffu;
     switch(word >> 24)
     {
-      case 0x00: next.base = data << 7; break;
-      case 0x02: next.chromaBase = data << 7; break;
-      case 0x52:
-        if(data != 0x100u) return false;
-        mpegLine = true;
+      case 0x09: scanout.fieldComplete = false; break;
+      case 0x19: overlayFetch = true; break;
+      case 0x29: subDataFetch = true; break;
+      case 0x39: subControlFetch = true; break;
+      case 0x50: break;
+      case 0x52: mpegLine = true; break;
+      case 0x58: scanout.fieldComplete |= (data & 1) != 0; break; // bit n: channel n's list ends
+      default:
+        if(word >> 30) return false;
         break;
-      case 0x08: next.layout = data; break;
-      case 0x09:
-        next.fetch = data;
-        next.fieldComplete = false;
-        break;
-      case 0x0a:
-        // The firmware packs the source row above the 12-bit line count.
-        // For interlaced scanout rows 0 and 1 address the two fields of
-        // the same woven framebuffer.
-        next.fieldLines = data & 0xfffu;
-        next.sourceY = data >> 12;
-        break;
-      case 0x0b: next.width = data; break;
-      case 0x0c: next.firstLine = data; break;
-      case 0x0d: next.lineStep = data; break;
-      case 0x10: next.overlay.base = data << 7; break;
-      case 0x18: next.overlay.layout = data; break;
-      case 0x19: next.overlay.fetch = data; overlayFetch = true; break;
-      case 0x1a: next.overlay.lines = data & 0xfff; next.overlay.sourceY = data >> 12; break;
-      case 0x1b: next.overlay.pairs = data; break;
-      case 0x1c: next.overlay.firstLine = data; break;
-      case 0x1d: next.overlay.lineStep = data; break;
-      case 0x20: next.subData.base = data << 7; break;
-      case 0x28: next.subData.layout = data; break;
-      case 0x29: if (data != 0x1801) return false; subDataFetch = true; break;
-      case 0x2a: next.subData.y = data; break;
-      case 0x2b: next.subData.x = data; break;
-      case 0x2c: next.subData.phase = data; break;
-      case 0x2d: next.subData.step = data; break;
-      case 0x30: next.subCommands.base = data << 7; break;
-      case 0x38: next.subCommands.layout = data; break;
-      case 0x39: if (data != 0x1801) return false; subControlFetch = true; break;
-      case 0x3a: if (data) return false; break;
-      case 0x3b: next.subCommands.x = data; break;
-      case 0x50: if(data) return false; break;
-      case 0x58:
-        // The control FIFO finishes independently of the complete field.
-        if (data == 8) break;
-        if(data != 0x0fu) return false;
-        next.fieldComplete = true;
-        break;
-      default: return false;
     }
   }
+  ReadDisplayRegisters();
+  const AriesScanout &next = scanout;
   if (mpegLine && !PresentAriesMpegLine(next))
   {
     char text[320];
@@ -344,7 +348,6 @@ static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
   if (subDataFetch && subControlFetch) return false;
   if (subDataFetch && !FetchSubPicture(next, false)) return false;
   if (subControlFetch && !FetchSubPicture(next, true)) return false;
-  scanout = next;
   UpdateAriesScanout();
   if (overlayFetch) UpdateAriesOverlay();
   return true;
@@ -367,83 +370,24 @@ static void ApplyVideoControlPacket(const uint32 (&words)[4])
       case 0x8000012cu: WriteAriesRasterTiming(0x24, words[1]); break;
     }
   }
-  auto &o = scanout.overlay;
-  auto &main = scanout.mainWindow;
-  auto &over = scanout.overlayWindow;
-  auto geometry = [&](uint32 reg, uint32 value) {
-    switch (reg) {
-      case 0x0d: main.left = value; break;
-      case 0x0e: main.right = value; break;
-      case 0x0f: over.left = value; break;
-      case 0x10: over.right = value; break;
-      case 0x13: main.top = value; break;
-      case 0x14: main.bottom = value; break;
-      case 0x15: over.top = value; break;
-      case 0x16: over.bottom = value; break;
-      case 0x2e: scanout.subControl = value; break;
-      case 0x2f: scanout.subWindow.left = value; break;
-      case 0x30: scanout.subWindow.right = value; break;
-      case 0x31: scanout.subWindow.top = value; break;
-      case 0x32: scanout.subWindow.bottom = value; break;
-      case 0x33: scanout.subCount = value & 15; break;
-      case 0x34: scanout.subFirst = value; break;
-      case 0x35: scanout.subEnd = value; break;
-      case 0x36: scanout.subColor = value; break;
-      case 0x37: scanout.subContrast = value; break;
-      case 0x2b: o.control = value; break;
-      case 0x2c: o.length = value; break;
-      default: return false;
-    }
-    return true;
+  PE_SetDisplayRegisters(COMM_ID_VDG, words);
+  // The channels, their windows and their sources; most packets only move the interrupt line.
+  const auto display = [](uint32 reg) {
+    return reg <= 1 || (reg >= 0x0d && reg <= 0x10) || (reg >= 0x13 && reg <= 0x16) || reg == 0x2b || reg == 0x2c ||
+           (reg >= 0x2e && reg <= 0x37);
   };
-  if (words[0] == 0x80000000u) {
-    scanout.mode = words[1] & 31;
-    scanout.videoEnabled = (words[1] & 0x100u) != 0;
-    scanout.mainEnabled = (words[1] & 0x80u) != 0;
-    scanout.subEnabled = (words[1] & (1u << 24)) != 0;
-    o.enabled = (words[1] & 0x8000u) != 0;
-    o.mode = (words[1] >> 16) & 31;
-  } else if ((words[0] >> 30) == 1) {
-    bool changed = false;
-    for (uint32 word : words) {
-      const uint32 reg = (word >> 24) & 63;
-      if (reg == 0) {
-        scanout.videoEnabled = (word & 16) != 0;
-      } else if (reg == 1) {
-        scanout.mode = word & 31;
-        scanout.mainEnabled = (word & 0x80u) != 0;
-        scanout.subEnabled = (word & (1u << 23)) != 0;
-        o.enabled = (word & 0x8000u) != 0;
-        o.mode = (word >> 8) & 31;
-      } else if (!geometry(reg, word & 0xffffffu)) continue;
-      changed = true;
-    }
-    if (!changed) return;
-  } else if (words[0] >> 31) {
-    const uint32 addr = words[0] & 0x7fffffffu;
-    uint32 reg;
-    if (addr >= 0x94 && addr <= 0xa0 && !(addr & 3)) reg = 0x0d + (addr - 0x94) / 4;
-    else if (addr >= 0xac && addr <= 0xb8 && !(addr & 3)) reg = 0x13 + (addr - 0xac) / 4;
-    else if (addr >= 0x300 && addr <= 0x314 && !(addr & 3)) reg = 0x2e + (addr - 0x300) / 4;
-    else if (addr >= 0x328 && addr <= 0x334 && !(addr & 3)) reg = 0x34 + (addr - 0x328) / 4;
-    else if (addr == 0x150) reg = 0x2b;
-    else if (addr == 0x160) reg = 0x2c;
-    else return;
-    uint32 value = words[1];
-    if (reg == 0x36 || reg == 0x37) {
-      // Mode 1 supplies four byte lanes. Mode 2 compresses them to nibbles.
-      value = (value & 15) | ((value >> 4) & 0xf0) |
-              ((value >> 8) & 0xf00) | ((value >> 12) & 0xf000);
-    }
-    geometry(reg, value);
-  } else return;
+  if ((words[0] >> 30) == 1) {
+    if (std::none_of(std::begin(words), std::end(words), [&](uint32 word) { return display((word >> 24) & 63); })) return;
+  } else if (!(words[0] >> 31) || (words[0] & 0xffffu) == 0x12c || ((words[0] & 0xffffu) >= 0x200 && (words[0] & 0xffffu) < 0x300)) return;
+  ReadDisplayRegisters();
+  const auto &main = scanout.mainWindow;
   // The generator temporarily closes its windows during vertical blanking.
   // Present the last completed field until the next overlay fetch or disable.
   // Only a complete full-size axis defines an origin. Closed windows
   // during blanking and the smaller preview leave that reference intact.
   if (main.right == main.left + VIDEO_WIDTH * 4) scanout.originX = main.left;
   if (main.bottom == main.top + VIDEO_HEIGHT / 2) scanout.originY = main.top;
-  if (o.fetch) UpdateAriesOverlay();
+  if (scanout.overlay.fetch) UpdateAriesOverlay();
   UpdateAriesScanout();
 }
 

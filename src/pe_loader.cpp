@@ -167,7 +167,10 @@ bool bVidVintNew;      // vidVint written since the last video interrupt
 // With another PE image (the DVD-N501's PE 1.3.51), the frame is the one the DMA controller
 // fetches: its register 0 for the main channel (DMAC_BASE below).
 constexpr uint32 VDG_MODE2 = 0x40000000;
+constexpr uint32 VDG2_CTRL0 = 0x00;
+constexpr uint32 VDG_CTRL0_VIDEO_ENABLE = 0x10;
 constexpr uint32 VDG2_CTRL1 = 0x01;
+constexpr uint32 VDG_CTRL = 0x000;
 constexpr uint32 VDG2_PIX_VSTART = 0x13;
 constexpr uint32 VDG2_PIX_VEND = 0x14;
 constexpr uint32 VDG2_PIX_PLEN = 0x1A;
@@ -193,6 +196,8 @@ constexpr uint32 VDG2_OSD_HSTART = 0x0F;
 constexpr uint32 VDG2_OSD_HEND = 0x10;
 constexpr uint32 VDG2_OSD_VSTART = 0x15;
 constexpr uint32 VDG2_OSD_VEND = 0x16;
+constexpr uint32 VDG2_OSD_CTRL = 0x2B;
+constexpr uint32 VDG2_OSD_PLEN = 0x2C;      // 4 x pixels per line
 constexpr uint32 VDG_CTRL1_OSD_ENABLE = 0x8000;
 constexpr uint32 VDG_OSD_MODE_4BIT = 0;
 constexpr uint32 VDG_OSD_MODE_8BIT = 9;
@@ -283,6 +288,7 @@ constexpr uint32 SP_WIDTH = 720;
 uint32 peApertureHeight = VIDEO_HEIGHT_NTSC;
 #define SP_HEIGHT peApertureHeight
 uint32 vdgRegs2[64];   // mode 2 registers as written
+uint32 dmacRegs[4][16]; // DMA controller registers as written, by channel
 struct SpHighlight
 {
   uint32 vstart, vend;
@@ -798,10 +804,44 @@ void SetVideoInterruptLine(const uint32 line)
   }
 }
 
+// The mode 2 register that a mode 1 register address also writes, 0 if none of the display's is known
+uint32 VDGRegister2(const uint32 reg)
+{
+  if(reg >= 0x094 && reg <= 0x0A0)
+    return VDG2_MAIN_HSTART + ((reg - 0x094) >> 2);
+  if(reg >= 0x0AC && reg <= 0x0B8)
+    return VDG2_PIX_VSTART + ((reg - 0x0AC) >> 2);
+  if(reg >= 0x300 && reg <= 0x314)
+    return VDG2_SP_ADDRESS + ((reg - 0x300) >> 2);
+  if(reg >= 0x328 && reg <= 0x334)
+    return VDG2_HL_VSTART + ((reg - 0x328) >> 2);
+  switch(reg)
+  {
+    case 0x104: return VDG2_PIX_PLEN;
+    case 0x150: return VDG2_OSD_CTRL;
+    case 0x160: return VDG2_OSD_PLEN;
+    default: return 0;
+  }
+}
+
 void SetVDGRegister(const uint32 reg, const uint32 data, const bool bMode2)
 {
   if(bMode2)
     vdgRegs2[reg & 0x3FU] = data;
+  else if(reg == VDG_CTRL)
+  {
+    //the display's switches, which mode 2 has in two registers
+    vdgRegs2[VDG2_CTRL0] = (data & 0x100U) ? VDG_CTRL0_VIDEO_ENABLE : 0;
+    vdgRegs2[VDG2_CTRL1] = vdgCtrl1 = (data & 0x809FU) | ((data >> 8) & 0x1F00U) | ((data >> 1) & 0x800000U);
+  }
+  else if(const uint32 reg2 = VDGRegister2(reg))
+  {
+    //mode 1 has a byte for each of the four colours and contrasts, mode 2 four bits
+    if(reg2 == VDG2_SP_COLOR || reg2 == VDG2_SP_CONTRAST)
+      vdgRegs2[reg2] = (data & 0xFU) | ((data >> 4) & 0xF0U) | ((data >> 8) & 0xF00U) | ((data >> 12) & 0xF000U);
+    else
+      vdgRegs2[reg2] = data;
+  }
   if(bMode2 && (reg == VDG2_CTRL1))
     vdgCtrl1 = data;
   else if(bMode2 && (reg == VDG2_OSD_HSTART))
@@ -825,6 +865,7 @@ void SetDMACRegister(const uint32 command)
   const uint32 channel = (command >> 28) & 3U;
   const uint32 reg = (command >> 24) & 0xFU;
   const uint32 data = command & 0xFFFFFFU;
+  dmacRegs[channel][reg] = data;
   if(channel == DMAC_MAIN && reg == DMAC_BASE)
     dmacMainBase = data;
   else if(channel == DMAC_MAIN && reg == DMAC_BASE2)
@@ -1243,6 +1284,77 @@ void Reply(const uint32 target, const uint32 source, const uint32 w0, const uint
 
 } // namespace
 
+void PE_ResetDisplay()
+{
+  vdgCtrl1 = 0;
+  vdgPixVstart = 0;
+  vdgPixVend = 0;
+  vdgPixPlen = 0;
+  vdgOsdHstart = 0;
+  vdgOsdHend = 0;
+  vdgOsdVstart = 0;
+  vdgOsdVend = 0;
+  peApertureHeight = VIDEO_HEIGHT;
+  dmacMainBase = 0;
+  dmacMainBase2 = 0;
+  dmacMainStep = 0;
+  dmacMainLine = 0;
+  dmacMainFetch = 0;
+  dmacMainFormat = 0;
+  dmacMainRows = 0;
+  dmacMainPhase = 0;
+  dmacOsdBase = 0;
+  dmacSpBase = 0;
+  dmacHighlightBase = 0;
+  memset(vdgRegs2, 0, sizeof(vdgRegs2));
+  memset(dmacRegs, 0, sizeof(dmacRegs));
+  for(uint32 i = 0; i < 2; i++)
+  {
+    spField[i].bValid = spShown[i].bValid = false;
+    spField[i].highlights.clear();
+    spShown[i].highlights.clear();
+    spFieldsSinceSetup[i] = 0;
+  }
+}
+
+// The registers of the display that a packet to the VDG ($41) or the DMA controller ($47) writes.
+// The packets are the same whether the player's own boot code (Full start) or PE_Load started the PE.
+void PE_SetDisplayRegisters(const uint32 target, const uint32 packet[4])
+{
+  if(target == COMM_ID_MAIN_DMA)
+  {
+    for(uint32 i = 0; i < 4; i++)
+      if(!(packet[i] >> 30))
+        SetDMACRegister(packet[i]);
+    return;
+  }
+
+  //Mode 1: register writes (bit 31) in long words 0/1 and 2/3. Mode 2: four register writes.
+  if((packet[0] >> 30) == 1)
+  {
+    //long words with bit 31 set are not register writes
+    for(uint32 i = 0; i < 4; i++)
+      if(!(packet[i] >> 31))
+        SetVDGRegister((packet[i] >> 24) & 0x3FU, packet[i] & 0xFFFFFFU, true);
+    return;
+  }
+  //an unused second pair holds what the registers of the sender had: not a register's address
+  for(uint32 i = 0; i < 4; i += 2)
+    if(packet[i] >> 31)
+      SetVDGRegister(packet[i] & 0x3FFFFFFFU, packet[i + 1], false);
+}
+
+uint32 PE_VDGRegister(const uint32 reg)
+{
+  return vdgRegs2[reg & 0x3FU];
+}
+
+AriesDisplayDma PE_DisplayChannelDMA(const uint32 channel)
+{
+  const uint32* const regs = dmacRegs[channel & 3U];
+  return { regs[DMAC_BASE] << 7, regs[DMAC_BASE2] << 7, regs[DMAC_LINE], regs[DMAC_FORMAT], regs[DMAC_ROWS], regs[DMAC_FETCH], regs[DMAC_PHASE], regs[DMAC_STEP] };
+}
+
 void PE_RefreshDisplay()
 {
   if(bLoaded && nuonEnv.bPEVideoInterrupt)
@@ -1286,35 +1398,8 @@ void PE_Load(MPE &mpe)
   audioSSCtrl = 0;
   bAudio = false;
   vidVint = 0;
-  vdgCtrl1 = 0;
-  vdgPixVstart = 0;
-  vdgPixVend = 0;
-  vdgPixPlen = 0;
-  vdgOsdHstart = 0;
-  vdgOsdHend = 0;
-  vdgOsdVstart = 0;
-  vdgOsdVend = 0;
-  peApertureHeight = VIDEO_HEIGHT;
+  PE_ResetDisplay();
   videoSequence = {};
-  dmacMainBase = 0;
-  dmacMainBase2 = 0;
-  dmacMainStep = 0;
-  dmacMainLine = 0;
-  dmacMainFetch = 0;
-  dmacMainFormat = 0;
-  dmacMainRows = 0;
-  dmacMainPhase = 0;
-  dmacOsdBase = 0;
-  dmacSpBase = 0;
-  dmacHighlightBase = 0;
-  memset(vdgRegs2, 0, sizeof(vdgRegs2));
-  for(uint32 i = 0; i < 2; i++)
-  {
-    spField[i].bValid = spShown[i].bValid = false;
-    spField[i].highlights.clear();
-    spShown[i].highlights.clear();
-    spFieldsSinceSetup[i] = 0;
-  }
   bDisplayTaken = false;
   displayField = ~0ull;
   cdiConfig = 0;
@@ -1611,22 +1696,11 @@ bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet
     //video display generator. Mode 1: register writes (bit 31) in long words 0/1 and 2/3.
     //Mode 2: four register writes. The vertical interrupt line and the main channel set-up
     //are taken here, everything goes on to the display emulation.
-    if(packet[0] & VDG_MODE2)
-    {
-      //long words with bit 31 set are not register writes
-      for(uint32 i = 0; i < 4; i++)
-        if(!(packet[i] >> 31))
-          SetVDGRegister((packet[i] >> 24) & 0x3FU, packet[i] & 0xFFFFFFU, true);
-      return false;
-    }
-    for(uint32 i = 0; i < 4; i += 2)
-      if(packet[i] >> 31)
-      {
-        if((packet[i] & 0xFFFFU) == VDG_VID_VINT)
+    PE_SetDisplayRegisters(target, packet);
+    if(!(packet[0] & VDG_MODE2))
+      for(uint32 i = 0; i < 4; i += 2)
+        if((packet[i] >> 31) && ((packet[i] & 0xFFFFU) == VDG_VID_VINT))
           SetVideoInterruptLine(packet[i + 1]);
-        else
-          SetVDGRegister(packet[i] & 0xFFFFU, packet[i + 1], false);
-      }
     return false;
   }
 
@@ -1675,9 +1749,7 @@ bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet
     //bit 31 set are answered with one packet
     static uint8 semaphores[256];
     static uint8 semaphoreRegister;
-    for(uint32 i = 0; i < 4; i++)
-      if(!(packet[i] >> 30))
-        SetDMACRegister(packet[i]);
+    PE_SetDisplayRegisters(target, packet);
     for(uint32 i = 0; i < 4; i++)
     {
       const uint32 command = packet[i];

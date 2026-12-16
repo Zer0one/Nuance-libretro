@@ -28,6 +28,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   merged from the former `macos-standalone` branch.
 
 ### Changed
+- Samsung DVD-N501: Fast and Full start keep the display registers in one place,
+  based on the official project's store (`src/pe_loader.cpp`).
 - Merged the official project (andkrau/NuanceResurrection) at `95e0e6c`,
   including the Samsung application/PE fast-start path and MPE0 ROM tables.
 - Merged the official project at `2382c4f`: BIOS calls accept pointers into

@@ -2,6 +2,7 @@
 #define PE_LOADER_H
 
 #include "basetypes.h"
+#include "AriesDisplayDma.h"
 #include <string>
 
 class MPE;
@@ -35,6 +36,16 @@ void PE_InitHALJumpTable();
 // Communication bus packet from an MPE to the miscellaneous IO interface ($45), the DMA
 // controller ($47) or the CDI ($4A) while the PE is loaded. Returns false if the packet is not handled here.
 bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet[4]);
+
+// The display registers that the player software sets, however it was started: with PE_Load, or by
+// its own boot code (the Samsung firmware's Full start, which hands its packets over from comm.cpp).
+// The registers in a packet to the VDG ($41) or the DMA controller ($47)
+void PE_SetDisplayRegisters(const uint32 target, const uint32 packet[4]);
+void PE_ResetDisplay();
+// A VDG register by its mode 2 number, and the fetch registers of a display channel of the DMA
+// controller (0 main, 1 OSD, 2 subpicture, 3 highlight)
+uint32 PE_VDGRegister(const uint32 reg);
+AriesDisplayDma PE_DisplayChannelDMA(const uint32 channel);
 
 // Called by TriggerScheduledInterrupts while the PE is loaded.
 // System timer 0: the PE programs it for a 90 kHz clock (its system time clock). This raises one
