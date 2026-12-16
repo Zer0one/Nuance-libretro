@@ -195,8 +195,6 @@ constexpr uint32 VDG2_OSD_HSTART = 0x0F;
 constexpr uint32 VDG2_OSD_HEND = 0x10;
 constexpr uint32 VDG2_OSD_VSTART = 0x15;
 constexpr uint32 VDG2_OSD_VEND = 0x16;
-constexpr uint32 VDG2_OSD_CTRL = 0x2B;
-constexpr uint32 VDG2_OSD_PLEN = 0x2C;      // 4 x pixels per line
 constexpr uint32 VDG_CTRL1_OSD_ENABLE = 0x8000;
 constexpr uint32 VDG_OSD_MODE_4BIT = 0;
 constexpr uint32 VDG_OSD_MODE_8BIT = 9;
@@ -837,8 +835,6 @@ uint32 VDGRegister2(const uint32 reg)
   {
     case VDG_LINE_LENGTH: return VDG2_LINE_LENGTH;
     case 0x104: return VDG2_PIX_PLEN;
-    case 0x150: return VDG2_OSD_CTRL;
-    case 0x160: return VDG2_OSD_PLEN;
     default: return 0;
   }
 }

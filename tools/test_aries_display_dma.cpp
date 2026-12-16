@@ -22,8 +22,7 @@ static const Case cases[] = {
   { "VLM-2, 180 x 120 of a 360 pixel pitch", 2, { 0x4069DA00, 0, 0x0F405A, 0x10AA07, 0x00F0, 180, 0x1000, 0x2000 }, Kind::Pixmap, 4, 0x4069DA00, 360, 180, 120, 1, 2 },
   { "VLM-2, from column 16 and row 8", 2, { 0x4069DA00, 0, 0x0F405A, 0x10AA07, 0x80F0, 0x100B4, 0x1000, 0x2000 }, Kind::Pixmap, 4, 0x4069DA00 + 8 * 1440 + 64, 360, 180, 120, 1, 2 },
   { "menu overlay, 8-bit CLUT, woven", 9, { 0x40200000, 0, 0x0F002D, 0x209987, 0x10F0, 360, 0x2000, 0x4000 }, Kind::Pixmap, 3, 0x40200000, 720, 720, 480, 2, 1 },
-  { "MPEG planes, one line of a list", 16, { 0x40300000, 0x40354600, 0x0F002D, 0x22196D, 1, 360, 0, 0x4001 }, Kind::MpegPlanes, 0, 0x40300000, 720, 720, 2, 2, 1 },
-  { "MPEG planes, from column 88", 16, { 0x40300000, 0x40354600, 0x0F002D, 0x129905, 1, 0x2C110, 0, 0x4001 }, Kind::MpegPlanes, 0, 0x40300000 + 88, 720, 544, 1, 1, 1 },
+  { "MPEG planes, shown by the presentation code", 16, { 0x40300000, 0x40354600, 0x0F002D, 0x22196D, 1, 360, 0, 0x4001 }, Kind::Unsupported, 0, 0, 0, 0, 0, 0, 0 },
   { "subpicture byte stream", 2, { 0x40300000, 0, 0x0F0040, 0x1801, 0x00F0, 64, 0, 0x4000 }, Kind::Unsupported, 0, 0, 0, 0, 0, 0, 0 },
   { "32-bit pixels in the 16-bit mode", 1, { 0x401BA800, 0, 0x0F005A, 0x22DA07, 0x00F0, 720, 0, 0x4000 }, Kind::Unsupported, 4, 0, 0, 0, 0, 0, 0 },
   { "nothing programmed", 2, {}, Kind::None, 0, 0, 0, 0, 0, 0, 0 },
@@ -35,7 +34,7 @@ int main()
   for(const Case& c : cases)
   {
     const AriesDisplaySource s = DecodeAriesDisplay(c.mode, c.dma);
-    const bool shown = c.kind == Kind::Pixmap || c.kind == Kind::MpegPlanes;
+    const bool shown = c.kind == Kind::Pixmap;
     const bool ok = s.kind == c.kind && (!shown || (s.pixelType == c.pixelType && s.base == c.base && s.pitch == c.pitch &&
       s.width == c.width && s.height == c.height && s.rowSkip == c.rowSkip && s.filterTaps == c.filterTaps));
     printf("%s: %s\n", ok ? "ok" : "FAILED", c.name);

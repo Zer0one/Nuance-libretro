@@ -48,6 +48,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with the official project's OSD code, as Fast start does, and both place them
   by their window. Over a PAL film Full did not show the information panel, and
   Fast stretched it to the whole height.
+- Samsung DVD-N501: removed what the shared video output left unused: the MPEG
+  plane decode of `src/AriesDisplayDma.h` and the copies of the OSD registers
+  that only Full's own overlay code read.
 - Merged the official project (andkrau/NuanceResurrection) at `95e0e6c`,
   including the Samsung application/PE fast-start path and MPE0 ROM tables.
 - Merged the official project at `2382c4f`: BIOS calls accept pointers into

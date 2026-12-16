@@ -342,7 +342,8 @@ words with bit 31 set; it now takes the extension, as for the other immediate fo
 
 ### Display channel fetch registers
 
-`src/AriesDisplayDma.h` decodes these for both firmware paths. They come from the code that builds
+`src/AriesDisplayDma.h` decodes these for the player's own pixmaps (its screens, VLM-2) in both
+firmware paths; a film's MPEG planes are read by `ShowMpegFrame` (below). They come from the code that builds
 them: the BIOS's register builder (`$8078E8E0`, called by `VidConfig`, with its filter table at
 `$8066E0B4`) and the PE's line lists (`$805F6614`-`$805F6CCE`, `$805F7D82`-`$805F96C6`). "Seen"
 means observed in the register writes but not explained by that code.
@@ -382,9 +383,10 @@ and the row skip doubled.
 | VLM-2, 180 x 120 of rows 360 pixels apart, full screen | `$0F405A` | `$10AA07` | 240 lines, 180 pixels, step `$2000`, phase 0 or `$1000` |
 | player menu (OSD, mode 9) | `$0F002D` | `$209987` | 240 lines, 360 pairs, step `$4000` |
 
-Not modelled: the vertical filters themselves (the renderer scales the picture), main channel
-CLUT pixmaps, MPEG modes 16-19 fetched as a whole field in the firmware (Full) path. The core logs
-a combination it cannot show once, with its registers.
+Not modelled: the vertical filters themselves (the renderer scales the picture) and main channel
+CLUT pixmaps. A film fetched as a whole field rather than as a line list (not seen on the test
+discs) is read at the end of the field. The core logs a combination it cannot show once, with its
+registers.
 
 ### Subpictures
 
@@ -431,6 +433,14 @@ them: the registers seen so far do not tell how the chip does. The OSD shows in 
 In the 625-line raster the PE centres the panel and the Setup screen (first line 47, not 23) but
 leaves Setup's preview of the film on the lines that it has in NTSC (67 to 246), so the film does
 not fill the frame around it.
+
+What still differs between the two starts: Fast runs the PE through the HAL and raises the video
+interrupt from its own line counter (`PumpVideo`); Full runs the firmware's boot code on the board
+model, and `AriesRasterTimer` raises it. Full refuses a DMA controller command it does not know, so
+the firmware waits; Fast ignores it. The player's own pixmaps show at the end of the field in Fast
+(`UpdateDisplay`) and as their registers arrive in Full (`UpdateAriesScanout` in `src/comm.cpp`),
+which stretches them over the display while the raster is not the selected system's. Macroblocks are
+decoded by `src/mpeg_hw.cpp` in Fast and by `src/BduBitstream.cpp` in Full.
 
 ### Audio
 

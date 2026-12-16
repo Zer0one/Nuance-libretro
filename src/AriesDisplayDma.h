@@ -26,22 +26,19 @@ struct AriesDisplaySource
   {
     None,        // the channel has no fetch programmed yet
     Unsupported, // a stream kind, pixel type or display mode combination that is not known
-    Pixmap,
-    MpegPlanes   // 4:2:0, a luma plane and a plane of Cr,Cb pairs
+    Pixmap
   };
   Kind kind;
   uint32_t pixelType;    // NUON pixel type of the pixmap's colour map: 1, 2, 3 or 4
-  uint32_t base, chroma; // of the picture's first pixel shown
-  uint32_t left;         // first column of the rows, already in base and chroma
+  uint32_t base;         // of the picture's first pixel shown
+  uint32_t left;         // first column of the rows, already in base
   uint32_t pitch;        // pixels from one row of the picture to the next
   uint32_t width;        // pixels shown of each row
   uint32_t height;       // rows the two fields show
   uint32_t fieldLines;   // lines fetched for a field
-  uint32_t field;        // of a woven picture, the field fetched
   uint32_t rowSkip;      // rows for each step of 1: 1 progressive source, 2 woven fields
   uint32_t filterTaps;   // rows filtered for each line: 1, 2 or 4
-  uint32_t phase, step;  // vertical position of the first line and step, in 1/ARIES_STEP_ONE
-  bool woven() const { return rowSkip > 1; }
+  uint32_t step;         // rows for each line, in 1/ARIES_STEP_ONE
 };
 
 constexpr uint32_t ARIES_STEP_ONE = 0x4000;
@@ -51,7 +48,6 @@ constexpr uint32_t ARIES_MODE_CLUT4 = 0;
 constexpr uint32_t ARIES_MODE_16BIT = 1;
 constexpr uint32_t ARIES_MODE_32BIT = 2;
 constexpr uint32_t ARIES_MODE_CLUT8 = 9;
-constexpr uint32_t ARIES_MODE_MPEG = 16;  // to 19
 
 inline AriesDisplaySource DecodeAriesDisplay(const uint32_t mode, const AriesDisplayDma& dma)
 {
@@ -65,33 +61,24 @@ inline AriesDisplaySource DecodeAriesDisplay(const uint32_t mode, const AriesDis
   const bool doublePitch = (dma.fetch & 0x4000U) != 0;
   const bool expanded = (dma.fetch & 0x40000U) != 0; // 16-bit pixels fetched as 32-bit ones
 
+  // Stream 7 is a pixmap. The film's MPEG planes (stream 5) are shown by the presentation code
+  // (pe_loader.cpp), which reads them as each line is fetched.
+  if(stream != 7)
+    return s;
   uint32_t pitchUnit;  // pixels in 16 bytes
   uint32_t columnUnit; // pixels per unit of register $B
   uint32_t shownMode;
-  if(stream == 5)
+  // Types 5 and 6 are 2 and 4 with a Z map, which the display does not fetch
+  switch(type)
   {
-    if(mode < ARIES_MODE_MPEG || mode > ARIES_MODE_MPEG + 3)
-      return s;
-    pitchUnit = 16;
-    columnUnit = 2;
-    shownMode = mode;
+    case 1: s.pixelType = 1; pitchUnit = 32; columnUnit = 4; shownMode = ARIES_MODE_CLUT4; break;
+    case 3: s.pixelType = 3; pitchUnit = 16; columnUnit = 2; shownMode = ARIES_MODE_CLUT8; break;
+    case 2:
+    case 5: s.pixelType = 2; pitchUnit = 8; columnUnit = 1; shownMode = expanded ? ARIES_MODE_32BIT : ARIES_MODE_16BIT; break;
+    case 4:
+    case 6: s.pixelType = 4; pitchUnit = 4; columnUnit = 1; shownMode = ARIES_MODE_32BIT; break;
+    default: return s;
   }
-  else if(stream == 7)
-  {
-    // Types 5 and 6 are 2 and 4 with a Z map, which the display does not fetch
-    switch(type)
-    {
-      case 1: s.pixelType = 1; pitchUnit = 32; columnUnit = 4; shownMode = ARIES_MODE_CLUT4; break;
-      case 3: s.pixelType = 3; pitchUnit = 16; columnUnit = 2; shownMode = ARIES_MODE_CLUT8; break;
-      case 2:
-      case 5: s.pixelType = 2; pitchUnit = 8; columnUnit = 1; shownMode = expanded ? ARIES_MODE_32BIT : ARIES_MODE_16BIT; break;
-      case 4:
-      case 6: s.pixelType = 4; pitchUnit = 4; columnUnit = 1; shownMode = ARIES_MODE_32BIT; break;
-      default: return s;
-    }
-  }
-  else
-    return s;
   if(shownMode != mode)
     return s;
 
@@ -115,27 +102,15 @@ inline AriesDisplaySource DecodeAriesDisplay(const uint32_t mode, const AriesDis
     return s;
 
   s.fieldLines = dma.lines & 0xFFFU;
-  s.phase = dma.phase;
   s.step = dma.step & ~1U; // bit 0 is a flag of MPEG fetches
   if(!s.step)
     return s;
   // The second field of a woven picture starts half a skip further on
   const uint32_t first = dma.lines >> 12;
-  s.field = (first % s.rowSkip) ? 1 : 0;
   const uint32_t top = first - first % s.rowSkip;
   s.height = s.rowSkip * (uint32_t)(((uint64_t)s.step * s.fieldLines + ARIES_STEP_ONE - 1) / ARIES_STEP_ONE);
-
-  if(stream == 5)
-  {
-    s.kind = AriesDisplaySource::Kind::MpegPlanes;
-    s.base = dma.base + top * s.pitch + s.left;
-    s.chroma = dma.chroma + (top / 2) * s.pitch + s.left;
-  }
-  else
-  {
-    s.kind = AriesDisplaySource::Kind::Pixmap;
-    s.base = dma.base + (top * s.pitch + s.left) * 16 / pitchUnit;
-  }
+  s.kind = AriesDisplaySource::Kind::Pixmap;
+  s.base = dma.base + (top * s.pitch + s.left) * 16 / pitchUnit;
   return s;
 }
 

@@ -189,11 +189,9 @@ static void ApplyVideoControlPacket(const uint32 (&words)[4])
     }
   }
   PE_SetDisplayRegisters(COMM_ID_VDG, words);
-  // The channels, their windows and their sources; most packets only move the interrupt line.
-  const auto display = [](uint32 reg) {
-    return reg <= 1 || (reg >= 0x0d && reg <= 0x10) || (reg >= 0x13 && reg <= 0x16) || reg == 0x2b || reg == 0x2c ||
-           (reg >= 0x2e && reg <= 0x37);
-  };
+  // The display's switches and the main channel's window. The OSD and the subpicture are drawn at the end
+  // of the field. Most packets only move the interrupt line.
+  const auto display = [](uint32 reg) { return reg <= 1 || reg == 0x0d || reg == 0x0e || reg == 0x13 || reg == 0x14; };
   if ((words[0] >> 30) == 1) {
     if (std::none_of(std::begin(words), std::end(words), [&](uint32 word) { return display((word >> 24) & 63); })) return;
   } else if (!(words[0] >> 31) || (words[0] & 0xffffu) == 0x12c || ((words[0] & 0xffffu) >= 0x200 && (words[0] & 0xffffu) < 0x300)) return;
