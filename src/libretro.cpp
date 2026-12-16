@@ -1260,13 +1260,31 @@ static void LoadSamsungSettings()
     LoadSamsungSettings(system);
 }
 
+// Init reads the BIOS files and nuance.cfg from the working directory.
+static void EnterSystemDirectory()
+{
+    const char* sysDir = nullptr;
+    environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &sysDir);
+    if (!sysDir) return;
+    const std::string dir = std::string(sysDir) + "/nuance";
+    if (access((dir + "/bios.cof").c_str(), F_OK) == 0) {
+        chdir(dir.c_str());
+        log_printf("libretro: bios dir: %s\n", dir.c_str()); fflush(stderr);
+    }
+}
+
 static void ResetSamsungPlayer(bool chipReset = false)
 {
     const uint32 debugConfig = BeginSamsungBoardReset(chipReset, frontendContentPath, n501Flash);
     if (!chipReset && SamsungPlayerHasMedia())
         environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
+    if (!chipReset) EnterSystemDirectory();
+    const bool crtFilter = nuonEnv.bUseCRTshader;
     ResetGuest(false, chipReset);
     FinishSamsungBoardReset(chipReset, debugConfig);
+    // A chip reset can come on the emulation thread: it keeps what the options have set.
+    if (chipReset) nuonEnv.bUseCRTshader = crtFilter;
+    else ApplyVideoOptions();
     emuThreadWanted = false;
     SetFrameClock(false);
 }
@@ -1439,7 +1457,6 @@ static bool LoadContent(std::string path, bool restarting)
 
     if (!flash.empty()) {
         n501Flash.swap(flash);
-        ApplyOverlayOptions();
         LoadSamsungSettings();
         ResetSamsungPlayer();
         game_loaded = true;
@@ -1474,16 +1491,7 @@ static bool LoadContent(std::string path, bool restarting)
     log_printf("libretro: game file found: %s\n", gamePath.c_str()); fflush(stderr);
 
     // Initialize emulator
-    // Find bios files - check system directory BEFORE Init (bios.cof is loaded during Init)
-    const char* sysDir = nullptr;
-    environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &sysDir);
-    if (sysDir) {
-        std::string biosPath = std::string(sysDir) + "/nuance/bios.cof";
-        if (access(biosPath.c_str(), F_OK) == 0) {
-            chdir((std::string(sysDir) + "/nuance").c_str());
-            log_printf("libretro: bios dir: %s/nuance\n", sysDir); fflush(stderr);
-        }
-    }
+    EnterSystemDirectory();
     // Also check build directory (for development)
     if (access("bios.cof", F_OK) != 0) {
         // Try the directory containing the core library

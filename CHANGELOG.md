@@ -98,6 +98,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501: Full start ignored the **CRT Filter** option, and the same
+  setting in `nuance.cfg`, until an option was changed during play.
 - The software renderer read pixmaps whose rows are longer than the part shown
   at the wrong row distance.
 - Full start mode could stop the Samsung firmware when it turned the display off
