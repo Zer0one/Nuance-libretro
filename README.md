@@ -188,7 +188,9 @@ MENU, End STOP, Page Up/Down previous/next chapter, [ and ] fast reverse/forward
 U SUBTITLE, L AUDIO, G ANGLE, I DISPLAY, Z ZOOM, P SETUP and C CLEAR (see
 [docs/dvd-player.md](docs/dvd-player.md)). Keys that RetroArch also binds keep
 their binding too: with its default keyboard binds Enter is also Start, and
-Space, L and P are hotkeys unless Game Focus is on. During DVD playback,
+Space, L and P are hotkeys unless Game Focus is on.
+**Samsung DVD-N501 Front Display** shows the player's front panel in both start
+modes. During DVD playback,
 press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can
 also use **Quick Menu → Disc Control → Eject Disc / Insert Disc** to operate
 the same tray during DVD playback.

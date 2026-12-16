@@ -62,5 +62,8 @@ AriesControllerBus::Input &AriesControllerInput(unsigned port);
 
 unsigned AriesAudioRate();
 unsigned DrainAriesAudio(int16_t *dst, unsigned maximum);
-// The front panel once the firmware has initialized it.
+// The front panel once the firmware has initialized it, in Full or Fast.
 const SamsungFrontPanel *SamsungFrontPanelState();
+// A command for the front panel from the HAL model (Fast), and its reset.
+void SamsungFrontPanelReceive(uint8_t command, const uint8_t *bytes, unsigned length);
+void SamsungFrontPanelClear();

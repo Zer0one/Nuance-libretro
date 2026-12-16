@@ -15,7 +15,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - DVD region selector for the Samsung firmware (Firmware Default, Region Free).
 - CD-Audio and Video CD playback with the Samsung firmware, read directly from
   CD CHDs.
-- Samsung front-panel display overlay (Video options).
+- Samsung front-panel display overlay (Video options), in both start modes: in
+  Fast the HAL model answers the player's front display calls as the firmware's
+  HAL does (`src/SamsungFrontDisplay.cpp`).
 - Samsung DVD-N501: the keyboard works the player's remote in both start modes,
   with the standalone app's keys (Enter, Backspace, Space, Home, M, End, Page
   Up/Down, [ ], U, L, G, I, Z, P, C and the digits).

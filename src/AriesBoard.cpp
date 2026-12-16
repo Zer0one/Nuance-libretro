@@ -421,6 +421,16 @@ unsigned DrainAriesAudio(int16_t *dst, unsigned maximum)
     return playerAudio.Drain(dst, maximum);
 }
 
+void SamsungFrontPanelReceive(uint8_t command, const uint8_t *bytes, unsigned length)
+{
+    samsungFrontPanel.Receive(command, bytes, length);
+}
+
+void SamsungFrontPanelClear()
+{
+    samsungFrontPanel = {};
+}
+
 const SamsungFrontPanel *SamsungFrontPanelState()
 {
     return samsungFrontPanel.initialized ? &samsungFrontPanel : nullptr;

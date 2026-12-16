@@ -247,6 +247,7 @@ set(NUANCE_SOURCES
     src/PropagateConstants_MEM.cpp
     src/PropagateConstants_MUL.cpp
     src/PropagateConstants_RCU.cpp
+    src/SamsungFrontDisplay.cpp
     src/ShaderProgram.cpp
     src/SuperBlock.cpp
     src/SuperBlockConstants.cpp

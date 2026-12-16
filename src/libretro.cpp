@@ -2141,7 +2141,7 @@ void retro_run(void)
         retro_get_system_av_info(&av);
         environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
     }
-    const SamsungFrontPanel* panel = !n501Flash.empty() && samsungPanelOptions.size
+    const SamsungFrontPanel* panel = (!n501Flash.empty() || PlayerROM_IsPlayerRunning()) && samsungPanelOptions.size
         ? SamsungFrontPanelState() : nullptr;
     const auto videoStart = stamp();
     if (omitPicture || repeatPicture) {

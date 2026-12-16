@@ -9,6 +9,8 @@
 #include "mpe.h"
 #include "NuonEnvironment.h"
 #include "player_rom.h"
+#include "AriesBoard.h"
+#include "SamsungFrontDisplay.h"
 
 extern NuonEnvironment nuonEnv;
 
@@ -355,6 +357,12 @@ constexpr uint32 HAL_IRGETSTATUS = 0x2D0;
 constexpr uint32 HAL_IRGETKEY = 0x2D8;
 constexpr uint32 HAL_IRGETEXTCONTROLEVENT = 0x510;
 constexpr uint32 HAL_IRGENERATEEXTCONTROLEVENT = 0x520;
+constexpr uint32 HAL_FLINSTALL = 0x2E0;
+constexpr uint32 HAL_FLRESET = 0x2E8;
+constexpr uint32 HAL_FLSETMODE = 0x2F0;
+constexpr uint32 HAL_FLGETMODE = 0x2F8;
+constexpr uint32 HAL_FLSENDRAW = 0x300;
+constexpr uint32 HAL_FLUPDATE = 0x308;
 constexpr uint32 HAL_TRAYNUMOFDISC = 0x278;
 constexpr uint32 HAL_TRAYGETSTATUS = 0x280;
 constexpr uint32 HAL_DRIVEDETECTDISKTYPE = 0x338;
@@ -423,6 +431,11 @@ std::mutex irLock;            // keys come from the frontend's thread
 uint8 irQueue[IR_QUEUE_SIZE];
 uint32 irHead, irCount;
 uint32 irMode;
+
+// Front display: the player hands FLUPDATE its display structure once per field
+SamsungFrontDisplay frontDisplay;
+uint32 frontDisplayTimer;
+constexpr uint32 FIELD_TIMER_TICKS = 16667; // the HAL timer taken as microseconds
 
 // TRAYGETSTATUS: 1 open, 2 closed, 3 opening, 4 closing
 constexpr int32 TRAY_CLOSED = 2;
@@ -506,6 +519,9 @@ void HAL_Reset()
     irCount = 0;
   }
   irMode = 0;
+  frontDisplay.Install();
+  frontDisplayTimer = 0;
+  SamsungFrontPanelClear();
   bNVLoaded = false;
   HAL_SILoadSettings();
 }
@@ -851,6 +867,24 @@ bool HAL_Call(MPE& mpe, const uint32 offset)
       break;
     case HAL_IRGETMODE:
       result = (int32)irMode;
+      break;
+    case HAL_FLINSTALL:
+      frontDisplay.Install();
+      break;
+    case HAL_FLRESET:
+      frontDisplay.Reset();
+      break;
+    case HAL_FLSETMODE:
+      result = frontDisplay.SetMode(mpe.regs[0]);
+      break;
+    case HAL_FLGETMODE:
+      result = (int32)frontDisplay.Mode();
+      break;
+    case HAL_FLSENDRAW:
+      break;
+    case HAL_FLUPDATE:
+      frontDisplayTimer += FIELD_TIMER_TICKS;
+      result = frontDisplay.Update(Guest(mpe, mpe.regs[0]), SamsungFrontPanelReceive, true, frontDisplayTimer);
       break;
     case HAL_IRGETSTATUS:
     {

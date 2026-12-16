@@ -297,6 +297,29 @@ reads the remote: the front panel's microcontroller sends it a code for each key
 serial bus, and the HAL turns it into the key number with a table at `$80777C5C`. The core sends
 the code for each key number, from the inverse of that table (`src/AriesBoard.cpp`).
 
+### Front display
+
+The player hands `FLUPDATE` its display state, a 68-byte structure, once per field; the HAL sends
+the front panel a command for each part that changed since the last call, and keeps a copy.
+`FLINSTALL` clears the copy, `FLSETMODE(1)` turns the updates on and `FLRESET` off. Nuance's model
+(`src/SamsungFrontDisplay.cpp`, from the XAA v1.2 HAL's `FLUPDATE` at `$8076D05C`) sends the same
+commands to the panel model the Full start mode feeds from the serial bus, so the display is the
+same in both modes. Offsets in the structure (big endian):
+
+| Offset | Content | Panel command |
+|---|---|---|
+| 0 | structure size in bits 16-31 (above `$43`) | |
+| 6 | disc type, shown as the panel's medium (1 DVD, 2 and 3 VCD, 4 CD, 5 SVCD): types 1, 8 and 9 as 1, 2 and 4 as 2, 3 as 3, 5 as 5, 6, 7 and 10 as 4 (10 lights MP3; 9 shows only stop, then play) | 2 (medium) |
+| 7 | state: 1 close, 2 open, 3 stop, 4 play, 5 pause, 6 menu, 7 load, 8 setup | 0 |
+| 8 | speed: byte 8 bit 0 reverse, bit 1 slow; byte 11 the rate | 7 |
+| 13, 15, 16 | the disc's titles, chapters and length | `$0D` when the disc changes |
+| 21, 23, 24 | title, chapter or track, time (in 1/75 s) | `$0C`-`$0E` by byte 28 |
+| 29 | angle | 3 (indicators) |
+| 30 | repeat (2 on a DVD shows as 3) | 4 |
+| 33 | brightness: `$80` dims during playback, 0-7 dim | 8 |
+| 52 | bit 14 3D sound, bit 16 HDCD (shown for 10 s), byte 55 the audio coding (5 MPEG, 6 LPCM, 7 Dolby Digital, 8 DTS) | 3, 6 |
+| 60 | byte 60 = 1: send command byte 61 as it is, with the bytes from offset 64 (count in bytes 62-63, at most 4, last byte first) | |
+
 ## Presentation engine
 
 ### PE API
