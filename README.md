@@ -186,9 +186,15 @@ keypad for the digits (enter a title in Movie information and press A to
 confirm), Enter ENTER, Backspace RETURN, Space PLAY, Home TITLE MENU, M DISC
 MENU, End STOP, Page Up/Down previous/next chapter, [ and ] fast reverse/forward,
 U SUBTITLE, L AUDIO, G ANGLE, I DISPLAY, Z ZOOM, P SETUP and C CLEAR (see
-[docs/dvd-player.md](docs/dvd-player.md)). Keys that RetroArch also binds keep
-their binding too: with its default keyboard binds Enter is also Start, and
-Space, L and P are hotkeys unless Game Focus is on.
+[docs/dvd-player.md](docs/dvd-player.md)). With the Samsung firmware the core
+asks RetroArch for the keyboard, so with **Settings → Input → Auto Enable 'Game
+Focus' Mode** set to **Detect**, Game Focus is on while the player runs and
+stays off with games on the Nuance BIOS. Game Focus gives every key to the
+core: RetroArch's hotkeys and keyboard RetroPad binds wait until the **Game
+Focus (Toggle)** hotkey turns it off (Scroll Lock by default; on a Mac keyboard
+without one, bind another key in **Settings → Input → Hotkeys**). Without Game
+Focus, RetroArch's default binds also use Enter (Start), Z (B), Space and L
+(fast-forward), P (pause), M (next shader) and U (cheats).
 **Samsung DVD-N501 Front Display** shows the player's front panel in both start
 modes. During DVD playback,
 press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can

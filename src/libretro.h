@@ -141,6 +141,8 @@ typedef void (*retro_video_refresh_t)(const void *data, unsigned width, unsigned
 typedef void (*retro_audio_sample_t)(int16_t left, int16_t right);
 typedef size_t (*retro_audio_sample_batch_t)(const int16_t *data, size_t frames);
 typedef void (*retro_input_poll_t)(void);
+typedef void (*retro_keyboard_event_t)(bool down, unsigned keycode, uint32_t character, uint16_t key_modifiers);
+struct retro_keyboard_callback { retro_keyboard_event_t callback; };
 typedef int16_t (*retro_input_state_t)(unsigned port, unsigned device, unsigned index, unsigned id);
 typedef void (*retro_hw_context_reset_t)(void);
 typedef uintptr_t (*retro_hw_get_current_framebuffer_t)(void);

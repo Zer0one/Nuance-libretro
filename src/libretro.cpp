@@ -706,6 +706,18 @@ static void ApplyVideoOptions()
 // The keyboard as the DVD player's remote, with the standalone's keys
 // (RemoteKey in hal_n501.h, Windows virtual key codes); the digits also on
 // the main keyboard.
+// The remote's keys are polled in retro_run. Registering a keyboard callback
+// tells RetroArch that the core takes the keyboard, so Auto Game Focus set to
+// Detect turns Game Focus on and the hotkeys and the keyboard's RetroPad binds
+// leave the remote's keys alone.
+static void KeyboardEvent(bool, unsigned, uint32_t, uint16_t) {}
+
+static void RequestKeyboard()
+{
+    static const retro_keyboard_callback callback = { KeyboardEvent };
+    environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, (void*)&callback);
+}
+
 static std::bitset<PLAYER_REMOTE_KEYS> RemoteKeysHeld()
 {
     static const struct { unsigned id; int vkey; } keys[] = {
@@ -1479,6 +1491,8 @@ static bool LoadContent(std::string path, bool restarting)
     if (restarting) UnloadContent(false);
     frontendContentPath = path;
     samsungFastSelectedAtLoad = fastStart;
+    // With the Samsung firmware the keyboard is the player's remote
+    if (SamsungBiosSelected()) RequestKeyboard();
     n501Settings = SelectedPlayerSettings();
     n501PalRaster = n501Settings.pal;
     nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();

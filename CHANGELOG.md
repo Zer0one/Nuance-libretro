@@ -20,7 +20,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   HAL does (`src/SamsungFrontDisplay.cpp`).
 - Samsung DVD-N501: the keyboard works the player's remote in both start modes,
   with the standalone app's keys (Enter, Backspace, Space, Home, M, End, Page
-  Up/Down, [ ], U, L, G, I, Z, P, C and the digits).
+  Up/Down, [ ], U, L, G, I, Z, P, C and the digits). With the Samsung firmware
+  the core registers a keyboard callback, so RetroArch's Auto Game Focus set to
+  Detect turns Game Focus on for the player and leaves it off for games on the
+  Nuance BIOS.
 - VLM-2 on screen during CD-Audio playback with the Samsung firmware, in both
   start modes. The fetch registers of the Aries display DMA controller are
   decoded field by field in one place (`src/AriesDisplayDma.h`) for both paths,
