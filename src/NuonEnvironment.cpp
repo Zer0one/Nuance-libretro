@@ -20,6 +20,7 @@
 #endif
 #include "NuonMemoryMap.h"
 #include "pe_loader.h"
+#include "hal_n501.h"
 #include "byteswap.h"
 #include <cctype>
 #include <cstdlib>
@@ -1644,6 +1645,25 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           tokenType = ReadConfigLine(configFile,line);
           ReplaceNewline(line, 0, 1024);
           playerROMFile = line;
+        }
+        else if (_strnicmp(&line[1],"PlayerEEPROM]",sizeof("PlayerEEPROM]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          playerEEPROMFile = line;
+        }
+        else if (_strnicmp(&line[1],"DVDRegion]",sizeof("DVDRegion]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          n501Settings.regionMask = !_stricmp(line,"All") ? 0xFF :
+            (line[0] >= '1' && line[0] <= '8' && !line[1]) ? uint16(1u << (line[0] - '1')) : 0;
+        }
+        else if (_strnicmp(&line[1],"DVDVideoSystem]",sizeof("DVDVideoSystem]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          n501Settings.pal = !_stricmp(line,"PAL");
         }
         else if (_strnicmp(&line[1],"DebugLogFile]",sizeof("DebugLogFile]")) == 0)
         {

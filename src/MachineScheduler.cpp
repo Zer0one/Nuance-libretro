@@ -166,7 +166,7 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
     auto &[last_time0, last_time1, last_time2, last_time3, mpeCredit, schedulerCycle,
            nextMpeCycle, mpeCreditTime, cycleFraction, init_frames] = scheduler;
     // Give the BIOS more execution time during the first 100 frames.
-    const uint64 frame_budget_us = (init_frames < 100) ? 50000 : (n501PalProfile ? VideoFieldPeriodUs() : 16000u);
+    const uint64 frame_budget_us = (init_frames < 100) ? 50000 : (n501PalRaster ? VideoFieldPeriodUs() : 16000u);
     if (init_frames < 100)
         ++init_frames;
     // No MPE runs faster than the real one: an Aries MPE executes at most one

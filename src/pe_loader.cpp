@@ -40,6 +40,10 @@
 extern uint32 vdgCLUT[];
 
 extern NuonEnvironment nuonEnv;
+
+// The player's raster has 625 lines: the PAL output of its settings at the start, then the raster
+// the firmware programs
+bool n501PalRaster;
 extern std::string g_ISOPath; // disc image (2048 byte sectors) the program was loaded from
 
 namespace {
@@ -145,11 +149,12 @@ uint8* audioPeriod;     // one half buffer as 16-bit stereo
 
 // Video display generator ($41) vertical interrupt line (vidVint). The PE moves it on in each
 // video interrupt to get several interrupts per field. The line counter runs from PE time
-// at the NTSC line rate, 1 to 525.
+// at the line rate of the raster the firmware programs, 1 to 525 or 625.
 constexpr uint32 VDG_VID_VINT = 0x12C;
-#define VIDEO_LINES (n501PalProfile ? 625u : 525u)
-#define VIDEO_LINES_PER_SECOND_X1000 (n501PalProfile ? 625ull * 25000ull : 525ull * 29970ull)
+#define VIDEO_LINES (n501PalRaster ? 625u : 525u)
+#define VIDEO_LINES_PER_SECOND_X1000 (n501PalRaster ? 625ull * 25000ull : 525ull * 29970ull)
 uint32 vidVint;
+bool videoPalRaster;   // the raster of videoStart's line rate
 uint64 videoStart;     // PE time of line count 0
 uint64 videoLine;      // lines counted by the last PE time update
 uint64 videoLastLine;  // last line checked against vidVint
@@ -579,7 +584,7 @@ bool ReadSector()
   {
     DvdPhysicalFrame frame;
     if(!frame.Load(*disc, readSector, uint64(discSectors) * SECTOR_SIZE)) return false;
-    if (n501PalProfile && readSector >= DVD_DATA_AREA)
+    if (n501PalRaster && readSector >= DVD_DATA_AREA)
       ObserveSequenceHeader(frame.bytes.data() + SECTOR_HEADER_SIZE);
     static const bool traceSeeks = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;
     if (traceSeeks && (readSector == readFirst || !(readSector & 255)))
@@ -814,6 +819,7 @@ void SetVideoInterruptLine(const uint32 line)
   if(!nuonEnv.bPEVideoInterrupt)
   {
     videoStart = PETime();
+    videoPalRaster = n501PalRaster;
     videoLine = 0;
     videoLastLine = 0;
     nuonEnv.bPEVideoInterrupt = true;
@@ -873,6 +879,14 @@ void SetVDGRegister(const uint32 reg, const uint32 data, const bool bMode2)
     vdgPixVend = data;
   else if(bMode2 ? (reg == VDG2_PIX_PLEN) : (reg == VDG_PIX_PLEN))
     vdgPixPlen = data;
+  const uint32 lines = vdgRegs2[VDG2_LINES];
+  if((lines == 525 || lines == 625) && n501PalRaster != (lines == 625))
+  {
+    n501PalRaster = (lines == 625);
+    //the field timer of the emulator's BIOS (Fast start) follows the raster
+    if(!nuonEnv.executePlayerFlash && nuonEnv.timer_rate[2] > 0)
+      TimerInit(2, 1000000 / VIDEO_HZ);
+  }
 }
 
 void SetDMACRegister(const uint32 command)
@@ -1202,7 +1216,7 @@ bool ShowMpegFrame()
     // step can describe part of the picture. For a centred 16:9 letterbox,
     // use the coded sequence height when the actual Y and C planes agree.
     const uint32 pitch = (dmacMainLine & 0x3ffu) << 4;
-    if (n501PalProfile && videoSequence.aspect == 3 && videoSequence.width == width &&
+    if (n501PalRaster && videoSequence.aspect == 3 && videoSequence.width == width &&
         videoSequence.height == VIDEO_HEIGHT_PAL && width == pitch &&
         height * 4 == peApertureHeight * 3 && top * 2 + height == peApertureHeight &&
         (uint64(dmacMainBase2) << 7) == (uint64(dmacMainBase) << 7) + pitch * videoSequence.height)
@@ -1291,6 +1305,12 @@ void UpdateDisplay()
 
 void PumpVideo(const bool bRefresh)
 {
+  //the firmware changed the raster: the count goes on from the same line at the new line rate
+  if(videoPalRaster != n501PalRaster)
+  {
+    videoPalRaster = n501PalRaster;
+    videoStart = PETime() - (videoLine * 1000000000ull) / VIDEO_LINES_PER_SECOND_X1000;
+  }
   if(bRefresh)
     videoLine = ((PETime() - videoStart) * VIDEO_LINES_PER_SECOND_X1000) / 1000000000ull;
 
@@ -1424,6 +1444,8 @@ void PE_ResetDisplay()
   dmacHighlightBase = 0;
   memset(vdgRegs2, 0, sizeof(vdgRegs2));
   memset(dmacRegs, 0, sizeof(dmacRegs));
+  //the player starts in the TV system of its settings
+  n501PalRaster = n501Settings.pal;
   for(uint32 i = 0; i < 2; i++)
   {
     spField[i].bValid = spShown[i].bValid = false;

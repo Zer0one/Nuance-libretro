@@ -466,6 +466,7 @@ public:
   bool bStartFullscreen; // go fullscreen when a program is loaded from the command line
   std::string presentationEngineFile; // unpacked presentation engine COFF image from a player firmware, loaded by LoadPE ([PresentationEngine])
   std::string playerROMFile; // DVD player firmware ROM: video discs start its player application ([PlayerROM])
+  std::string playerEEPROMFile; // the player's EEPROM image, read only: its settings ([PlayerEEPROM])
 
   bool bAlwaysOnTop; // keep the display window above all other windows once a program is loaded
 

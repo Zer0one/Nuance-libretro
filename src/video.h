@@ -83,8 +83,8 @@ struct VidChannel
 #define VIDEO_MODE_PAL (2)
 
 // A PAL disc in the Samsung player switches the machine to PAL at run time.
-extern bool n501PalProfile;
-#define VIDEO_MODE ((n501PalProfile || NUON_VIDEO_SYSTEM == 0) ? VIDEO_MODE_PAL : VIDEO_MODE_NTSC)
+extern bool n501PalRaster; // pe_loader.cpp: the raster the DVD player firmware programs
+#define VIDEO_MODE ((n501PalRaster || NUON_VIDEO_SYSTEM == 0) ? VIDEO_MODE_PAL : VIDEO_MODE_NTSC)
 #define VIDEO_HZ (VIDEO_MODE == VIDEO_MODE_PAL ? 50u : 60u)
 #define VIDEO_HEIGHT (VIDEO_MODE == VIDEO_MODE_PAL ? VIDEO_HEIGHT_PAL : VIDEO_HEIGHT_NTSC)
 

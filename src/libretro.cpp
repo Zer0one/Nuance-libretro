@@ -974,6 +974,7 @@ static double VideoTargetHz()
 }
 
 static double reportedTargetHz = VIDEO_HZ;
+static unsigned reportedHeight = FB_HEIGHT;
 static unsigned reportedAudioRate = 32000;
 static unsigned OutputAudioRate()
 {
@@ -991,7 +992,7 @@ static unsigned OutputAudioRate()
 void retro_get_system_av_info(struct retro_system_av_info *info)
 {
     info->geometry.base_width = FB_WIDTH;
-    info->geometry.base_height = FB_HEIGHT;
+    info->geometry.base_height = reportedHeight = FB_HEIGHT;
     info->geometry.max_width = FB_WIDTH;
     info->geometry.max_height = ALLOCATED_TEXTURE_HEIGHT;
     info->geometry.aspect_ratio = 4.0f / 3.0f;
@@ -1208,11 +1209,28 @@ static uint16 SelectedDvdRegion()
     return 0;
 }
 
+static N501PlayerSettings SelectedPlayerSettings()
+{
+    N501PlayerSettings settings;
+    if (SamsungBiosSelected()) {
+        settings.regionMask = SelectedDvdRegion();
+        settings.pal = PalProfileSelected();
+    }
+    return settings;
+}
+
 static std::string SamsungFlashPath()
 {
     const char* system = nullptr;
     environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system);
     return system && *system ? std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic11" : std::string();
+}
+
+static std::string SamsungEepromPath()
+{
+    const char* system = nullptr;
+    environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system);
+    return system && *system ? std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic5" : std::string();
 }
 
 static void FirmwareNotice(const char *text)
@@ -1295,7 +1313,7 @@ void retro_reset(void)
         return;
 
     const bool runningSamsung = !n501Flash.empty();
-    if (samsungFastSelectedAtLoad || FastStartSelected() || SamsungBiosSelected() != runningSamsung || n501PalProfile != PalProfileSelected()) {
+    if (samsungFastSelectedAtLoad || FastStartSelected() || SamsungBiosSelected() != runningSamsung || n501Settings != SelectedPlayerSettings()) {
         if (LoadContent(frontendContentPath, true)) {
             retro_system_av_info av{};
             retro_get_system_av_info(&av);
@@ -1305,7 +1323,6 @@ void retro_reset(void)
     }
     StopEmuThread();
     if (runningSamsung) {
-        n501DvdRegionMask = SelectedDvdRegion();
         ResetSamsungPlayer();
         return;
     }
@@ -1440,9 +1457,10 @@ static bool LoadContent(std::string path, bool restarting)
     if (restarting) UnloadContent(false);
     frontendContentPath = path;
     samsungFastSelectedAtLoad = fastStart;
-    n501PalProfile = PalProfileSelected();
-    n501DvdRegionMask = SamsungBiosSelected() ? SelectedDvdRegion() : 0;
+    n501Settings = SelectedPlayerSettings();
+    n501PalRaster = n501Settings.pal;
     nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();
+    nuonEnv.playerEEPROMFile = fastStart ? SamsungEepromPath() : std::string();
     log_printf("libretro: loading %s\n", path.c_str()); fflush(stderr);
     if (!restarting && !SelectVideoRenderer())
         return false;
@@ -1571,6 +1589,7 @@ static bool LoadContent(std::string path, bool restarting)
 
     // Load game
     nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();
+    nuonEnv.playerEEPROMFile = fastStart ? SamsungEepromPath() : std::string();
     bool ok = nuonEnv.mpe[3].LoadNuonRomFile(gamePath.c_str());
     if (!ok) ok = nuonEnv.mpe[3].LoadCoffFile(gamePath.c_str());
     if (!ok) {
@@ -1658,8 +1677,8 @@ static void UnloadContent(bool releaseRenderer)
     PlayerROM_Reset();
     PlayerROM_SetDisc({});
     samsungFastSelectedAtLoad = false;
-    n501DvdRegionMask = 0;
-    n501PalProfile = false;
+    n501Settings = {};
+    n501PalRaster = false;
     CleanupArchives();
     g_ISOPath.clear();
     g_ISOPrefix.clear();
@@ -2092,9 +2111,10 @@ void retro_run(void)
                              !(avFlags & RETRO_AV_ENABLE_VIDEO);
     const double targetHz = VideoTargetHz();
     const unsigned audioRate = OutputAudioRate();
-    if (targetHz != reportedTargetHz || audioRate != reportedAudioRate) {
+    if (targetHz != reportedTargetHz || audioRate != reportedAudioRate || FB_HEIGHT != reportedHeight) {
         reportedTargetHz = targetHz;
         reportedAudioRate = audioRate;
+        reportedHeight = FB_HEIGHT;
         retro_system_av_info av{};
         retro_get_system_av_info(&av);
         environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);

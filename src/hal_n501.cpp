@@ -224,6 +224,8 @@ constexpr uint32 NV_SIZE = 256;
 uint8 settings[SETTINGS_SIZE];
 uint8 nv[NV_SIZE];
 bool bNVLoaded;
+bool bNVReadOnly; // read from the player's EEPROM image, which the emulator never writes
+static_assert(NV_SIZE == N501_EEPROM_SIZE);
 
 std::string NVFileName()
 {
@@ -231,6 +233,20 @@ std::string NVFileName()
 }
 
 void PutDefaultSettings();
+
+// The player's EEPROM image (256 bytes), read only, as the board's own start reads it
+bool ReadPlayerEEPROM()
+{
+  FILE* const f = nuonEnv.playerEEPROMFile.empty() ? nullptr : fopen(nuonEnv.playerEEPROMFile.c_str(), "rb");
+  if(!f)
+    return false;
+  uint8 image[NV_SIZE];
+  const bool valid = fread(image, 1, sizeof(image), f) == sizeof(image) && fgetc(f) == EOF && !ferror(f);
+  fclose(f);
+  if(valid)
+    memcpy(nv, image, sizeof(nv));
+  return valid;
+}
 
 // The EEPROM file. Without one the chip holds the HAL's default settings, as a player has them
 // from the factory (a blank chip makes the player ask for the parental password).
@@ -240,20 +256,29 @@ void LoadNV()
     return;
   bNVLoaded = true;
   memset(nv, 0xFF, sizeof(nv));
-  const std::string name = NVFileName();
-  if(!name.empty())
-    if(FILE* const f = fopen(name.c_str(), "rb"))
+  bNVReadOnly = ReadPlayerEEPROM();
+  if(!bNVReadOnly)
+  {
+    const std::string name = NVFileName();
+    FILE* const f = name.empty() ? nullptr : fopen(name.c_str(), "rb");
+    if(f)
     {
       fread(nv, 1, sizeof(nv), f);
       fclose(f);
-      return;
     }
-  PutDefaultSettings();
-  memcpy(&nv[NV_SETTINGS_OFFSET], &settings[SETTINGS_NV_START], SETTINGS_NV_LENGTH);
+    else
+    {
+      PutDefaultSettings();
+      memcpy(&nv[NV_SETTINGS_OFFSET], &settings[SETTINGS_NV_START], SETTINGS_NV_LENGTH);
+    }
+  }
+  N501ApplyEepromSettings(nv);
 }
 
 void StoreNV()
 {
+  if(bNVReadOnly)
+    return;
   const std::string name = NVFileName();
   if(!name.empty())
     if(FILE* const f = fopen(name.c_str(), "wb"))
@@ -274,17 +299,18 @@ void Put16(const uint32 offset, const uint16 value)
   settings[offset + 1] = (uint8)value;
 }
 
-// The fields the HAL sets in every settings image it builds
+// The fields the HAL sets in every settings image it builds: the DVD regions (144) and the TV
+// systems (152, 154) are the player's, as N501PatchFirmware gives them to the firmware's HAL
 void PutFixedFields()
 {
   Put16(0, 0x0000);
   Put16(2, 0x0100);
-  Put16(144, 1);
+  Put16(144, n501Settings.regionMask ? n501Settings.regionMask : 1);
   Put16(146, 1);
   Put16(148, 0);
   Put16(150, 0x0FA0);
-  Put16(152, 1);
-  Put16(154, 1);
+  Put16(152, n501Settings.pal ? 3 : 1);
+  Put16(154, n501Settings.pal ? 3 : 1);
 }
 
 uint8* Guest(const MPE& mpe, const uint32 address)
@@ -486,25 +512,6 @@ int32 HAL_SIGetSettingLength(const uint32 sis, uint32& length)
   return 0;
 }
 
-bool n501PalProfile = false;
-static constexpr uint32 TvSystem = 28, SupportedMaterial = 30, SupportedSystem = 31;
-
-bool N501OverridesSetting(uint32 sis)
-{
-  return (sis == N501DvdRegionSetting && n501DvdRegionMask) ||
-         (n501PalProfile && (sis == TvSystem || sis == SupportedMaterial || sis == SupportedSystem));
-}
-
-static void WritePlayerSetting(uint32 sis, uint8 *dst)
-{
-  if (sis == TvSystem) {
-    dst[0] = 1; // nvTvTypePAL
-  } else {
-    dst[0] = 0;
-    dst[1] = sis == N501DvdRegionSetting ? uint8(n501DvdRegionMask) : 3; // NTSC and PAL
-  }
-}
-
 int32 HAL_SIGetSetting(const uint32 sis, uint8* const dst, const uint32 length)
 {
   if(sis >= 32)
@@ -512,10 +519,6 @@ int32 HAL_SIGetSetting(const uint32 sis, uint8* const dst, const uint32 length)
   const Setting& s = settingLayout[sis];
   if(length < s.length)
     return 91; // the buffer is too small
-  if (N501OverridesSetting(sis)) {
-    WritePlayerSetting(sis, dst);
-    return 0;
-  }
   memcpy(dst, &settings[s.offset], s.length);
   return 0;
 }
@@ -600,20 +603,143 @@ uint32 ReadBE32(const uint8* const p)
 }
 } // namespace
 
-uint16 n501DvdRegionMask = 0;
+N501PlayerSettings n501Settings;
 
-void HAL_ApplyPlayerSetting(uint32 setting)
+namespace
 {
-  // XAA v1.2 SIGETSETTING selects one of two system-RAM settings images
-  // according to its flags. Let the firmware validate and copy the result.
-  // The TV system is a byte; the region and capability masks are big-endian words.
-  constexpr uint32 settingsPointers[] = {0x807723cc, 0x807723d0};
-  for (uint32 location : settingsPointers) {
-    const uint32 address = ReadBE32(&nuonEnv.systemBusDRAM[location - SYSTEM_BUS_BASE]);
-    if (address < SYSTEM_BUS_BASE || address > SYSTEM_BUS_BASE + SYSTEM_BUS_SIZE - SETTINGS_SIZE)
-      continue;
-    WritePlayerSetting(setting, &nuonEnv.systemBusDRAM[address - SYSTEM_BUS_BASE + settingLayout[setting].offset]);
+// The XAA v1.2 HAL's check of the settings it keeps (SISTORESETTINGS): a CRC of image bytes
+// 8-$8F (EEPROM $14-$9B) stored big-endian at image byte 4 (EEPROM $10). It runs the CCITT
+// table (polynomial $1021) from $FFFF, low byte first: crc = crc >> 8 ^ table[(crc ^ byte) & $FF].
+// With a wrong CRC the player replaces some settings, the TV system among them, with defaults.
+uint32 SettingsCrc(const uint8* const data, const uint32 length)
+{
+  uint32 crc = 0xFFFF;
+  for(uint32 i = 0; i < length; i++)
+  {
+    uint32 entry = ((crc ^ data[i]) & 0xFF) << 8;
+    for(uint32 bit = 0; bit < 8; bit++)
+      entry = (entry & 0x8000) ? ((entry << 1) ^ 0x1021) : (entry << 1);
+    crc = (crc >> 8) ^ (entry & 0xFFFF);
   }
+  return crc;
+}
+} // namespace
+
+void N501ApplyEepromSettings(uint8* const eeprom)
+{
+  // The TV system (setting 28, image byte $3E) is kept at EEPROM byte $4A: 0 NTSC, 1 PAL
+  constexpr uint32 TV_SYSTEM = NV_SETTINGS_OFFSET + 0x3E - SETTINGS_NV_START;
+  constexpr uint32 CRC = NV_SETTINGS_OFFSET, CRC_START = NV_SETTINGS_OFFSET + 4, CRC_LENGTH = 0x88;
+  static_assert(TV_SYSTEM == 0x4A);
+  if(!n501Settings.pal || eeprom[TV_SYSTEM] == 1)
+    return;
+  // Settings the player would not accept stay as they are: it replaces them with its defaults
+  if(SettingsCrc(eeprom + CRC_START, CRC_LENGTH) != ReadBE16(eeprom + CRC))
+  {
+    fprintf(stderr, "N501: the EEPROM's settings fail their check; TV system not set\n");
+    return;
+  }
+  eeprom[TV_SYSTEM] = 1;
+  const uint32 crc = SettingsCrc(eeprom + CRC_START, CRC_LENGTH);
+  eeprom[CRC] = uint8(crc >> 8);
+  eeprom[CRC + 1] = uint8(crc);
+}
+
+namespace
+{
+// The XAA v1.2 HAL builds its settings image in two routines, SILOADSETTINGS and
+// SILOADDEFAULTSETTINGS. Both OR a register holding 1 into the image's halfwords $90 (the DVD
+// regions), $92, $98 (the supported material) and $9A (the supported TV systems). The patch
+// loads the region mask into a register of its own and ORs the TV systems in as immediates, as
+// a region free firmware does. Offsets are in the 2 MB flash; the HAL runs from $80760000 up.
+struct FirmwarePatch
+{
+  uint32 offset;       // in the flash
+  const char* before;  // the HAL's bytes, hex
+  enum Kind : uint8 { Region14, Region6, Systems, One, Same } kind;
+  const char* text;
+};
+// SILOADSETTINGS, at $807700E4 = flash $502A8. r12 holds 1 and is also the routine's result, so
+// the region goes to r14, which the routine saves and no longer reads after its first test (the
+// argument registers are not free: the EEPROM read the routine calls next passes r3 on). Two of
+// the three nops before mv_s #$100,r10 make room.
+// SILOADDEFAULTSETTINGS, at $80770260 = flash $50424. The nop that shares a packet with
+// st_s r10,(r28) goes, the next 22 bytes move up two, and mv_s #1,r6 becomes the 32-bit
+// mv_s #region,r6. r6 is not used after the routine's ORs.
+constexpr FirmwarePatch firmwarePatches[] = {
+  { 0x502BA, "80008000", FirmwarePatch::Region14, "SILOADSETTINGS: mv_s #region,r14 in place of nop nop" },
+  { 0x502EE, "9989b5aa", FirmwarePatch::Same, "SILOADSETTINGS $90: or r14,>>r9,r10 in place of or r12,>>r9,r10" },
+  { 0x5034C, "9989b5aa", FirmwarePatch::Systems, "SILOADSETTINGS $98: or #systems,>>r9,r10" },
+  { 0x5036C, "9989b5aa", FirmwarePatch::Systems, "SILOADSETTINGS $9A: or #systems,>>r9,r10" },
+  { 0x50440, "8000cf8a9babb741cbaa317c880000049a5cb028994bb7aadcc1", FirmwarePatch::Region6,
+    "SILOADDEFAULTSETTINGS: st_s r10,(r28) without its nop, then mv_s #region,r6 in place of mv_s #1,r6" },
+  { 0x50494, "98c9b5aa", FirmwarePatch::One, "SILOADDEFAULTSETTINGS $92: or #1,>>r9,r10" },
+  { 0x504C8, "98c9b5aa", FirmwarePatch::Systems, "SILOADDEFAULTSETTINGS $98: or #systems,>>r9,r10" },
+  { 0x504E8, "98c9b5aa", FirmwarePatch::Systems, "SILOADDEFAULTSETTINGS $9A: or #systems,>>r9,r10" },
+};
+
+void PutBE16(uint8* const p, const uint32 value)
+{
+  p[0] = uint8(value >> 8);
+  p[1] = uint8(value);
+}
+
+// mv_s #imm,rd, 32-bit form (imm up to 13 bits)
+void PutMoveImmediate(uint8* const p, const uint32 rd, const uint32 imm)
+{
+  PutBE16(p, 0x9400 | (rd << 5) | (imm & 0x1F));
+  PutBE16(p + 2, 0xB600 | (imm >> 5));
+}
+
+// or #imm,>>r9,r10 (imm up to 31)
+void PutOrImmediate(uint8* const p, const uint32 imm)
+{
+  PutBE16(p, 0x9949);
+  PutBE16(p + 2, 0xB560 | imm);
+}
+
+uint32 HexBytes(const char* hex, uint8* const out)
+{
+  uint32 n = 0;
+  for(; hex[0] && hex[1]; hex += 2)
+    out[n++] = uint8(std::stoul(std::string(hex, 2), nullptr, 16));
+  return n;
+}
+} // namespace
+
+bool N501PatchFirmware(uint8* const flash, const uint32 size)
+{
+  if(!n501Settings.regionMask && !n501Settings.pal)
+    return true;
+  uint8 before[32];
+  for(const FirmwarePatch& patch : firmwarePatches)
+  {
+    const uint32 length = HexBytes(patch.before, before);
+    if(patch.offset + length > size || memcmp(flash + patch.offset, before, length))
+    {
+      fprintf(stderr, "N501: the firmware's HAL differs at flash $%X; DVD region and PAL not applied\n", patch.offset);
+      return false;
+    }
+  }
+  const uint32 region = n501Settings.regionMask ? n501Settings.regionMask : 1;
+  const uint32 systems = n501Settings.pal ? 3 : 1;
+  for(const FirmwarePatch& patch : firmwarePatches)
+  {
+    uint8* const p = flash + patch.offset;
+    switch(patch.kind)
+    {
+      case FirmwarePatch::Region14: PutMoveImmediate(p, 14, region); break;
+      case FirmwarePatch::Same: PutBE16(p, 0x99C9); break; // or r14,>>r9,r10
+      case FirmwarePatch::Systems: PutOrImmediate(p, systems); break;
+      case FirmwarePatch::One: PutOrImmediate(p, 1); break;
+      case FirmwarePatch::Region6:
+        memmove(p, p + 2, 22);
+        PutMoveImmediate(p + 22, 6, region);
+        break;
+    }
+  }
+  fprintf(stderr, "N501: firmware HAL set to DVD region mask $%02X, %s\n", region, n501Settings.pal ? "NTSC and PAL" : "NTSC");
+  return true;
 }
 
 void HAL_InstallROMEntries(MPE& mpe)

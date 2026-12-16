@@ -28,6 +28,16 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   merged from the former `macos-standalone` branch.
 
 ### Changed
+- Samsung DVD-N501: the DVD region and the TV system are set as a region free
+  firmware sets them. At the start the core patches its copy of the XAA v1.2
+  flash, whose HAL fixes region 1 and NTSC, and with PAL selects PAL output in
+  its copy of the EEPROM; the files are never written. This replaces the check
+  of the firmware's `SIGETSETTING` address at every MPE instruction and the
+  writes into its settings images. Fast start reads the same `.nic5` EEPROM,
+  read only, and builds its settings image with the same values. The output
+  follows the raster the firmware programs: an NTSC disc with PAL selected
+  plays at 480 lines and 60 fields/s instead of 480 lines at 50. The standalone
+  app has the settings as `[PlayerEEPROM]`, `[DVDRegion]` and `[DVDVideoSystem]`.
 - Samsung DVD-N501: Fast and Full start keep the display registers in one place
   and draw DVD subpictures and menu highlights with the same code, based on the
   official project's (`src/pe_loader.cpp`). The second subpicture decoder

@@ -24,12 +24,41 @@ was learned about the firmware and the hardware it drives.
 
 The player keeps its settings (menu language, parental level and password, TV type and so on) in a
 file next to the ROM, `<rom>.nv`, the 256 byte EEPROM of the board. Without one it starts with the
-HAL's factory defaults. Game saves in `FlashEEPROM.bin` are not touched: while the player runs,
+HAL's factory defaults. With `[PlayerEEPROM]` naming a dump of the board's EEPROM (`.nic5`), the
+player starts with that instead and keeps changes only until it quits: the dump is never written.
+The libretro core reads `nuance/dvd-n501_xaa_ver1.2.nic5` this way in both start modes, as the
+board does in Full. Game saves in `FlashEEPROM.bin` are not touched: while the player runs,
 the flash shows the ROM and the save contents stay aside.
 
 The standard build accepts unencrypted discs. The Libretro build can also read protected DVD-Video packs with `NUANCE_DVD_CSS`, libdvdread and libdvdcss. The player software still handles disc navigation and video presentation.
 
-With Samsung DVD-N501 selected in RetroArch, **System → DVD Region (Restart)** sets the player’s DVD region at the next restart. Firmware Default uses the original setting. Region Free enables all eight region bits in the VM Labs system setting `kRegionCode`. The DVD region and video system can be set independently. **DVD Video System (Restart)** defaults to **Firmware Default**. **PAL (50 Hz)** enables PAL and NTSC source material in the player settings and sets the output to 720 × 576 at 50 fields/s. Reload the content after changing the video system. On the Italian Riddick release, select Region 2 and PAL. The film contains 25 frames/s and uses a 16:9 picture letterboxed within the player’s 4:3 output.
+### DVD region and TV system
+
+The XAA v1.2 firmware is a US player: its HAL fixes the DVD regions to region 1 and the supported
+material and TV systems to NTSC in every settings image it builds (`SILOADSETTINGS` and
+`SILOADDEFAULTSETTINGS` OR the constant 1 into halfwords `$90`, `$92`, `$98` and `$9A`). Only the
+TV system it outputs is a stored setting, at byte `$4A` of the EEPROM (0 NTSC, 1 PAL). The HAL
+checks the stored settings with a CRC at bytes `$10`-`$11` (CCITT table from `$FFFF`, low byte
+first, over bytes `$14`-`$9B`); with a wrong CRC the player puts back some defaults, NTSC among
+them. With PAL stored and the HAL unchanged, the player refuses a PAL disc ("This disc cannot be
+played").
+
+With Samsung DVD-N501 selected in RetroArch, **System → DVD Region (Restart)** and **DVD Video
+System (Restart)** change the player as a region free firmware does. At the start the emulator
+patches its copy of the flash: the HAL loads the chosen region mask (one region, or all eight for
+**Region Free**) and, with **PAL (50 Hz)**, ORs NTSC and PAL into the supported material and
+systems. With PAL the copy of the EEPROM the board reads also selects PAL output, with its CRC
+updated (an EEPROM whose CRC already fails is left as it is). The patch table
+in `src/hal_n501.cpp` lists each change with the HAL's bytes; if they differ the patch is not
+applied and the log says so. **Firmware Default** leaves the firmware and the EEPROM as they are.
+In Fast start the HAL model builds its settings image with the same values. The files in the
+system directory are never written. The standalone app has the same settings as `[DVDRegion]`
+and `[DVDVideoSystem]` in `nuance.cfg`.
+
+The output follows the raster the firmware programs: the player starts in the TV system of its
+settings, and a disc of the other system switches it (an NTSC disc with PAL selected plays at 480
+lines and 60 fields/s). On the Italian Riddick release, select Region 2 or Region Free and PAL.
+The film contains 25 frames/s and uses a 16:9 picture letterboxed within the player’s 4:3 output.
 
 The libretro core takes `[PlayerROM]` from the `nuance.cfg` in the system folder's `nuance/`
 subfolder, next to the BIOS files. The controller drives the player there, and the movies' NUON

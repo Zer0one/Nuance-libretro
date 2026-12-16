@@ -23,12 +23,24 @@ const char* HAL_EntryName(const uint32 offset);
 bool HAL_Call(MPE& mpe, const uint32 offset);
 // Emulator reset: settings back to the NVRAM contents
 void HAL_Reset();
-extern uint16 n501DvdRegionMask;
-constexpr uint32 N501GetSettingAddress = 0x8076fdf0; // NIC11 XAA v1.2 HAL
-constexpr uint32 N501DvdRegionSetting = 24; // VM Labs kRegionCode
-extern bool n501PalProfile;
-bool N501OverridesSetting(uint32 setting);
-void HAL_ApplyPlayerSetting(uint32 setting);
+// The player's settings that the options change. The firmware's HAL fixes the DVD regions and the
+// TV systems the player supports (region 1, NTSC: a US player); the TV system it outputs is kept in
+// the player's EEPROM. regionMask 0 keeps the firmware's region; pal adds PAL to the supported
+// systems and selects PAL output.
+struct N501PlayerSettings
+{
+  uint16 regionMask = 0;
+  bool pal = false;
+  bool operator==(const N501PlayerSettings& o) const { return regionMask == o.regionMask && pal == o.pal; }
+  bool operator!=(const N501PlayerSettings& o) const { return !(*this == o); }
+};
+extern N501PlayerSettings n501Settings;
+constexpr uint32 N501_EEPROM_SIZE = 256;
+// The settings in an image of the player's EEPROM, as it is read at the player's start
+void N501ApplyEepromSettings(uint8* eeprom);
+// The settings in the HAL of a copy of the XAA v1.2 flash (2 MB, at $F0000000), as a region free
+// firmware has them. False, and the copy unchanged, if the HAL isn't the one the patch is for.
+bool N501PatchFirmware(uint8* flash, uint32 size);
 // Loads the HAL of the player firmware ROM and points the entries the model leaves to it at its
 // code: IRGETEXTCONTROLEVENT and IRGENERATEEXTCONTROLEVENT, which turn the remote's keys into the
 // control events of VM Labs' DVD navigator (the program of a NUON enhanced movie). They call the

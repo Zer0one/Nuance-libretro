@@ -10,6 +10,7 @@
 #include "video.h"
 #include "comm.h"
 #include "dma.h"
+#include "hal_n501.h"
 #include "mpe.h"
 #include "player_rom.h"
 
@@ -346,6 +347,8 @@ void LoadSamsungSettings(const char *system)
                                     fgetc(file) == EOF && !ferror(file);
             fclose(file);
         }
+        // The chip's copy; the file is never written
+        if (samsungSpb.eeprom.present) N501ApplyEepromSettings(samsungSpb.eeprom.bytes.data());
     }
 }
 
@@ -396,6 +399,8 @@ uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContent
         nuonEnv.flashEEPROM.DiscardSaveFile();
         nuonEnv.flashEEPROM.Reset();
         memcpy(nuonEnv.flashEEPROM.GetBasePointer(), n501Flash.data(), n501Flash.size());
+        // The flash copy gets the DVD region and the TV systems; the file is never written
+        N501PatchFirmware(nuonEnv.flashEEPROM.GetBasePointer(), uint32(n501Flash.size()));
     }
     return debugConfig;
 }
@@ -439,6 +444,8 @@ void WriteAriesRasterTiming(uint32 reg, uint32 data)
     const uint64 cycle = MachineCycle();
     AdvancePlayerRaster(cycle);
     playerRaster.Write(reg, data, cycle);
+    // The output follows the raster the firmware programs, in either register form
+    if (reg == 0x0c && (data == 525 || data == 625)) n501PalRaster = data == 625;
 }
 
 
