@@ -34,7 +34,7 @@ the libretro core `nuance/dvd-n501_xaa_ver1.2.nic11.nv` in the system directory,
 on Fast starts from that file; delete it to return to the factory settings. With a used player's settings the
 firmware's switch to PAL seldom happens in Fast: once a field it checks its line count, which must
 be past 274, and the check lands at 270-271 because MPE packets pay no memory wait states. Riddick
-(PAL, region 2) reached 576 lines in 7 of 10 Fast starts from the factory settings and in about 1
+(PAL, region 2) reached 576 lines in 11 of 20 Fast starts from the factory settings and in about 1
 of 2 from a used player's EEPROM. This is provisional: Fast reads the EEPROM again with the MPE
 speed stage ([ROADMAP](../ROADMAP.md)). Game saves in `FlashEEPROM.bin` are not touched: while the player runs,
 the flash shows the ROM and the save contents stay aside.
@@ -244,7 +244,8 @@ Modelled:
 | `DRIVEGETDETECTEDDISKTYPE` | 0 for DVD, 1 for dual-layer DVD, 2 for CD-DA, 3 for Video CD, -2 for an empty tray |
 | `DRIVEDETECTDISKTYPE`, `DRIVEGETSTATUS` | done, ready (0; >0 is busy) |
 | `DRIVECONTROL` | CD commands 3–5 rewind the TOC, read its next entry and report the current Q position. DVDs return `$FF` for command 4 |
-| `DRIVESEEKPHYSICAL` | DVD sectors through the CDI, or absolute CD frames through AIN2 |
+| `DRIVESEEKPHYSICAL` | the HAL's own CDI writes, then the shared drive seeks (below) |
+| `$6320` (CD play), `$6328`/`$6330`/`$6388` (stop, pause) | the shared drive plays a CD from an absolute address and stops |
 | `IRGETEXTCONTROLEVENT`, `IRGENERATEEXTCONTROLEVENT` | the ROM HAL's own code (*NUON enhanced movies*) |
 | `HALGETTIMER`, `HALSETUP` | the PE's clock (from #124) |
 
@@ -318,13 +319,20 @@ as 2064 bytes (ID, IED, CPR_MAI, 2048 data bytes, EDC) to the MPE the CDI config
 (bits 5-11; MPE 1 for the N501 PE). The first packet of a sector has `$20` in bits 16-23 of
 `comminfo`.
 
-- `DRIVESEEKPHYSICAL(dir, sector, flags, blocks)`: bit 0 of flags sends the data through the CDI,
-  bit 1 stops after `blocks` ECC blocks of 16 sectors, `$1000` moves the drive and leaves the CDI
-  as it is. The HAL programs the CDI with register 0 = count, register 4 = mode (`$04` counted,
-  `$24` continuous), register 3 = 2 (start).
-  While it waits for the first sector of a continuous read, the PE gives the same command again
-  about every 100 µs; the drive goes on reading (starting over each time, no sector would ever
-  arrive and the PE gives up with `VOBS_Mgr::TooManyRetries() read error`).
+- Both start modes use one drive and one CDI model (`src/DiscDrive.cpp`, `src/comm.cpp`). The
+  drive passes the sectors at 1x on the machine clock (676 DVD sectors a second) from the sector it
+  was asked for; the CDI hands a sector to its receiver only with READ SECTOR, post filter 4 and a
+  matching sector number, or continuously with CSS control bit 2. In Full the firmware's HAL
+  programs the CDI and commands the drive through the MIC2 controller. In Fast the HAL model
+  performs `DRIVESEEKPHYSICAL` (`$6318`, the HAL's `$8076D7A0`) with the HAL's own writes: r0 is
+  the layer, r1 the sector, r3 the receiving MPE; flags bit 0 passes the sectors to it (CSS unit
+  reset, configuration `$03BBC024` with the receiver, CSS control `$04` with flags bit 1 or `$24`
+  DescrOff, register 0 = sector, post filter 4, register 3 = 2), `$1000` moves the drive and leaves
+  the CDI as it is. The PE's own CDI packets reach the same model.
+  While it waits for the first sector, the PE may give the same command again; while the drive
+  is still on its way to that sector the HAL model leaves it going.
+- A disc file that is not a disc image (a program's clips with the Nuance BIOS) keeps the
+  original HLE drive of `src/pe_loader.cpp`.
 - The demultiplexer on MPE 1 (overlay `iram1dB`/`over1dB`, receive handler at `$20300412`)
   compares each sector's number (ID bits 0-23) with the one it expects (MPE 3 sends command
   `$E6`), and finishes a read when the sector after the last one arrives: a counted read gets

@@ -6,8 +6,13 @@
 #include <array>
 #include <optional>
 
-struct SamsungDvdDrive
+// The disc drive of the Samsung DVD-N501: the medium, the tray, the pickup's position and the
+// stream of sectors it passes to the CDI at 1x on the machine clock. The drive does not know who
+// commands it: the MIC2 drive controller in Full start mode, the HAL model in Fast.
+struct DiscDrive
 {
+  // Fast start mode with a disc image: the HAL model commands the drive and the CDI
+  bool halModel = false;
   std::shared_ptr<DiscSource> disc;
   std::shared_ptr<CdMedium> cd;
   bool trayOpen = false;
@@ -75,6 +80,21 @@ struct SamsungDvdDrive
     nextPacket = cycle + CyclesPerSector;
   }
 
+  // CD: play from an absolute sector address (MSF, sector number + 150); the first data comes
+  // 1/30 s later. Stop or pause ends the stream.
+  void PlayCd(uint32_t address, uint64_t cycle)
+  {
+    if (trayOpen || !cd) return;
+    sector = address;
+    cd->Seek(sector);
+    offset = 0;
+    nextPacket = cycle + 54000000 / 30;
+  }
+  void StopCd()
+  {
+    if (cd && !trayOpen) nextPacket = Never;
+  }
+
   // Layer zero in the DVD data zone starts at physical sector 0x030000.
   // Samples are available at nominal DVD 1x speed on the 54 MHz Aries clock.
   // The host reads only the samples due when MIC2 status is requested.
@@ -106,3 +126,22 @@ struct SamsungDvdDrive
     return {0x04, 0x82, uint8_t(position >> 16), uint8_t(position >> 8), uint8_t(position)};
   }
 };
+
+// The drive, and its delivery to the CDI, which the machine scheduler advances.
+extern DiscDrive discDrive;
+// Delivers the CDI's result of a "get intermediate master" command to the MPE that is waiting.
+void DeliverCdiMasterResult();
+// Passes the drive's next packet to the CDI's receiver when it is due and the CDI takes it.
+void AdvanceDiscInput(uint64_t cycle);
+// The drive has reported a position on a DVD's lead-in or data zone.
+bool DiscDriveHasModeledLeadIn();
+// The CDI model takes the guest's packets: the player firmware runs (Full) or the HAL model
+// commands the drive (Fast).
+bool DiscDriveCdiModelled();
+
+// For the HAL model of Fast start mode: the drive and CDI calls of the XAA v1.2 HAL, with the
+// writes the HAL makes. DRIVESEEKPHYSICAL ($6318, at $8076D7A0): unless flags bit 12 is set it
+// resets the CDI and, with flags bit 0, sets it to pass the sectors from `sector` on to MPE
+// `receiver` (flags bit 1: CSS descrambling, else DescrOff); then it asks the drive for the
+// sector on `layer` (MIC2 command 05).
+void HalDriveSeekPhysical(uint32_t layer, uint32_t sector, uint32_t flags, uint32_t receiver);

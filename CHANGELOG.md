@@ -28,11 +28,17 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   merged from the former `macos-standalone` branch.
 
 ### Changed
+- Samsung DVD-N501: Fast and Full read discs with one drive and one CDI model.
+  The drive passes sectors at 1x on the machine clock in both start modes (Fast
+  delivered DVD data at twice the rate and sent about two thirds of it again);
+  in Fast the HAL model makes the HAL's own CDI writes for `DRIVESEEKPHYSICAL`
+  and the PE's CDI packets reach the same model. CDs in Fast play through the
+  same drive. The drive moved from `src/AriesBoard.cpp` to `src/DiscDrive.cpp`.
 - Samsung DVD-N501, provisional: Fast start begins from the player's factory
   settings with the selected DVD region and TV system, and no longer reads the
   `.nic5` EEPROM (`[PlayerEEPROM]` in the standalone app). With a used player's
   settings the firmware's switch to PAL seldom happened in Fast (Riddick: about
-  1 start in 2; 7 of 10 from the factory settings), because MPE packets
+  1 start in 2; 11 of 20 from the factory settings), because MPE packets
   pay no memory wait states. Fast reads the EEPROM again with the MPE speed
   stage. Fixed: without an EEPROM, Fast did not apply PAL (the factory settings
   failed the firmware's CRC check, which the HAL model does not make).

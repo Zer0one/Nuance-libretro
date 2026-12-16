@@ -23,7 +23,8 @@
 #define COMM_ID_SPB (0x4b)
 
 extern void (*onMissingCommDevice)(uint32 sender, uint32 target);
-bool SamsungDvdHasModeledLeadIn();
+bool DiscDriveHasModeledLeadIn();
+bool DiscDriveCdiModelled();
 void ResetAriesScanout();
 void WriteAriesRasterTiming(uint32 reg, uint32 data);
 bool StartAriesControllers(uint32 word);

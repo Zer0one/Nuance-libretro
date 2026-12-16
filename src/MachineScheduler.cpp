@@ -241,7 +241,7 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
                 schedulerCycle = nextCycle;
             } else if (player) {
                 // No runnable MPE: on to the next device.
-                const uint64 next = std::min({nextPoll, hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, playerDrive.nextPacket});
+                const uint64 next = std::min({nextPoll, hardwareTimer0.nextInterrupt, playerAudio.next, playerControllers.next, playerRaster.next, discDrive.nextPacket});
                 schedulerCycle += std::clamp<uint64>(next > schedulerCycle ? next - schedulerCycle : 1, 1, PLAYER_POLL_CYCLES);
             } else if (unlimited) {
                 // No runnable MPE. Let the devices reach their next interrupt.
@@ -268,10 +268,10 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
             return MachineFieldEnd::SystemReset; // The next field starts a fresh scheduler epoch.
         }
 
-        if (nuonEnv.executePlayerFlash && nuonEnv.busConfig.pendingCdiReceiver != AriesBusConfig::NoCdiReceiver)
+        if (DiscDriveCdiModelled() && nuonEnv.busConfig.pendingCdiReceiver != AriesBusConfig::NoCdiReceiver)
             DeliverCdiMasterResult();
-        if (nuonEnv.executePlayerFlash && schedulerCycle >= playerDrive.nextPacket)
-            AdvanceDvdInput(schedulerCycle);
+        if (DiscDriveCdiModelled() && schedulerCycle >= discDrive.nextPacket)
+            AdvanceDiscInput(schedulerCycle);
         if (DiscBios::cdStreaming) DiscBios::AdvanceCd(schedulerCycle);
 
         if (player ? ahead || schedulerCycle >= nextPoll || (cycles % 5000) == 0 :

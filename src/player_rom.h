@@ -6,6 +6,7 @@
 #include <vector>
 #include "CdMedium.h"
 CdMedium* PlayerROM_Cd();
+std::shared_ptr<CdMedium> PlayerROM_CdMedium();
 CdMedium* SamsungDriveCd();
 
 class MPE;

@@ -209,6 +209,7 @@ void PlayerROM_SetDisc(const std::string& image
 }
 
 CdMedium* PlayerROM_Cd() { return compactDisc.get(); }
+std::shared_ptr<CdMedium> PlayerROM_CdMedium() { return compactDisc; }
 
 bool PlayerROM_DualLayer()
 {

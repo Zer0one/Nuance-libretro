@@ -2,7 +2,8 @@
 
 // Aries system devices and the Samsung DVD-N501 board around them: timer 0,
 // raster compare, main audio DMA, controller bus, the Sally dual SIO with the
-// front panel and the MIC2 DVD/CD drive, the SPB and the CDI master result.
+// front panel and the MIC2 drive controller, which commands the disc drive
+// (DiscDrive.h), and the SPB.
 // The host supplies files, user notices and input as plain values.
 
 #include "basetypes.h"
@@ -10,7 +11,7 @@
 #include "AriesControllerBus.h"
 #include "AriesRasterTimer.h"
 #include "AriesTimer0.h"
-#include "SamsungDvdDrive.h"
+#include "DiscDrive.h"
 #include "SamsungFrontPanel.h"
 #include "SamsungSpb.h"
 
@@ -23,13 +24,10 @@ extern AriesAudioDma playerAudio;
 extern AriesControllerBus playerControllers;
 extern AriesRasterTimer playerRaster;
 extern AriesTimer0 hardwareTimer0;
-extern SamsungDvdDrive playerDrive;
 extern SamsungSpb samsungSpb;
 
 void AdvanceAriesTimer0(uint64 cycle);
 void AdvancePlayerRaster(uint64 cycle);
-void DeliverCdiMasterResult();
-void AdvanceDvdInput(uint64 cycle);
 
 // Supplied by the host: a notice shown to the user. Diagnostic lines go to
 // the engine log (EngineLog.h).

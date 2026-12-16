@@ -78,5 +78,7 @@ constexpr uint32 PE_DISC_FILE_SECTOR = 0x30400;
 // A whole DVD image: its sector 0 is disc sector $30000, the start of the data area, and the
 // drive reads the control data zone of the lead-in as a pressed DVD-ROM has it
 void PE_SetDiscImage(const std::string& file);
+// A data sector of the disc image as the shared drive delivers it (the DVD-Video pack)
+void PE_ObserveDiscSector(const uint8* pack);
 
 #endif

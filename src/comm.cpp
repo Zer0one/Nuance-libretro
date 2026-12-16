@@ -411,9 +411,9 @@ void DoCommBusController(void)
     const unsigned cdiReceiver = (cdi.cdiConfig >> 5) & 0x7fu;
     // A command result is independent of the sector receiver enable (bit 1).
     const bool getIntermediateMaster = cdiIo && write && cdiAddress == 3 &&
-        data == AriesBusConfig::CdiGetIntermediateMaster && nuonEnv.executePlayerFlash &&
+        data == AriesBusConfig::CdiGetIntermediateMaster && DiscDriveCdiModelled() &&
         (cdi.cdiCssControl & ~0x10u) == 0 && (cdi.cdiConfig & 0x8000001du) == 4 &&
-        cdiReceiver < 4 && SamsungDvdHasModeledLeadIn();
+        cdiReceiver < 4 && DiscDriveHasModeledLeadIn();
     if(getIntermediateMaster && cdi.pendingCdiReceiver != AriesBusConfig::NoCdiReceiver)
     {
       if(!bLocked) currentTransmitID = (currentTransmitID + 1) & 3u;

@@ -169,6 +169,7 @@ endif()
 # Main executable sources
 set(NUANCE_SOURCES
     src/AriesBoard.cpp
+    src/DiscDrive.cpp
     src/archive.cpp
     src/audio.cpp
     src/liveaudio.cpp
