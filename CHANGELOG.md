@@ -41,6 +41,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   PAL disc starts in the 525-line raster, its picture fills the display. Frames
   with rows narrower than the display keep their full width on DVDs as well as
   on Video CDs.
+- Samsung DVD-N501: each line of a film is read when the player fetches it, in
+  Fast and Full start. Read at the end of the field, a picture could show the next
+  frame at the top, with a straight seam.
 - Merged the official project (andkrau/NuanceResurrection) at `95e0e6c`,
   including the Samsung application/PE fast-start path and MPE0 ROM tables.
 - Merged the official project at `2382c4f`: BIOS calls accept pointers into

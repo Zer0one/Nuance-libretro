@@ -421,7 +421,10 @@ Fast and Full start send the same packets, as the same PE builds them. Both keep
 one place (`PE_SetDisplayRegisters` in `src/pe_loader.cpp`) and draw the film (`ShowMpegFrame`) and
 the subpicture with the same code, the subpicture into the overlay channel with the OSD above it. A
 film's line list has one entry for each line of the field; its planes and step are the same in the
-whole list on the test discs, so Nuance takes them at the field's end. A translucent OSD pixel, such as those of
+whole list on the test discs, so Nuance takes them at the field's end. The pixels cannot wait that
+long: the PE fetches one line of the film for each line of the raster, and decodes the next frame
+into a buffer right behind the last fetches from it. `CopyFilmRows` copies the rows as their lines
+are fetched. A translucent OSD pixel, such as those of
 the player's information panel, shows the subpicture as it shows the film. That is how Nuance mixes
 them: the registers seen so far do not tell how the chip does.
 

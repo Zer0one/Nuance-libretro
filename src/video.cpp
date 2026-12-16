@@ -34,6 +34,7 @@ uint32 vdgCLUT[256];
 static const uint8* presentationOverlayPixels; // a presentation's overlay in host memory, or nullptr
 // A presentation's MPEG frame: its chroma map (0: after the luma map), its lines, and the display
 // lines it shows in (a letterbox), see VidShowPresentationFrame
+static const uint8* presentationPixels;
 static uint32 presentationChroma;
 static uint32 presentationFrameHeight;
 static uint32 presentationTop;
@@ -756,9 +757,9 @@ static void ConvertMpegFrame(const VidChannel& channel, uint32* const pixels)
   const uint32 h = (channel.src_height < ALLOCATED_TEXTURE_HEIGHT) ? channel.src_height : ALLOCATED_TEXTURE_HEIGHT;
   const PresentationColumns& columns = presentationColumns;
   const uint32 stride = columns.stride ? columns.stride : channel.src_width;
-  const uint8* const luma = (const uint8*)nuonEnv.GetPointerToSystemMemory((uint32)channel.base);
+  const uint8* const luma = presentationPixels ? presentationPixels : (const uint8*)nuonEnv.GetPointerToSystemMemory((uint32)channel.base);
   const uint32 frameHeight = presentationFrameHeight ? presentationFrameHeight : channel.src_height;
-  const uint8* const chroma = presentationChroma ? (const uint8*)nuonEnv.GetPointerToSystemMemory(presentationChroma) : luma + stride * frameHeight;
+  const uint8* const chroma = presentationPixels ? presentationPixels + PRESENTATION_CHROMA : presentationChroma ? (const uint8*)nuonEnv.GetPointerToSystemMemory(presentationChroma) : luma + stride * frameHeight;
   const bool interlaced = (channel.dmaflags & 1) != 0;
   const uint32 top = presentationShownHeight ? presentationTop : 0;
   const uint32 shown = presentationShownHeight ? presentationShownHeight : h;
@@ -945,6 +946,7 @@ TimingHud::BufferedPicture BufferedGamePicture()
 
 void RenderSoftwareVideo(uint32 *framebuffer)
 {
+  PE_RefreshDisplay();
   const uint32 border = uint32(structMainDisplay.bordcolor);
   const uint32 background = bCanDisplayVideo ? SoftwareRgb((border >> 24) | ((border >> 8) & 0xFF00) | ((border << 8) & 0xFF0000)) : 0;
   std::fill_n(framebuffer, VIDEO_WIDTH * VIDEO_HEIGHT, background);
@@ -1612,6 +1614,7 @@ bool VidShowDisplayChannel(const uint32 mode, const AriesDisplayDma& dma, const 
 
   BeginPresentation();
   presentationColumns = {};
+  presentationPixels = nullptr;
   presentationChroma = presentationFrameHeight = presentationTop = presentationShownHeight = 0;
   const AriesDisplayArea area = AriesWindowArea(window, source.fieldLines, originX, originY, VIDEO_WIDTH, VIDEO_HEIGHT);
   VidChannel channel;
@@ -1630,9 +1633,10 @@ bool VidShowDisplayChannel(const uint32 mode, const AriesDisplayDma& dma, const 
 
 void VidShowPresentationFrame(const uint32 base, const uint32 width, const uint32 height, const bool bInterlaced,
                               const uint32 chroma, const uint32 frameHeight, const uint32 top, const uint32 shownHeight,
-                              const PresentationColumns& columns)
+                              const PresentationColumns& columns, const uint8* const pixels)
 {
   presentationColumns = columns;
+  presentationPixels = pixels;
   presentationChroma = chroma;
   presentationFrameHeight = frameHeight;
   presentationTop = top;

@@ -127,10 +127,13 @@ void VidSetCLUTRange(MPE &mpe);
 // left + shownWidth - 1 show from display column x on (negative: left of the display), step
 // frame columns for each column shown in units of 1/PRESENTATION_STEP_ONE (pan-scan, zoom).
 constexpr uint32 PRESENTATION_STEP_ONE = 0x800;
+// The frame can come in host memory (pixels), its chroma rows from PRESENTATION_CHROMA on. The caller
+// keeps it until the next call.
+constexpr uint32 PRESENTATION_CHROMA = ALLOCATED_TEXTURE_WIDTH * VIDEO_HEIGHT_PAL;
 struct PresentationColumns { uint32 stride, left, shownWidth, step; int32 x; };
 void VidShowPresentationFrame(uint32 base, uint32 width, uint32 height, bool bInterlaced,
                               uint32 chroma = 0, uint32 frameHeight = 0, uint32 top = 0, uint32 shownHeight = 0,
-                              const PresentationColumns& columns = {});
+                              const PresentationColumns& columns = {}, const uint8* pixels = nullptr);
 // The presentation's OSD channel, NUON pixel type pixType (base 0: no OSD). With pixels, the
 // channel shows those instead: width x height 32-bit pixels (pixel type 4) in host memory, which
 // the caller keeps until the next call.

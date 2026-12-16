@@ -322,6 +322,17 @@ uint32 spCurrentField;   // the field the PE set up last: 0 top, 1 bottom
 bool bOsdFetchSetUp;     // the PE has set up an OSD fetch since then
 std::vector<uint32> spPixels[2]; // composed OSD and SP, shown alternately
 uint32 spPixelsShown;
+//The film's frame as the display reads it. The PE asks the DMA controller for one line of the film on
+//each line of the raster ($52), and decodes the next frame into the buffer right behind it. So the
+//frame's rows are copied as their lines are fetched: read at the end of the field, the top of the
+//buffer can already hold the next frame.
+struct FilmFrame
+{
+  uint32 base, chroma, pitch;
+  uint32 rows;               // copied so far, from the top
+  std::vector<uint8> pixels; // luma rows, and the chroma rows from PRESENTATION_CHROMA on
+} filmFrame[2];
+uint32 filmFetched;      // the one being fetched; the other is the last complete one
 bool bDisplayFrameKnown; // the PE image is the one PE_DISPLAY_FRAME belongs to
 bool bDisplayTaken;      // the PE has enabled the main display: it drives the display from then on
 uint64 displayField;     // field of the last display update
@@ -1120,6 +1131,52 @@ void UpdateOsd()
   VidShowPresentationOverlay(bOsd ? base : 0, width, height, pixType);
 }
 
+//Copies the rows up to last that the frame being fetched does not have yet
+void CopyFilmRows(FilmFrame& film, uint32 last)
+{
+  last = (std::min)(last, uint32(VIDEO_HEIGHT_PAL));
+  if(last <= film.rows)
+    return;
+  const auto copy = [&film](const uint32 plane, const uint32 to, const uint32 first, const uint32 end) {
+    const uint32 address = plane + first * film.pitch, bytes = (end - first) * film.pitch;
+    if(address >= MAIN_BUS_BASE && address - MAIN_BUS_BASE <= MAIN_BUS_SIZE - bytes)
+      memcpy(&film.pixels[to + first * film.pitch], nuonEnv.GetPointerToSystemMemory(address), bytes);
+  };
+  copy(film.base, 0, film.rows, last);
+  copy(film.chroma, PRESENTATION_CHROMA, film.rows >> 1, (last + 1) >> 1);
+  film.rows = last;
+}
+
+//A DMA controller command, the long words with bit 30 set: $52 fetches a line, $58 ends the field's
+//list of the channels in its bits 0-3.
+void SetDMACCommand(const uint32 word)
+{
+  constexpr uint32 FILTER_ROWS = 4; //the most rows filtered for a line
+  FilmFrame& film = filmFrame[filmFetched];
+  if((word >> 24) == 0x58 && (word & 1))
+  {
+    //the last line can end short of the frame's last rows
+    if(film.rows)
+      CopyFilmRows(film, film.rows + FILTER_ROWS);
+    filmFetched ^= 1;
+    filmFrame[filmFetched].rows = 0;
+    return;
+  }
+  const uint32 pitch = (dmacMainLine & 0x3FFU) << 4;
+  if((word >> 24) != 0x52 || (vdgCtrl1 & 0x1FU) < VDG_MODE_MPEG_PROGRESSIVE || !pitch || pitch > ALLOCATED_TEXTURE_WIDTH)
+    return;
+  if(!film.rows)
+  {
+    film.base = dmacMainBase << 7;
+    film.chroma = dmacMainBase2 << 7;
+    film.pitch = pitch;
+    film.pixels.resize(PRESENTATION_CHROMA * 3 / 2);
+  }
+  else if(film.base != dmacMainBase << 7 || film.chroma != dmacMainBase2 << 7 || film.pitch != pitch)
+    return;
+  CopyFilmRows(film, (dmacMainRows >> 12) + FILTER_ROWS);
+}
+
 //The film: the MPEG frame the DMA controller fetches, in the VDG's window. The DMA controller gets a
 //list with the frame's row for each line of the field, and the row's fraction of a step changes from
 //line to line, but the planes and the step are those of the whole field. False if there is none.
@@ -1184,10 +1241,12 @@ bool ShowMpegFrame()
       return address >= MAIN_BUS_BASE && address - MAIN_BUS_BASE <= MAIN_BUS_SIZE - bytes;
     };
     const bool bChroma = planeFits(chroma, pixels / 2);
+    const FilmFrame& film = filmFrame[filmFetched ^ 1];
     if(displayHeight <= ALLOCATED_TEXTURE_HEIGHT && planeFits(frame, bChroma ? pixels : pixels + pixels / 2))
     {
       VidShowPresentationFrame(frame, frameWidth, displayHeight, mode >= VDG_MODE_MPEG_INTERLACED, bChroma ? chroma : 0, frameHeight,
-        bLetterbox ? top : 0, bLetterbox ? height : 0, columns);
+        bLetterbox ? top : 0, bLetterbox ? height : 0, columns,
+        (film.rows >= frameHeight && film.base == frame && film.chroma == chroma && film.pitch == stride) ? film.pixels.data() : nullptr);
       return true;
     }
   }
@@ -1375,6 +1434,7 @@ void PE_ResetDisplay()
   }
   spCurrentField = 0;
   bOsdFetchSetUp = false;
+  filmFrame[0].rows = filmFrame[1].rows = 0;
 }
 
 // The registers of the display that a packet to the VDG ($41) or the DMA controller ($47) writes.
@@ -1386,6 +1446,8 @@ void PE_SetDisplayRegisters(const uint32 target, const uint32 packet[4])
     for(uint32 i = 0; i < 4; i++)
       if(!(packet[i] >> 30))
         SetDMACRegister(packet[i]);
+      else
+        SetDMACCommand(packet[i]);
     return;
   }
 
