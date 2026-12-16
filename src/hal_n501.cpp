@@ -443,16 +443,21 @@ const char* HAL_EntryName(const uint32 offset)
   return ((offset & 7) == 0 && (offset >> 3) < HAL_NAMED_ENTRIES) ? entryNames[offset >> 3] : nullptr;
 }
 
+int RemoteKeyForVKey(const int vkey)
+{
+  if(vkey >= VK_NUMPAD_0 && vkey <= VK_NUMPAD_0 + 9)
+    return IR_KEY_DIGIT_0 + (vkey - VK_NUMPAD_0);
+  for(const auto& k : remoteKeys)
+    if(k.vkey == vkey)
+      return k.key;
+  return -1;
+}
+
 bool RemoteKey(const int vkey, const bool bDown)
 {
   if(!PlayerROM_IsPlayerRunning())
     return false;
-  int key = -1;
-  if(vkey >= VK_NUMPAD_0 && vkey <= VK_NUMPAD_0 + 9)
-    key = IR_KEY_DIGIT_0 + (vkey - VK_NUMPAD_0);
-  for(const auto& k : remoteKeys)
-    if(k.vkey == vkey)
-      key = k.key;
+  const int key = RemoteKeyForVKey(vkey);
   if(key < 0)
     return false;
   //a key press sends its code once

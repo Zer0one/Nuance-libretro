@@ -180,8 +180,15 @@ for Setup. On the Interactive Sampler, Display switches a clip to full screen,
 and Setup opens the prompt to leave Enhanced Mode.
 
 
-With the Samsung DVD-N501 firmware, use the number row or numeric keypad to
-enter a title in Movie information and press A to confirm. During DVD playback,
+With the Samsung DVD-N501 firmware, the keyboard works the player's remote in
+both start modes, with the standalone app's keys: the number row or numeric
+keypad for the digits (enter a title in Movie information and press A to
+confirm), Enter ENTER, Backspace RETURN, Space PLAY, Home TITLE MENU, M DISC
+MENU, End STOP, Page Up/Down previous/next chapter, [ and ] fast reverse/forward,
+U SUBTITLE, L AUDIO, G ANGLE, I DISPLAY, Z ZOOM, P SETUP and C CLEAR (see
+[docs/dvd-player.md](docs/dvd-player.md)). Keys that RetroArch also binds keep
+their binding too: with its default keyboard binds Enter is also Start, and
+Space, L and P are hotkeys unless Game Focus is on. During DVD playback,
 press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can
 also use **Quick Menu → Disc Control → Eject Disc / Insert Disc** to operate
 the same tray during DVD playback.

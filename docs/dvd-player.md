@@ -65,7 +65,7 @@ The film contains 25 frames/s and uses a 16:9 picture letterboxed within the pla
 
 The libretro core takes `[PlayerROM]` from the `nuance.cfg` in the system folder's `nuance/`
 subfolder, next to the BIOS files. The controller drives the player there, and the movies' NUON
-programs too; the remote's other keys (DISPLAY, ZOOM, the disc menu and so on) have no button.
+programs too; the keyboard works the remote, with the keys below, in both start modes.
 
 ### Controls
 
@@ -78,7 +78,8 @@ The player takes the NUON controller, so Nuance's controller mapping drives it:
 | START | pause / play |
 | NUON | the player's NUON menu (enhanced disc, applications) |
 
-The keyboard also works the player's IR remote, while the player runs (both window frontends):
+The keyboard also works the player's IR remote, while the player runs (both window frontends and
+the libretro core, where the number row gives the digits too):
 
 | Key | Remote |
 |---|---|
@@ -291,7 +292,10 @@ DISPLAY, 25-28 up, down, left, right, 29 ENTER (A), 30 CLEAR, 31 RETURN (B), 32 
 MENU, 34 DISC MENU, 35 ANGLE, 36 SUBTITLE, 37 AUDIO, 45 ZOOM, 47 NUON, 49 VOLUME.
 
 Nuance's model queues one key number for each key press (`RemoteKey`, called by the window
-frontends) and returns flags 0.
+frontends, and the libretro core) and returns flags 0. In the Full start mode the firmware's own HAL
+reads the remote: the front panel's microcontroller sends it a code for each key through the board's
+serial bus, and the HAL turns it into the key number with a table at `$80777C5C`. The core sends
+the code for each key number, from the inverse of that table (`src/AriesBoard.cpp`).
 
 ## Presentation engine
 
@@ -501,5 +505,5 @@ tables (#123).
 - Bedazzled chapter previews and search in NUON Enhanced mode, and the NUON features of Planet of the Apes.
 - Zooming in during the film: the zoom control shows, but one press of UP does not zoom (a real
   remote repeats a key while it is held; the model sends one key number for each press).
-- A libretro core option for `[PlayerROM]` (nuance.cfg only), and the remote's keys in libretro.
+- A libretro core option for `[PlayerROM]` (nuance.cfg only).
 - Speed: single threaded, the PE runs slower than real time (see #124).

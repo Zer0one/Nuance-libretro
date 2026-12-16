@@ -16,6 +16,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - CD-Audio and Video CD playback with the Samsung firmware, read directly from
   CD CHDs.
 - Samsung front-panel display overlay (Video options).
+- Samsung DVD-N501: the keyboard works the player's remote in both start modes,
+  with the standalone app's keys (Enter, Backspace, Space, Home, M, End, Page
+  Up/Down, [ ], U, L, G, I, Z, P, C and the digits).
 - VLM-2 on screen during CD-Audio playback with the Samsung firmware, in both
   start modes. The fetch registers of the Aries display DMA controller are
   decoded field by field in one place (`src/AriesDisplayDma.h`) for both paths,

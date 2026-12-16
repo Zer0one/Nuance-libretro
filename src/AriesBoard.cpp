@@ -15,6 +15,7 @@
 #include "player_rom.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,7 +27,7 @@ extern bool bRun;
 
 AriesAudioDma playerAudio;
 AriesControllerBus playerControllers;
-static unsigned previousRemoteKeys;
+static std::bitset<PLAYER_REMOTE_KEYS> previousRemoteKeys;
 AriesRasterTimer playerRaster;
 // RetroArch can request open, select and close while emulation is paused.
 // Keep the first transition until MIC2 acknowledges it, then apply the last.
@@ -123,8 +124,35 @@ bool SamsungSetDiskIndex(unsigned index)
     return true;
 }
 
-void PollPlayerRemote(unsigned pressed)
+// The front panel MCU sends the remote's keys to the firmware as codes, which
+// the HAL turns into key numbers with its table at $80777C5C. Its inverse:
+// the code for each key number, 0xff for a key without one. Code 0x0c, the
+// tray key, goes by the tray command.
+static const std::array<uint8, PLAYER_REMOTE_KEYS> panelCodes = [] {
+    std::array<uint8, PLAYER_REMOTE_KEYS> codes;
+    codes.fill(0xff);
+    static constexpr uint8 table[][2] = { // code, key number
+        {0x0a,0x0b},{0x0b,0x0c},{0x0e,0x0f},{0x0f,0x10},{0x11,0x11},{0x12,0x12},
+        {0x13,0x13},{0x14,0x14},{0x16,0x19},{0x17,0x1a},{0x18,0x1b},{0x19,0x1c},
+        {0x1a,0x1d},{0x1b,0x1e},{0x1c,0x1f},{0x1d,0x20},{0x1e,0x21},{0x1f,0x22},
+        {0x20,0x23},{0x21,0x24},{0x22,0x25},{0x23,0x26},{0x25,0x29},{0x26,0x2a},
+        {0x27,0x46},{0x28,0x2c},{0x29,0x2d},{0x2a,0x2e},{0x2b,0x28},{0x30,0x18},
+        {0x31,0x2f},{0x32,0x34},{0x33,0x35},{0x34,0x36},{0x3e,0x47},
+    };
+    for (uint8 digit = 0; digit < 10; ++digit) codes[digit] = digit;
+    for (const auto &entry : table) codes[entry[1]] = entry[0];
+    return codes;
+}();
+
+void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed)
 {
+    if (!nuonEnv.executePlayerFlash) {
+        // Fast: the HAL model queues the key numbers (hal_n501.cpp).
+        for (unsigned key = 0; key < pressed.size(); ++key)
+            if (pressed[key] && !previousRemoteKeys[key]) RemotePress(uint8(key));
+        previousRemoteKeys = pressed;
+        return;
+    }
     if (playerDisk.action) {
         if (++playerDisk.waitFields > 10 * VIDEO_HZ) {
             FirmwareNotice("Samsung DVD-N501: the player did not respond to the tray command.");
@@ -138,15 +166,18 @@ void PollPlayerRemote(unsigned pressed)
             playerDisk.keySent = samsungSally.ReceivePanel(0, 0x0c);
         }
     }
-    // A held number sends one key. Keep a held new press eligible until
-    // the front panel can deliver it through Sally's receive latch.
+    // A held key sends one press. Keep a held new press eligible until the
+    // front panel can deliver it through Sally's receive latch.
     previousRemoteKeys &= pressed;
-    for (unsigned digit = 0; digit < 10; ++digit) {
-        unsigned bit = 1u << digit;
-        if ((pressed & ~previousRemoteKeys & bit) && !(samsungSally.status & 8) && samsungSally.ReceivePanel(0, uint8(digit))) {
-            previousRemoteKeys |= bit;
-            break;
+    for (unsigned key = 0; key < pressed.size(); ++key) {
+        if (!pressed[key] || previousRemoteKeys[key]) continue;
+        if (panelCodes[key] == 0xff) {
+            previousRemoteKeys.set(key);
+            continue;
         }
+        if (!(samsungSally.status & 8) && samsungSally.ReceivePanel(0, panelCodes[key]))
+            previousRemoteKeys.set(key);
+        break;
     }
 }
 
@@ -279,7 +310,7 @@ uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContent
         };
     }
     playerControllers = {};
-    previousRemoteKeys = 0;
+    previousRemoteKeys.reset();
     playerRaster = {};
     samsungSpb.command = {};
     samsungSpb.completed = false;

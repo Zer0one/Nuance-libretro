@@ -703,6 +703,33 @@ static void ApplyVideoOptions()
     ApplyFrameRateLimit();
 }
 
+// The keyboard as the DVD player's remote, with the standalone's keys
+// (RemoteKey in hal_n501.h, Windows virtual key codes); the digits also on
+// the main keyboard.
+static std::bitset<PLAYER_REMOTE_KEYS> RemoteKeysHeld()
+{
+    static const struct { unsigned id; int vkey; } keys[] = {
+        { RETROK_RETURN, 0x0D }, { RETROK_BACKSPACE, 0x08 }, { RETROK_SPACE, 0x20 },
+        { RETROK_HOME, 0x24 }, { RETROK_m, 'M' }, { RETROK_END, 0x23 },
+        { RETROK_PAGEUP, 0x21 }, { RETROK_PAGEDOWN, 0x22 }, { RETROK_LEFTBRACKET, 0xDB },
+        { RETROK_RIGHTBRACKET, 0xDD }, { RETROK_u, 'U' }, { RETROK_l, 'L' }, { RETROK_g, 'G' },
+        { RETROK_i, 'I' }, { RETROK_z, 'Z' }, { RETROK_p, 'P' }, { RETROK_c, 'C' },
+    };
+    constexpr int numpad0 = 0x60; // VK_NUMPAD0
+    std::bitset<PLAYER_REMOTE_KEYS> held;
+    auto press = [&](int vkey) {
+        const int key = RemoteKeyForVKey(vkey);
+        if (key >= 0 && unsigned(key) < held.size()) held.set(key);
+    };
+    for (const auto &k : keys)
+        if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, k.id)) press(k.vkey);
+    for (unsigned digit = 0; digit < 10; ++digit)
+        if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
+            input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_KP0 + digit))
+            press(numpad0 + int(digit));
+    return held;
+}
+
 static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &buttons, bool optionsChanged)
 {
     if (optionsChanged) {
@@ -718,14 +745,9 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
 #else
     DiscBios::SetButtons(buttons[0]);
 #endif
+    if (nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning())
+        PollPlayerRemote(RemoteKeysHeld());
     if (nuonEnv.executePlayerFlash) {
-        unsigned pressed = 0;
-        for (unsigned digit = 0; digit < 10; ++digit) {
-            if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
-                input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_KP0 + digit))
-                pressed |= 1u << digit;
-        }
-        PollPlayerRemote(pressed);
         for (unsigned port = 0; port < buttons.size(); ++port) {
             auto &input = AriesControllerInput(port);
             input = {};

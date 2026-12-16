@@ -53,6 +53,8 @@ void HAL_InstallROMEntries(MPE& mpe);
 // G ANGLE, I DISPLAY, Z ZOOM, P SETUP, C CLEAR. Returns true if the key is one of them and a
 // player firmware is running; the HAL's IR entries hand the remote's key codes to the player.
 bool RemoteKey(int vkey, bool bDown);
+// The remote's key number (0-79) for one of those keyboard keys, -1 for another key
+int RemoteKeyForVKey(int vkey);
 // One press of the remote's key with this key number (0-79); false if no player firmware is running
 bool RemotePress(uint8 key);
 // The remote's keys by name, as scripts give them: 0-9, POWER, OPEN, STOP, PLAY, PREV, NEXT, FF, FR,

@@ -15,6 +15,7 @@
 #include "SamsungFrontPanel.h"
 #include "SamsungSpb.h"
 
+#include <bitset>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -52,9 +53,11 @@ bool SamsungTrayReportedOpen();
 unsigned SamsungDiskIndex();
 bool SamsungSetDiskIndex(unsigned index);
 
-// Once per frame while the player firmware runs: tray command and remote
-// number keys (bit n = digit n held).
-void PollPlayerRemote(unsigned pressedDigits);
+// Once per frame while the player firmware runs, in Fast or Full: the remote's
+// keys held (bit n = key number n, as hal_n501.h numbers them) and, in Full,
+// the tray command.
+constexpr unsigned PLAYER_REMOTE_KEYS = 80;
+void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed);
 AriesControllerBus::Input &AriesControllerInput(unsigned port);
 
 unsigned AriesAudioRate();

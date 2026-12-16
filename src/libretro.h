@@ -19,6 +19,23 @@ extern "C" {
 #define RETRO_DEVICE_KEYBOARD 3
 #define RETROK_0 48
 #define RETROK_KP0 256
+#define RETROK_BACKSPACE 8
+#define RETROK_RETURN 13
+#define RETROK_SPACE 32
+#define RETROK_LEFTBRACKET 91
+#define RETROK_RIGHTBRACKET 93
+#define RETROK_c 99
+#define RETROK_g 103
+#define RETROK_i 105
+#define RETROK_l 108
+#define RETROK_m 109
+#define RETROK_p 112
+#define RETROK_u 117
+#define RETROK_z 122
+#define RETROK_HOME 278
+#define RETROK_END 279
+#define RETROK_PAGEUP 280
+#define RETROK_PAGEDOWN 281
 #define RETRO_DEVICE_LIGHTGUN 4
 #define RETRO_DEVICE_ANALOG   5
 
