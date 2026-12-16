@@ -138,6 +138,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- MPEG field predictions took the vertical half-pel from the wrong bit of the
+  motion command and never interpolated, so interlaced DVDs (Riddick) drifted
+  from the source within a group of pictures.
 - `Nuance.vcxproj`: list `src/AriesBoard.cpp`, `src/DiscDrive.cpp` and
   `src/SamsungFrontDisplay.cpp`, which the HAL model and the PE loader now
   call (not built with Visual Studio here).

@@ -1058,9 +1058,10 @@ Geometry GetGeometry(const uint32 flags, const uint32 base)
 void Predict(const uint32 flags, const uint32 base, const uint32 x, const uint32 y)
 {
   const Geometry g = GetGeometry(flags, base);
-  // field transfers: y counts frame lines, so field line = y / 4
+  // field transfers: y counts frame lines, so field line = y / 4; bit 0 is the half-pel
+  // of the field line (bit 1 is never set)
   const bool field = (flags & 7) >= 2;
-  const uint32 hx = x & 1, hy = field ? ((y >> 1) & 1) : (y & 1);
+  const uint32 hx = x & 1, hy = y & 1;
   const uint32 sx = (x & 0x7FF) >> 1, sy = (y & 0x7FF) >> (field ? 2 : 1);
   const bool average = (flags & (1U << 5)) != 0;
   for(uint32 i = 0; i < g.rows; i++)
