@@ -49,10 +49,10 @@ AriesDisplayDma PE_DisplayChannelDMA(const uint32 channel);
 // The first column and line of the full display. Line 0, the whole display whatever the window, while
 // the raster is not the selected television system's (the player starts with 525 lines).
 void PE_DisplayOrigin(uint32& column, uint32& line);
-// At the end of each field in Full start: the main channel shows the film's MPEG frame, and the
-// overlay channel the subpicture with the OSD over it. False, with nothing changed, if there is none.
+// At the end of each field in Full start: the main channel shows the film's MPEG frame (false, with
+// nothing changed, if there is none), and the overlay channel the OSD, over the subpicture if any.
 bool PE_ShowFilm();
-bool PE_ShowSubpicture();
+void PE_ShowOverlay();
 
 // Called by TriggerScheduledInterrupts while the PE is loaded.
 // System timer 0: the PE programs it for a 90 kHz clock (its system time clock). This raises one

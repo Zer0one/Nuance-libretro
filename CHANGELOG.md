@@ -44,6 +44,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - Samsung DVD-N501: each line of a film is read when the player fetches it, in
   Fast and Full start. Read at the end of the field, a picture could show the next
   frame at the top, with a straight seam.
+- Samsung DVD-N501: Full start draws the player's menus and information panel
+  with the official project's OSD code, as Fast start does, and both place them
+  by their window. Over a PAL film Full did not show the information panel, and
+  Fast stretched it to the whole height.
 - Merged the official project (andkrau/NuanceResurrection) at `95e0e6c`,
   including the Samsung application/PE fast-start path and MPE0 ROM tables.
 - Merged the official project at `2382c4f`: BIOS calls accept pointers into

@@ -99,23 +99,16 @@ struct AriesScanout
   AriesDisplayDma main;
   struct Window {
     uint32 left, right, top, bottom;
-  } mainWindow, overlayWindow;
-  struct Overlay {
-    uint32 base, layout, fetch, pairs, lines, sourceY, firstLine, lineStep;
-    uint32 mode, control, length;
-    bool enabled;
-  } overlay;
+  } mainWindow;
   uint32 originX, originY; // of the full display
   uint32 mode;
   bool videoEnabled, mainEnabled, fieldComplete;
 };
 static AriesScanout scanout = {};
-static bool subPictureShown; // the overlay channel shows the subpicture and the OSD over it
 void ResetAriesScanout()
 {
   PE_ResetDisplay();
   scanout = {};
-  subPictureShown = false;
 }
 
 static void UpdateAriesScanout()
@@ -130,70 +123,23 @@ static void UpdateAriesScanout()
     ShowPresentationMain(false);
 }
 
-static void UpdateAriesOverlay()
-{
-  if (subPictureShown) return;
-  const auto &v = scanout;
-  const auto &o = v.overlay;
-  const auto &w = v.overlayWindow;
-  const auto &main = v.mainWindow;
-  // Mode 9, with pixel doubling off: DMA transfers two indices per unit.
-  const AriesDisplayDma dma = {o.base, 0, o.layout, o.fetch, (o.sourceY << 12) | o.lines, o.pairs, o.firstLine, o.lineStep};
-  const AriesDisplaySource source = DecodeAriesDisplay(o.mode, dma);
-  if (v.videoEnabled && o.enabled && source.kind == AriesDisplaySource::Kind::Unsupported)
-    VidLogUnsupportedDisplay("OSD", o.mode, dma);
-  const uint32 width = source.width;
-  const uint32 height = source.height;
-  // The overlay begins one VDG tick later than main for pixel alignment.
-  const bool aligned = w.left == main.left + 1 && w.right == main.right + 1 &&
-                       w.top == main.top && w.bottom == main.bottom;
-  if (v.videoEnabled && o.enabled && o.mode == 9 && v.fieldComplete &&
-      (w.bottom <= w.top || w.right <= w.left || main.bottom <= main.top || main.right <= main.left))
-    return; // Hold the last completed field through vertical blanking.
-  // A full-screen indexed menu can frame a smaller picture. Its
-  // window and source dimensions are independent of the main window.
-  const bool fullOverlay = w.left == v.originX + 1 && width == VIDEO_WIDTH &&
-                           w.right == w.left + width * 4 && height == VIDEO_HEIGHT;
-  const bool coversMain = aligned && (v.mode == 16 ? width == v.main.columns * 2
-                                                    : width == v.main.columns && o.lines == (v.main.lines & 0xfffu));
-  const bool positioned = coversMain || fullOverlay;
-  if (!v.videoEnabled || !o.enabled || o.mode != 9 || (o.control & 0x100u) ||
-      !width || width > VIDEO_WIDTH || !height || height > VIDEO_HEIGHT ||
-      !positioned || o.length != width * 4 || w.right - w.left != width * 4 ||
-      w.bottom - w.top != o.lines || source.kind != AriesDisplaySource::Kind::Pixmap ||
-      (source.pitch & 7) || source.pitch > 0x7f8 ||
-      source.base < MAIN_BUS_BASE || source.base - MAIN_BUS_BASE > MAIN_BUS_SIZE - source.pitch * height)
-  {
-    ShowPresentationOverlay(false);
-    return;
-  }
-  SetPresentationPixmap(true, ((source.pitch / 8) << 16) | (3u << 4), source.base, width, height);
-}
-
 // The VDG's and the DMA controller's registers are kept in one place (pe_loader.cpp) for both ways
 // of starting the player.
 static void ReadDisplayRegisters()
 {
   auto &v = scanout;
   const auto vdg = PE_VDGRegister;
-  const AriesDisplayDma osd = PE_DisplayChannelDMA(1);
   v.main = PE_DisplayChannelDMA(0);
   PE_DisplayOrigin(v.originX, v.originY);
   v.videoEnabled = (vdg(0) & 16) != 0;
   v.mode = vdg(1) & 31;
   v.mainEnabled = (vdg(1) & 0x80u) != 0;
   v.mainWindow = {vdg(0x0d), vdg(0x0e), vdg(0x13), vdg(0x14)};
-  v.overlayWindow = {vdg(0x0f), vdg(0x10), vdg(0x15), vdg(0x16)};
-  // The firmware packs the source row above the 12-bit line count.
-  // For interlaced scanout rows 0 and 1 address the two fields of
-  // the same woven framebuffer.
-  v.overlay = {osd.base, osd.layout, osd.fetch, osd.columns, osd.lines & 0xfffu, osd.lines >> 12, osd.phase, osd.step,
-               (vdg(1) >> 8) & 31, vdg(0x2b), vdg(0x2c), (vdg(1) & 0x8000u) != 0};
 }
 
 static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
 {
-  bool overlayFetch = false, fieldEnd = false;
+  bool fieldEnd = false;
   PE_SetDisplayRegisters(COMM_ID_MAIN_DMA, words);
   for(uint32 word : words)
   {
@@ -201,7 +147,7 @@ static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
     switch(word >> 24)
     {
       case 0x09: scanout.fieldComplete = false; break;
-      case 0x19: overlayFetch = true; break;
+      case 0x19: break;
       case 0x50: break;
       case 0x52: break; // one line of the film's list
       case 0x58: // bit n: channel n's list ends
@@ -219,11 +165,9 @@ static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
   {
     if (scanout.videoEnabled && scanout.mainEnabled && scanout.mode >= 16 && !PE_ShowFilm())
       VidLogUnsupportedDisplay("main", scanout.mode, scanout.main);
-    const bool wasShown = subPictureShown;
-    subPictureShown = PE_ShowSubpicture();
-    overlayFetch |= wasShown && !subPictureShown; // the OSD alone again
+    PE_ShowOverlay();
+    if (!scanout.videoEnabled) ShowPresentationOverlay(false);
   }
-  if (overlayFetch) UpdateAriesOverlay();
   return true;
 }
 
@@ -254,10 +198,9 @@ static void ApplyVideoControlPacket(const uint32 (&words)[4])
     if (std::none_of(std::begin(words), std::end(words), [&](uint32 word) { return display((word >> 24) & 63); })) return;
   } else if (!(words[0] >> 31) || (words[0] & 0xffffu) == 0x12c || ((words[0] & 0xffffu) >= 0x200 && (words[0] & 0xffffu) < 0x300)) return;
   ReadDisplayRegisters();
-  if (!scanout.videoEnabled || !(PE_VDGRegister(1) & 0x800000u)) subPictureShown = false;
   // The generator temporarily closes its windows during vertical blanking.
-  // Present the last completed field until the next overlay fetch or disable.
-  if (scanout.overlay.fetch) UpdateAriesOverlay();
+  // The last completed field's overlay stays until the next one or a disable of OSD and subpicture.
+  if (!scanout.videoEnabled || !(PE_VDGRegister(1) & 0x808000u)) ShowPresentationOverlay(false);
   UpdateAriesScanout();
 }
 

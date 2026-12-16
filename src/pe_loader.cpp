@@ -1116,7 +1116,8 @@ void UpdateOsd()
   const uint32 height = (vdgOsdVend > vdgOsdVstart) ? ((vdgOsdVend - vdgOsdVstart) << 1) : 0;
   const uint32 base = dmacOsdBase << 7;
   const bool bOsd = (vdgCtrl1 & VDG_CTRL1_OSD_ENABLE) && base && width && height &&
-    (width <= ALLOCATED_TEXTURE_WIDTH) && (height <= ALLOCATED_TEXTURE_HEIGHT);
+    (width <= ALLOCATED_TEXTURE_WIDTH) && (height <= ALLOCATED_TEXTURE_HEIGHT) &&
+    MainBus(base, ((width * height) << 2) >> ((pixType == 1) ? 3 : (pixType == 3) ? 2 : 1));
   if(UpdateSpFields())
   {
     std::vector<uint32>& pixels = spPixels[spPixelsShown ^ 1];
@@ -1124,11 +1125,13 @@ void UpdateOsd()
     if(ComposeSp(bOsd ? base : 0, width, height, pixType, pixels.data()))
     {
       spPixelsShown ^= 1;
-      VidShowPresentationOverlay(0, SP_WIDTH, SP_HEIGHT, 4, pixels.data());
+      VidShowPresentationOverlay(0, SP_WIDTH, SP_HEIGHT, 4, { 0, 0, SP_WIDTH, SP_HEIGHT }, SP_HEIGHT, pixels.data());
       return;
     }
   }
-  VidShowPresentationOverlay(bOsd ? base : 0, width, height, pixType);
+  //its window in the raster: the player's panel has 480 lines of a PAL film's 576
+  const AriesDisplayArea area = AriesWindowArea({ vdgOsdHstart, vdgOsdHend, vdgOsdVstart, vdgOsdVend }, height >> 1, FirstColumn(), VDG_FIRST_LINE, SP_WIDTH, SP_HEIGHT);
+  VidShowPresentationOverlay(bOsd ? base : 0, width, height, pixType, area, SP_HEIGHT);
 }
 
 //Copies the rows up to last that the frame being fetched does not have yet
@@ -1496,16 +1499,12 @@ bool PE_ShowFilm()
   return ShowMpegFrame();
 }
 
-bool PE_ShowSubpicture()
+void PE_ShowOverlay()
 {
   SetApertureByRaster();
   for(uint32 i = 0; i < 2; i++)
     spFieldsSinceSetup[i]++;
-  //with no subpicture the OSD is the caller's
-  if(!UpdateSpFields())
-    return false;
   UpdateOsd();
-  return true;
 }
 
 void PE_RefreshDisplay()

@@ -1654,7 +1654,8 @@ void VidShowPresentationFrame(const uint32 base, const uint32 width, const uint3
   SetPresentationMain(channel);
 }
 
-void VidShowPresentationOverlay(const uint32 base, const uint32 width, const uint32 height, const uint32 pixType, const uint32* const pixels)
+void VidShowPresentationOverlay(const uint32 base, const uint32 width, const uint32 height, const uint32 pixType, const AriesDisplayArea& area,
+                                const uint32 displayLines, const uint32* const pixels)
 {
   presentationOverlayPixels = (const uint8*)pixels;
   const bool bActive = (base != 0) || pixels;
@@ -1662,8 +1663,10 @@ void VidShowPresentationOverlay(const uint32 base, const uint32 width, const uin
   memset(&channel, 0, sizeof(channel));
   channel.dmaflags = (int32)(pixType << 4);
   channel.base = (int32)base;
-  channel.dest_width = structMainDisplay.dispwidth;
-  channel.dest_height = structMainDisplay.dispheight;
+  channel.dest_xoff = area.left;
+  channel.dest_yoff = area.top * structMainDisplay.dispheight / (int32)displayLines;
+  channel.dest_width = (int32)area.width;
+  channel.dest_height = (int32)area.height * structMainDisplay.dispheight / (int32)displayLines;
   channel.src_width = (int32)width;
   channel.src_height = (int32)height;
 
