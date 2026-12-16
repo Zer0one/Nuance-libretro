@@ -256,14 +256,7 @@ void LoadNV()
     return;
   bNVLoaded = true;
   memset(nv, 0xFF, sizeof(nv));
-  // Provisional: Fast start mode begins from the factory settings (plus the selected DVD region
-  // and TV system), not from the player's EEPROM. With the settings of a used player the
-  // firmware's switch to PAL seldom happens here: its once-a-field check of the line count needs
-  // it past 274 and lands at 270-271, as MPE packets pay no memory wait states. Riddick (PAL,
-  // region 2) reached 576 lines in 11 of 20 starts from the factory settings and in about 1 of 2
-  // from a used player's EEPROM. Back to the EEPROM with the MPE speed stage (ROADMAP).
-  constexpr bool bReadPlayerEEPROM = false;
-  bNVReadOnly = bReadPlayerEEPROM && ReadPlayerEEPROM();
+  bNVReadOnly = ReadPlayerEEPROM();
   if(!bNVReadOnly)
   {
     const std::string name = NVFileName();
