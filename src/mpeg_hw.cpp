@@ -1140,3 +1140,63 @@ uint32 MpegHW_MotionCommand(const uint32 flags, const uint32 base, const uint32 
   // after the prediction reads the MCU holds the reconstructed macroblock
   return bRead ? (INT_MDMADONE | INT_MDMAREADY | INT_MCUMBDONE) : (INT_MDMADONE | INT_MDMAREADY);
 }
+
+// ------------------------------------------------------------------------------------------
+// Save states
+
+#include "LibretroStateIO.h"
+
+void MpegHW_TransferState(StateIO& io, const bool apply)
+{
+  BDU b = bdu;
+  MCU m = mcu;
+  bool inUse = mpegBduInUse;
+  uint32 coprFlags = mpegCoprFlags;
+
+  // only the bytes that are still to be consumed
+  if(!io.reading())
+  {
+    b.fifo.erase(b.fifo.begin(), b.fifo.begin() + (b.rd >> 3));
+    b.rd &= 7;
+  }
+  io.blob(b.fifo, 1U << 20);
+  io.fields(b.rd, b.mode, b.mblock, b.cbp, b.ctrl, b.status, b.lastCmd, b.lastBits);
+  io.values(b.dcPred);
+  io.fields(b.searching, b.startFound, b.pendingShift, b.pendingDecode);
+  for(auto& weights : b.iqWeights)
+    io.values(weights);
+  io.values(b.dzz);
+  io.fields(b.commCmd, b.commPackets, b.commIndex);
+  io.values(b.vdmaOffset);
+  io.values(b.vdmaStartOrder);
+  io.scalar(b.vdmaStarts);
+  io.values(b.vdmaRunning);
+  for(MpegMcuSlot& slot : b.mcu)
+  {
+    for(auto& block : slot.block)
+      io.values(block);
+    io.fields(slot.intra, slot.fieldDCT, slot.valid);
+  }
+  io.fields(b.mcuWrite, b.bduBusy, b.dctBusy);
+  for(auto& component : m.pred)
+    for(auto& row : component)
+      io.values(row);
+  for(auto& count : m.predCount)
+    io.values(count);
+  for(auto& component : m.residual)
+    for(auto& row : component)
+      io.values(row);
+  io.fields(m.haveResidual, inUse, coprFlags);
+
+  if(b.rd > 7 || b.rd > b.fifo.size() * 8 || b.mcuWrite > 1 || b.vdmaOffset[0] > 14 || b.vdmaOffset[1] > 14 ||
+     (coprFlags & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)))
+    io.reject();
+  if(apply && io.good())
+  {
+    bdu = b;
+    mcu = m;
+    mpegHwBusy = (b.bduBusy | b.dctBusy) != 0;
+    mpegBduInUse = inUse;
+    mpegCoprFlags = coprFlags;
+  }
+}

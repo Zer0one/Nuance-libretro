@@ -114,9 +114,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   BIOS it now also behaves as the core does: CHD discs are read in place
   instead of being extracted to a temporary ISO; guest files are confined to
   the program's folder and use guest descriptors; disc menus, CD-Audio,
-  Video CD and DVD presentation calls go through the disc BIOS; BDU packets
-  outside the PE go to the BIOS bitstream decoder; MPE registers are cleared
-  on a cold boot; system timer 2 keeps its phase. It still feeds only the
+  Video CD and DVD presentation calls go through the disc BIOS; MPE registers are
+  cleared on a cold boot; system timer 2 keeps its phase. It still feeds only the
   first controller port and does not boot the Samsung firmware.
 - DVD and CD playback, the NUON presentation engine and the Samsung firmware
   run on one clock, the scheduler's 54 MHz cycles: system timers, video fields,
@@ -131,6 +130,15 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - Maximum game frame rate: the core option `nuance_max_fps` is again the
   official one (Configuration File, Unlimited, 30, 24, 20, 15) and applies to
   every game, as `[MaxFrameRate]` does in the standalone app.
+
+- One MPEG decoder, the official project's `src/mpeg_hw.cpp`, for the Samsung
+  DVD-N501 in Fast and Full and for games on the Nuance BIOS. This fork's own
+  bitstream and macroblock model (`src/BduBitstream.cpp`, `src/BduMacroblock.h`,
+  `src/BduVlcTables.h`), which ran in Full and with the Nuance BIOS, is gone.
+  The Pulp Fiction Video CD no longer shows grey bands and mosaic pictures in
+  Full; a few broken blocks remain in both start modes where a CD packet is lost.
+- Save states hold the state of that decoder. Slots saved by earlier builds are
+  refused.
 
 ### Removed
 - The "Tempest 3000: Frame Rate Hack" core option. With the 54 MHz scheduler

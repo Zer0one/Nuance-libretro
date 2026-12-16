@@ -42,4 +42,8 @@ void MpegHW_Tick(const uint32 cycles);
 extern bool mpegBduInUse;
 extern uint32 mpegCoprFlags;
 
+// Save states: write the decoder's state, or read it and, with apply, put it in place
+class StateIO;
+void MpegHW_TransferState(StateIO& io, const bool apply);
+
 #endif

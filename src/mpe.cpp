@@ -4,7 +4,6 @@
 #include <cstdio>
 
 #include "Bios.h"
-#include "BduBitstream.h"
 #include "byteswap.h"
 #include "EmitMisc.h"
 #include "EmitECU.h"
@@ -873,7 +872,6 @@ void MPE::InitMPELocalMemory()
 
 void MPE::Reset()
 {
-  if (mpeIndex == 2) BduReset();
   vdmactla = vdmactlb = vdmaptra = vdmaptrb = 0;
   //Explicitly clear CSTATE bits to zero so that code works in debug mode
   dcachectl &= ~0xF0000000;
@@ -1934,7 +1932,6 @@ bool MPE::FetchDecodeExecute()
 #endif
   if(mpectl & MPECTRL_MPEGO)
   {
-    if (mpeIndex == 2 && UseBiosBitstream()) BduRefreshFlags(*this);
     //StartPerformanceTimer();
 
     //uint32 blockExecuteCount = 100;

@@ -8,7 +8,6 @@
 #include "player_rom.h"
 #include "AriesAudioDma.h"
 #include "AriesDisplayDma.h"
-#include "BduBitstream.h"
 #include "SamsungSpb.h"
 extern SamsungSpb samsungSpb;
 #include "video.h"
@@ -658,10 +657,7 @@ void DoCommBusController(void)
     }
     else if(target == COMM_ID_BDU)
     {
-      if (UseBiosBitstream())
-        BduReceivePacket(nuonEnv.mpe[currentTransmitID].commxmit);
-      else
-        MpegHW_CommBDU(currentTransmitID, nuonEnv.mpe[currentTransmitID].commxmit);
+      MpegHW_CommBDU(currentTransmitID, nuonEnv.mpe[currentTransmitID].commxmit);
     }
     else if(target == COMM_ID_VDG)
     {

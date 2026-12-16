@@ -8,6 +8,7 @@
 #include "LibretroTiming.h"
 #include "video.h"
 #include "miniz.h"
+#include "mpeg_hw.h"
 #include "media.h"
 #include <cmath>
 #include "DiscBios.h"
@@ -17,11 +18,8 @@
 
 extern NuonEnvironment nuonEnv;
 extern std::string g_ISOPrefix;
-void TransferBduState(StateIO &io, bool apply);
 
 namespace {
-constexpr uint8 legacyMagic[8] = {'N','U','O','N','S','T','0','1'};
-constexpr uint8 legacyDvdMagic[8] = {'N','U','O','N','D','V','0','1'};
 constexpr uint8 magic[8] = {'N','U','O','N','S','T','0','2'};
 constexpr uint8 cdMagic[8] = {'N','U','O','N','S','T','0','3'};
 constexpr uint8 fileMagic[8] = {'N','U','O','N','S','T','0','4'};
@@ -39,7 +37,9 @@ constexpr uint8 boardOutputMagic[8] = {'N','U','O','N','S','T','1','4'};
 constexpr uint8 iecStatusMagic[8] = {'N','U','O','N','S','T','1','3'};
 constexpr uint8 cdiInputMagic[8] = {'N','U','O','N','S','T','1','2'};
 constexpr uint8 cdiControlMagic[8] = {'N','U','O','N','S','T','1','1'};
-constexpr size_t headerSize = sizeof(magic) + 3 * sizeof(uint32);
+// Raised when the fields change. Slots of another revision are refused.
+constexpr uint32 slotRevision = 2; // 2: the MPEG decoder of mpeg_hw.cpp
+constexpr size_t headerSize = sizeof(magic) + 4 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
 struct Devices {
@@ -132,7 +132,7 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
     d.input=input;
     StateIO fields(buf.subspan(metadata));
     transfer(fields,d);
-    TransferBduState(fields,false);
+    MpegHW_TransferState(fields,false);
     auto identity = content;
     fields.fields(identity.disc, identity.volume, identity.dvd);
     fields.blob(g_ISOPrefix, 4096);
@@ -198,7 +198,8 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
     if (readingSector) format = cdiReadMagic;
     memcpy(buf.data(),format,sizeof(magic));
     StateIO header(buf.subspan(sizeof(magic),headerSize-sizeof(magic)));
-    header.fields(id,used,checksum);
+    uint32 revision=slotRevision;
+    header.fields(revision,id,used,checksum);
     std::fill(buf.begin()+used,buf.end(),0);
     return true;
 }
@@ -222,30 +223,28 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     bool hasFiles = memcmp(data,fileMagic,sizeof(fileMagic)) == 0;
     bool hasCd = memcmp(data,cdMagic,sizeof(cdMagic)) == 0;
     if (hasCd && content.dvd) return false;
-    const bool legacy = !hasRomCtrl && !hasFiles && !hasCd && memcmp(data,magic,sizeof(magic)) != 0;
-    if (legacy && memcmp(data,content.dvd ? legacyDvdMagic : legacyMagic,sizeof(magic))) return false;
+    if (!hasRomCtrl && !hasFiles && !hasCd && memcmp(data,magic,sizeof(magic))) return false;
     auto buf=std::span(static_cast<const uint8 *>(data),size);
     StateIO header(buf.subspan(sizeof(magic),headerSize-sizeof(magic)));
-    uint32 id=0,used=0,checksum=0;
-    header.fields(id,used,checksum);
+    uint32 revision=0,id=0,used=0,checksum=0;
+    header.fields(revision,id,used,checksum);
+    if (revision!=slotRevision) return false;
     const size_t cpuSize=ProcessorMemoryStateSize(nuonEnv);
     const size_t metadata=headerSize+cpuSize+DEFAULT_EEPROM_SIZE;
-    if (id!=(legacy && content.dvd ? content.dvd : content.boot) || used<=metadata || used>size || used>slotSize ||
+    if (id!=content.boot || used<=metadata || used>size || used>slotSize ||
         mz_crc32(MZ_CRC32_INIT,buf.data()+headerSize,used-headerSize)!=checksum) return false;
     Devices d;
     StateIO fields(buf.subspan(metadata,used-metadata));
     transfer(fields,d);
-    const size_t bdu=metadata+fields.position();
-    TransferBduState(fields,false);
+    const size_t mpeg=metadata+fields.position();
+    MpegHW_TransferState(fields,false);
     std::string prefix = bootPrefix;
-    if (!legacy) {
-        SlotContent saved{};
-        fields.fields(saved.disc, saved.volume, saved.dvd);
-        fields.blob(prefix, 4096);
-        if (!fields.good() || saved.disc != content.disc || saved.volume != content.volume ||
-            saved.dvd != content.dvd || prefix.find('\0') != std::string::npos ||
-            (!content.disc && prefix != bootPrefix)) return false;
-    }
+    SlotContent saved{};
+    fields.fields(saved.disc, saved.volume, saved.dvd);
+    fields.blob(prefix, 4096);
+    if (!fields.good() || saved.disc != content.disc || saved.volume != content.volume ||
+        saved.dvd != content.dvd || prefix.find('\0') != std::string::npos ||
+        (!content.disc && prefix != bootPrefix)) return false;
     AriesBusConfig bus{};
     if (hasCdiSector) {
         fields.fields(bus.cdiSectorId, bus.cdiPostFilter);
@@ -333,7 +332,7 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
         if (!nav) return false;
         presentation = DvdPresentation::PrepareState(fields);
         if (!presentation || !DiscBios::PrepareLaunchedProgram(fields, nav)) return false;
-    } else if (!legacy && fields.remaining()) {
+    } else if (fields.remaining()) {
         presentation = DvdPresentation::PrepareState(fields);
         if (!presentation) return false;
     }
@@ -351,8 +350,8 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     LoadProcessorMemory(nuonEnv,buf.data()+headerSize,cpuSize);
     nuonEnv.flashEEPROM.RestoreState(d.flash,buf.data()+headerSize+cpuSize);
     nuonEnv.nuonMemoryManager.SwapState(d.allocator);
-    StateIO bitstream(buf.subspan(bdu,used-bdu));
-    TransferBduState(bitstream,true);
+    StateIO bitstream(buf.subspan(mpeg,used-mpeg));
+    MpegHW_TransferState(bitstream,true);
 #ifdef NUANCE_DVD_PLAYBACK
     if (nav) DiscBios::InstallNavigation(std::move(nav));
     if (presentation) {

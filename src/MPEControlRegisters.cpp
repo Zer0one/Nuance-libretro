@@ -1,6 +1,5 @@
 #include "basetypes.h"
 #include "byteswap.h"
-#include "BduBitstream.h"
 #include "comm.h"
 #include "dma.h"
 #include "mpe.h"
@@ -15,9 +14,7 @@ extern FILE* commLogFile;
 
 uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48])
 {
-  const uint32 reg = address >> 4;
-  if (reg >= 0x120 && reg <= 0x13f && UseBiosBitstream()) return mpeIndex == 2 ? BduRead(reg) : 0;
-  switch(reg)
+  switch(address >> 4)
   {
     case 0x0:
       //mpectl: bits 0,2,4,6,8,10,12,14 and 23 read as 0
@@ -215,12 +212,7 @@ uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48
 
 void MPE::WriteControlRegister(const uint32 address, const uint32 data)
 {
-  const uint32 reg = address >> 4;
-  if (reg >= 0x120 && reg <= 0x13f && UseBiosBitstream()) {
-    if (mpeIndex == 2) BduWrite(reg, data);
-    return;
-  }
-  switch(reg)
+  switch(address >> 4)
   {
     case 0x0:
     {
@@ -724,13 +716,7 @@ do_mdmacmd: // for batch commands
         case 2:
         {
           //motion predictor DMA for the MPEG motion compensation unit
-          uint32 ints;
-          if (UseBiosBitstream()) {
-            BduMotionDma(dmaflags, baseaddr, intaddr, SwapBytes(dmacmd[3]));
-            ints = INT_MDMADONE | INT_MCUMBDONE;
-          } else {
-            ints = MpegHW_MotionCommand(dmaflags, baseaddr, intaddr, SwapBytes(dmacmd[3]));
-          }
+          const uint32 ints = MpegHW_MotionCommand(dmaflags, baseaddr, intaddr, SwapBytes(dmacmd[3]));
           if((dmaflags & (1U << 30)) && NextBatchDMACommand(*this, 16)) // batch? -> next command
           {
             goto do_mdmacmd;
@@ -797,32 +783,22 @@ do_mdmacmd: // for batch commands
     case 0x110:
       //vdmactla (MPE1 only): bit 24 a_active + bits 19-0 a_count (must be even)
       vdmactla = data & ((1U << 24) | 0xFFFFEU);
-      if(mpeIndex == 1) {
-        if (UseBiosBitstream()) {
-          if (!(vdmactla & 0xFFFFEU)) vdmactla = 0;
-          BduService();
-        } else MpegHW_VldDmaWritten(address);
-      }
+      if(mpeIndex == 1) MpegHW_VldDmaWritten(address);
       return;
     case 0x111:
       //vdmactlb (MPE1 only): bit 24 b_active + bits 19-0 b_count (must be even)
       vdmactlb = data & ((1U << 24) | 0xFFFFEU);
-      if(mpeIndex == 1) {
-        if (UseBiosBitstream()) {
-          if (!(vdmactlb & 0xFFFFEU)) vdmactlb = 0;
-          BduService();
-        } else MpegHW_VldDmaWritten(address);
-      }
+      if(mpeIndex == 1) MpegHW_VldDmaWritten(address);
       return;
     case 0x112:
       //vdmaptra (MPE1 only): bits 22-4 vector address in MPE memory
       vdmaptra = data & 0x007FFFF0U;
-      if(mpeIndex == 1 && !UseBiosBitstream()) MpegHW_VldDmaWritten(address);
+      if(mpeIndex == 1) MpegHW_VldDmaWritten(address);
       return;
     case 0x113:
       //vdmaptrb (MPE1 only): bits 22-4 vector address in MPE memory
       vdmaptrb = data & 0x007FFFF0U;
-      if(mpeIndex == 1 && !UseBiosBitstream()) MpegHW_VldDmaWritten(address);
+      if(mpeIndex == 1) MpegHW_VldDmaWritten(address);
       return;
     default:
       if((address >= 0x1200) && (address < 0x1400))

@@ -507,8 +507,10 @@ interrupt from its own line counter (`PumpVideo`); Full runs the firmware's boot
 model, and `AriesRasterTimer` raises it. Full refuses a DMA controller command it does not know, so
 the firmware waits; Fast ignores it. The player's own pixmaps show at the end of the field in Fast
 (`UpdateDisplay`) and as their registers arrive in Full (`UpdateAriesScanout` in `src/comm.cpp`),
-which stretches them over the display while the raster is not the selected system's. Macroblocks are
-decoded by `src/mpeg_hw.cpp` in Fast and by `src/BduBitstream.cpp` in Full.
+which stretches them over the display while the raster is not the selected system's. Both
+decode with the MPEG hardware of `src/mpeg_hw.cpp`, as games on the Nuance BIOS do. In its motion
+commands for field predictions y counts frame lines: bits 2 and up are the field line, bit 0 its
+half-pel, and bit 1 was never set on the test discs.
 
 ### Audio
 

@@ -13,7 +13,7 @@
 #include "EngineLog.h"
 #include <cstdio>
 #include <cstdlib>
-#include "BduBitstream.h"
+#include "mpeg_hw.h"
 #include "mpe.h"
 #include "NuonMemoryMap.h"
 #include "NuonEnvironment.h"
@@ -1860,9 +1860,12 @@ void DMADo(MPE &mpe)
         if (!(dmaflags & (1u << 30))) mpe.TriggerInterrupt(INT_MDMADONE);
         break;
       case 2:
-        BduMotionDma(dmaflags,baseaddr,intaddr,SwapBytes(cmdptr[3]));
-        if (!(dmaflags & (1u << 30))) mpe.TriggerInterrupt(INT_MDMADONE | INT_MCUMBDONE);
+      {
+        //motion predictor DMA for the MPEG motion compensation unit
+        const uint32 ints = MpegHW_MotionCommand(dmaflags,baseaddr,intaddr,SwapBytes(cmdptr[3]));
+        if (!(dmaflags & (1u << 30))) mpe.TriggerInterrupt(ints);
         break;
+      }
       case 3:
       {
         //bilinear pixel DMA
