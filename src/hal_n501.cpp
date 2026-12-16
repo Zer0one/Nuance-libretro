@@ -365,6 +365,8 @@ constexpr uint32 HAL_FLSENDRAW = 0x300;
 constexpr uint32 HAL_FLUPDATE = 0x308;
 constexpr uint32 HAL_TRAYNUMOFDISC = 0x278;
 constexpr uint32 HAL_TRAYGETSTATUS = 0x280;
+constexpr uint32 HAL_TRAYOPEN = 0x288;
+constexpr uint32 HAL_TRAYCLOSE = 0x290;
 constexpr uint32 HAL_DRIVEDETECTDISKTYPE = 0x338;
 constexpr uint32 HAL_DRIVEGETSTATUS = 0x350;
 constexpr uint32 HAL_DRIVECONTROL = 0x358;
@@ -438,6 +440,7 @@ uint32 frontDisplayTimer;
 constexpr uint32 FIELD_TIMER_TICKS = 16667; // the HAL timer taken as microseconds
 
 // TRAYGETSTATUS: 1 open, 2 closed, 3 opening, 4 closing
+constexpr int32 TRAY_OPEN = 1;
 constexpr int32 TRAY_CLOSED = 2;
 constexpr int32 DISC_NONE = -2;
 constexpr int32 DISC_DVD = 0;
@@ -447,6 +450,8 @@ constexpr int32 DISC_DVD_DUAL_LAYER = 1;
 int32 HAL_DetectedDiscType()
 {
   if(PlayerROM_Disc().empty()) return DISC_NONE;
+  //the shared drive's tray, open or closed on no disc
+  if(discDrive.halModel && (discDrive.trayOpen || (!discDrive.disc && !discDrive.cd))) return DISC_NONE;
   if (auto cd = PlayerROM_Cd()) return cd->IsVideo() ? 3 : 2;
   return PlayerROM_DualLayer() ? DISC_DVD_DUAL_LAYER : DISC_DVD;
 }
@@ -827,7 +832,13 @@ bool HAL_Call(MPE& mpe, const uint32 offset)
       result = 1;
       break;
     case HAL_TRAYGETSTATUS:
-      result = TRAY_CLOSED;
+      result = discDrive.trayOpen ? TRAY_OPEN : TRAY_CLOSED;
+      break;
+    case HAL_TRAYOPEN:
+      SetPlayerTray(true);
+      break;
+    case HAL_TRAYCLOSE:
+      SetPlayerTray(false);
       break;
     case HAL_DRIVEDETECTDISKTYPE:
     case HAL_DRIVEGETSTATUS:

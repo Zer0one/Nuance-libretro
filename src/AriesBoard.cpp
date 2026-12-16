@@ -144,15 +144,17 @@ static const std::array<uint8, PLAYER_REMOTE_KEYS> panelCodes = [] {
     return codes;
 }();
 
+// The OPEN/CLOSE key: the HAL turns the panel's code 0x0c into key number 14 with the tray
+// closed and 13 with it open ($8076AE92, after TRAYGETSTATUS).
+static uint8 TrayKey()
+{
+    return discDrive.trayOpen ? 13 : 14;
+}
+
 void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed)
 {
-    if (!nuonEnv.executePlayerFlash) {
-        // Fast: the HAL model queues the key numbers (hal_n501.cpp).
-        for (unsigned key = 0; key < pressed.size(); ++key)
-            if (pressed[key] && !previousRemoteKeys[key]) RemotePress(uint8(key));
-        previousRemoteKeys = pressed;
-        return;
-    }
+    // A tray request from the frontend goes to the player as its OPEN/CLOSE key, and waits for the
+    // tray command: MIC2 command 07 or 08 in Full, TRAYOPEN or TRAYCLOSE to the HAL model in Fast.
     if (playerDisk.action) {
         if (++playerDisk.waitFields > 10 * VIDEO_HZ) {
             FirmwareNotice("Samsung DVD-N501: the player did not respond to the tray command.");
@@ -161,10 +163,20 @@ void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed)
             playerDisk.action.reset();
             playerDisk.keySent = false;
             playerDisk.waitFields = 0;
+        } else if (!playerDisk.keySent && !nuonEnv.executePlayerFlash) {
+            RemotePress(TrayKey());
+            playerDisk.keySent = true;
         } else if (!playerDisk.keySent && !(samsungSally.status & 8)) {
             // NIC11 maps panel code 0x0c to its state-dependent tray event.
             playerDisk.keySent = samsungSally.ReceivePanel(0, 0x0c);
         }
+    }
+    if (!nuonEnv.executePlayerFlash) {
+        // Fast: the HAL model queues the key numbers (hal_n501.cpp).
+        for (unsigned key = 0; key < pressed.size(); ++key)
+            if (pressed[key] && !previousRemoteKeys[key]) RemotePress(uint8(key));
+        previousRemoteKeys = pressed;
+        return;
     }
     // A held key sends one press. Keep a held new press eligible until the
     // front panel can deliver it through Sally's receive latch.
@@ -186,7 +198,7 @@ AriesControllerBus::Input &AriesControllerInput(unsigned port)
     return playerControllers.inputs[port];
 }
 
-static void SetPlayerTray(bool open)
+void SetPlayerTray(bool open)
 {
     if (playerDisk.action == open) {
         playerDisk.action.reset();
@@ -200,7 +212,7 @@ static void SetPlayerTray(bool open)
         discDrive.cd = playerDisk.index == 0 ? playerDisk.cd : nullptr;
     }
     discDrive.SetTray(open, MachineCycle());
-    EngineLogf("libretro: N501 MIC2 command %02x, DVD tray %s\n", open ? 7 : 8, open ? "open" : "closed");
+    EngineLogf("libretro: N501 tray command, DVD tray %s\n", open ? "open" : "closed");
 }
 
 bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint32 &value, bool scalar)
@@ -344,6 +356,13 @@ void FinishSamsungBoardReset(bool chipReset, uint32 debugConfig)
     cpu.Go();
     bRun = true;
     EngineLogf("libretro: N501 reset: MPE0 PC=%08x, 128-byte NIC11 bootstrap\n", cpu.pcexec);
+}
+
+void SamsungDriveMediaLoaded()
+{
+    playerDisk = {};
+    playerDisk.image = discDrive.disc;
+    playerDisk.cd = discDrive.cd;
 }
 
 void ClearSamsungMedia()

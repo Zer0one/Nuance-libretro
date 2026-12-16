@@ -24,6 +24,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   the core registers a keyboard callback, so RetroArch's Auto Game Focus set to
   Detect turns Game Focus on for the player and leaves it off for games on the
   Nuance BIOS.
+- Samsung DVD-N501: the tray works in Fast as in Full. The HAL model answers
+  TRAYOPEN, TRAYCLOSE and TRAYGETSTATUS with the shared drive's tray, so
+  NUON + L + R and RetroArch's Disc Control open and close it in both start
+  modes, and the front panel shows OPEN.
 - VLM-2 on screen during CD-Audio playback with the Samsung firmware, in both
   start modes. The fetch registers of the Aries display DMA controller are
   decoded field by field in one place (`src/AriesDisplayDma.h`) for both paths,

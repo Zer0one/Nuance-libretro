@@ -1493,6 +1493,8 @@ static bool LoadContent(std::string path, bool restarting)
     samsungFastSelectedAtLoad = fastStart;
     // With the Samsung firmware the keyboard is the player's remote
     if (SamsungBiosSelected()) RequestKeyboard();
+    // Fast: the HAL model works the shared drive's tray (Full registers it at the board reset)
+    if (fastStart && !path.empty()) environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
     n501Settings = SelectedPlayerSettings();
     n501PalRaster = n501Settings.pal;
     nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();

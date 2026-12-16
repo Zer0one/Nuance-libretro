@@ -233,9 +233,10 @@ Modelled:
 |---|---|
 | `SIGETSETTING`, `SISETSETTING`, `SIGETSETTINGLENGTH`, `SILOADSETTINGS`, `SISTORESETTINGS`, `SILOADDEFAULTSETTINGS`, `SIGETSTATUS` | settings image and EEPROM (below) |
 | `NVREAD`, `NVWRITE`, `NVGETSIZE`, `NVGETSTATUS` | 256 byte EEPROM in `<rom>.nv` |
-| `TRAYGETSTATUS` | 2, closed (1 open, 3 opening, 4 closing) |
+| `TRAYGETSTATUS` | 1 open or 2 closed, the shared drive's tray (3 opening and 4 closing are not used) |
+| `TRAYOPEN`, `TRAYCLOSE` | open and close the shared drive's tray, as MIC2 commands 07 and 08 do in Full; closing loads the disc selected in Disc Control |
 | `TRAYNUMOFDISC` | 1 |
-| `DRIVEGETDETECTEDDISKTYPE` | 0 for DVD, 1 for dual-layer DVD, 2 for CD-DA, 3 for Video CD, -2 for an empty tray |
+| `DRIVEGETDETECTEDDISKTYPE` | 0 for DVD, 1 for dual-layer DVD, 2 for CD-DA, 3 for Video CD, -2 for an open or empty tray |
 | `DRIVEDETECTDISKTYPE`, `DRIVEGETSTATUS` | done, ready (0; >0 is busy) |
 | `DRIVECONTROL` | CD commands 3–5 rewind the TOC, read its next entry and report the current Q position. DVDs return `$FF` for command 4 |
 | `DRIVESEEKPHYSICAL` | the HAL's own CDI writes, then the shared drive seeks (below) |

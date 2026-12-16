@@ -196,10 +196,10 @@ without one, bind another key in **Settings → Input → Hotkeys**). Without Ga
 Focus, RetroArch's default binds also use Enter (Start), Z (B), Space and L
 (fast-forward), P (pause), M (next shader) and U (cheats).
 **Samsung DVD-N501 Front Display** shows the player's front panel in both start
-modes. During DVD playback,
+modes. During DVD or CD playback, in both start modes,
 press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can
 also use **Quick Menu → Disc Control → Eject Disc / Insert Disc** to operate
-the same tray during DVD playback.
+the same tray: the core presses the player's OPEN/CLOSE key.
 
 ### Standalone app (macOS)
 

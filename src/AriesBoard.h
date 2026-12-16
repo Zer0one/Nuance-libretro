@@ -48,6 +48,11 @@ void ClearSamsungMedia();
 
 // Disc tray and medium, for the host's disc control.
 bool SamsungPlayerHasMedia();
+// The player's tray command: MIC2 command 07 or 08 in Full, TRAYOPEN or TRAYCLOSE in Fast. Closing
+// loads the selected disc into the drive.
+void SetPlayerTray(bool open);
+// Fast: the HAL model has loaded the disc into the drive (PE_SetDiscImage).
+void SamsungDriveMediaLoaded();
 bool SamsungTraySetEjectState(bool open);
 bool SamsungTrayReportedOpen();
 unsigned SamsungDiskIndex();

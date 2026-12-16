@@ -9,6 +9,7 @@
 #include <vector>
 #include "pe_loader.h"
 #include "archive.h"
+#include "AriesBoard.h"
 #include "DiscDrive.h"
 #include "DvdPhysicalFrame.h"
 #include "AriesDisplayDma.h"
@@ -1696,6 +1697,7 @@ void PE_SetDiscImage(const std::string& file)
   if(!discDrive.cd)
     discDrive.disc = disc;
   discDrive.halModel = discDrive.disc || discDrive.cd;
+  SamsungDriveMediaLoaded();
 }
 
 void PE_SetDiscFile(const std::string& file)
