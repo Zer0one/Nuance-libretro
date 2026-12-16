@@ -394,20 +394,34 @@ from `$4018C200`). In every field the PE writes, at the subpicture's first line:
 
 | Register | Meaning |
 |---|---|
-| VDG 4 bit 18 | subpicture on (written at the start of every field) |
+| VDG 1 bit 23 | subpicture on (VDG 4 bit 18 is also set in films without one) |
 | VDG `$2F`, `$30` | first x, and the last x's start + 1, in quarter pixels like the main channel's (`$0D`) |
 | VDG `$31`, `$32` | first line of the field, line after the last |
-| VDG `$36` | colours of pixel values 3, 2, 1, 0 (4 bits each), CLUT entries `$F0`-`$FF` |
+| VDG `$36` | colours of pixel values 3, 2, 1, 0 (4 bits each), in the CLUT bank of `$2E` |
+| VDG `$2E` bits 0-3 | CLUT bank, 16 entries each: always `$F` |
 | VDG `$37` | their contrasts, 0 transparent to 15 opaque |
 | DMA channel 2 register 0, register `$B` bits 14-17, VDG `$2E` bits 4-7 | address of the field's first line of data: bits 8-31, 4-7, 0-3 |
-| VDG `$34`, `$35`, `$33` | highlight band: first line, line after the last, long words of highlight data (2 per entry); `$107` with no band |
+| VDG `$34`, `$35`, `$33` | highlight band: first line, line after the last, number of highlight entries; `$107` with no band |
 | DMA channel 3 register 0, register `$B` bits 14-17, VDG `$2E` bits 9-12 | address of the highlight entries |
 
 The program chain's 16 colours go to CLUT entries `$F0`-`$FF`. A highlight entry (16 bits each:
-first x, colours, contrasts as in VDG `$36` and `$37`, x after the last) gives a selected or
-activated button its colours inside the band; the PE keeps it in the last 16 bytes of an SP track buffer and sends the band's
-registers at the band's first line. Nuance keeps the registers of each field as they arrive, and
-draws a field's subpicture once the PE starts the next field of the same parity.
+first x, colours, contrasts as in VDG `$36` and `$37`) changes the colours from that x on, inside
+the band. A selected or activated button has two entries: its own, and one at the x after its last
+that returns to the subpicture's colours. The PE keeps them in the last 16 bytes of an SP track
+buffer and sends the band's registers at the band's first line. Nuance keeps the registers of each
+field as they arrive, and draws a field's subpicture once the PE starts the next field of the same
+parity. The first row of the OSD fetch (DMA channel 1 register `$A` bits 12-23), which the PE sets
+up just before, tells which field it is. While the player opens its panel it sets up no OSD fetch
+for about 10 fields; the fields still alternate.
+
+The first column of the full display depends on the raster: `$21F` with lines of 3432 clocks (NTSC),
+`$237` with 3456 (PAL), from VDG `$0A`.
+
+Fast and Full start send the same packets, as the same PE builds them. Both keep the registers in
+one place (`PE_SetDisplayRegisters` in `src/pe_loader.cpp`) and draw the subpicture with the same
+code, into the overlay channel with the OSD above it. A translucent OSD pixel, such as those of
+the player's information panel, shows the subpicture as it shows the film. That is how Nuance mixes
+them: the registers seen so far do not tell how the chip does.
 
 ### Audio
 
@@ -419,7 +433,10 @@ tables (#123).
 
 - The remote's keys repeat on a real remote while held; Nuance sends one key number for each press.
 - Subpicture details not seen on the test discs: wide-screen (letterbox, pan-scan) subpictures,
-  more than one highlight band, a highlight starting below the subpicture's first line.
+  more than one highlight band, a highlight starting below the subpicture's first line, scaled
+  subpictures (DMA channel 2 registers `$C` and `$D`).
+- VDG `$2E` bit 14: always clear on the test discs, and its meaning is unknown. Earlier versions
+  took the opacity from the CLUT entries when it was set, with no evidence for it.
 - Physical CSS drive authentication and the N501 CDI key-bank exchange.
 - MP3 discs, SVCD and direct optical-drive input.
 - Bedazzled chapter previews and search in NUON Enhanced mode, and the NUON features of Planet of the Apes.

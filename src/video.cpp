@@ -823,7 +823,8 @@ void DrawSoftwareChannel(uint32 *framebuffer, const VidChannel &channel)
 {
   const unsigned type = (uint32(channel.dmaflags) >> 4) & 0xF;
   const uint32 base = uint32(channel.base);
-  if ((overlay && type == 0) || type > 6 || base < MAIN_BUS_BASE || base >= SYSTEM_BUS_BASE ||
+  const uint32 *const hostPixels = overlay ? reinterpret_cast<const uint32 *>(presentationOverlayPixels) : nullptr;
+  if ((overlay && type == 0) || type > 6 || (!hostPixels && (base < MAIN_BUS_BASE || base >= SYSTEM_BUS_BASE)) ||
       channel.src_width <= 0 || channel.src_height <= 0 ||
       channel.dest_width <= 0 || channel.dest_height <= 0)
     return;
@@ -850,7 +851,8 @@ void DrawSoftwareChannel(uint32 *framebuffer, const VidChannel &channel)
     uint32 *out = framebuffer + y * VIDEO_WIDTH;
     for (int x = left; x < right; ++x)
     {
-      const uint32 pixel = type == 0 ? MpegVideoPixel(channel, columns[x], sourceY)
+      const uint32 pixel = hostPixels ? hostPixels[row + columns[x]]
+                                     : type == 0 ? MpegVideoPixel(channel, columns[x], sourceY)
                                      : SoftwarePixel(type, base, row + columns[x], channel.alpha);
       if constexpr (overlay)
       {
@@ -897,17 +899,10 @@ static void ComposeAriesBackground(uint32 *frame)
   std::fill_n(frame, VIDEO_WIDTH * VIDEO_HEIGHT, SwapBytes(uint32(structMainDisplay.bordcolor)));
   if (bMainChannelActive)
     DrawSoftwareChannel<false, true>(frame, structMainChannel);
-  if (AriesSubPictureVisible()) PaintAriesSubPicture(frame);
 }
 
 void RenderSoftwareVideo(uint32 *framebuffer)
 {
-  if (bCanDisplayVideo && AriesSubPictureVisible()) {
-    ComposeAriesBackground(framebuffer);
-    for (unsigned i = 0; i < VIDEO_WIDTH * VIDEO_HEIGHT; ++i) framebuffer[i] = SoftwareRgb(framebuffer[i]);
-    if (bOverlayChannelActive) DrawSoftwareChannel<true>(framebuffer, structOverlayChannel);
-    return;
-  }
   const uint32 border = uint32(structMainDisplay.bordcolor);
   const uint32 background = bCanDisplayVideo ? SoftwareRgb((border >> 24) | ((border >> 8) & 0xFF00) | ((border << 8) & 0xFF0000)) : 0;
   std::fill_n(framebuffer, VIDEO_WIDTH * VIDEO_HEIGHT, background);
@@ -1456,8 +1451,7 @@ static void RenderComposedVideo(int width, int height, const uint8 *pixels, bool
 
 void RenderVideo(int width, int height)
 {
-  if (bCanDisplayVideo && (AriesSubPictureVisible() ||
-      (nuonEnv.executePlayerFlash && bMainChannelActive && playerChromaBase))) {
+  if (bCanDisplayVideo && nuonEnv.executePlayerFlash && bMainChannelActive && playerChromaBase) {
     ComposeAriesBackground(mainChannelBuffer);
     RenderComposedVideo(width, height, reinterpret_cast<const uint8 *>(mainChannelBuffer), true);
     return;
@@ -2430,7 +2424,7 @@ void SetPresentationPalette(const void *colors, uint32 count)
 
 void ShowPresentationOverlay(bool visible)
 {
-  bOverlayChannelActive = visible && structOverlayChannel.base;
+  bOverlayChannelActive = visible && (structOverlayChannel.base || presentationOverlayPixels);
   channelState = (bMainChannelActive ? CHANNELSTATE_MAIN_ACTIVE : 0) |
                  (bOverlayChannelActive ? CHANNELSTATE_OVERLAY_ACTIVE : 0);
   UpdateBufferLengths();
@@ -2446,7 +2440,8 @@ void ShowPresentationMain(bool visible)
 void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height, uint32 chromaBase,
                            int left, int top, uint32 destWidth, uint32 destHeight)
 {
-  if (!overlay) playerChromaBase = chromaBase;
+  if (overlay) presentationOverlayPixels = nullptr;
+  else playerChromaBase = chromaBase;
   if (!bCanDisplayVideo)
     structMainDisplay.bordcolor = 0x10808000; // studio-range YCrCb black
   VidChannel &channel = overlay ? structOverlayChannel : structMainChannel;

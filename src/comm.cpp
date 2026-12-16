@@ -8,7 +8,6 @@
 #include "player_rom.h"
 #include "AriesAudioDma.h"
 #include "AriesDisplayDma.h"
-#include "AriesSubPicture.h"
 #include "BduBitstream.h"
 #include "SamsungSpb.h"
 extern SamsungSpb samsungSpb;
@@ -100,12 +99,7 @@ struct AriesScanout
   uint32 base, chromaBase, width, fieldLines, sourceY, firstLine, lineStep, layout, fetch;
   struct Window {
     uint32 left, right, top, bottom;
-  } mainWindow, overlayWindow, subWindow;
-  struct Stream {
-    uint32 base, x, y, layout, phase, step;
-  } subData, subCommands;
-  uint32 subControl, subCount, subFirst, subEnd, subColor, subContrast;
-  bool subEnabled;
+  } mainWindow, overlayWindow;
   struct Overlay {
     uint32 base, layout, fetch, pairs, lines, sourceY, firstLine, lineStep;
     uint32 mode, control, length;
@@ -116,66 +110,12 @@ struct AriesScanout
   bool videoEnabled, mainEnabled, fieldComplete;
 };
 static AriesScanout scanout = {};
-using SubField = AriesSubField<VIDEO_WIDTH, VIDEO_HEIGHT_PAL / 2>;
-static SubField subStorage[3]{};
-static SubField *subFields[] = {&subStorage[0], &subStorage[1]};
-static SubField *subStaging = &subStorage[2];
+static bool subPictureShown; // the overlay channel shows the subpicture and the OSD over it
 void ResetAriesScanout()
 {
   PE_ResetDisplay();
   scanout = {};
-  for (auto *field : subFields) field->height = 0;
-}
-
-bool AriesSubPictureVisible()
-{
-  return nuonEnv.executePlayerFlash && scanout.videoEnabled && scanout.subEnabled &&
-         (subFields[0]->height || subFields[1]->height);
-}
-
-void PaintAriesSubPicture(uint32 *frame)
-{
-  for (unsigned parity = 0; parity < 2; ++parity)
-    subFields[parity]->Paint(frame, parity, vdgCLUT, VIDEO_HEIGHT);
-}
-
-static bool FetchSubPicture(const AriesScanout &v, bool commands)
-{
-  const auto &stream = commands ? v.subCommands : v.subData;
-  const auto &w = v.subWindow;
-  if (stream.layout != 0xf0040 || v.overlay.sourceY > 1) return false;
-  // The preceding indexed-overlay fetch in the NIC11 list identifies the
-  // physical field even when both sub-picture windows have the same coordinates.
-  auto &current = subFields[v.overlay.sourceY];
-  if (w.right <= w.left || w.bottom <= w.top) return true;
-  const uint32 skip = (v.subControl >> (commands ? 9 : 4)) & 31;
-  const uint32 rows = commands ? 1 : stream.y & 0xfff;
-  if (!commands && (stream.phase || stream.step != 0x4000 || stream.y >> 12)) return false;
-  const uint64 offset = uint64(stream.base) + (stream.x >> 12) * 4u;
-  if (offset < MAIN_BUS_BASE || offset >= uint64(MAIN_BUS_BASE) + MAIN_BUS_SIZE) return false;
-  uint64 length = uint64(stream.x & 0xfff) * 4 * rows;
-  length = std::min(length, uint64(MAIN_BUS_BASE) + MAIN_BUS_SIZE - offset);
-  if (skip > length) return false;
-  const uint8 *src = nuonEnv.mainBusDRAM + (offset - MAIN_BUS_BASE) + skip;
-  if (commands)
-    return current->SetChanges(src, size_t(length - skip), v.subCount,
-                            int(v.subFirst) - int(w.top), int(v.subEnd) - int(w.top));
-  const int width = int(w.right - w.left + 3) / 4;
-  // A truncated fetch must leave the last completely decoded field intact.
-  auto &field = *subStaging;
-  const unsigned end = AriesSubPictureEndLine(w.bottom, v.originY, VIDEO_HEIGHT);
-  if (end <= w.top) {
-    current->height = 0;
-    return true;
-  }
-  if (!field.Decode(src, size_t(length - skip), width, int(end - w.top))) return false;
-  field.left = (int(w.left) - int(v.originX)) / 4;
-  field.top = int(w.top) - int(v.originY);
-  field.bank = (v.subControl & 15) << 4;
-  field.useAlpha = (v.subControl & 0x4000) != 0;
-  field.normal = {uint16_t(v.subColor), uint16_t(v.subContrast)};
-  std::swap(subStaging, current);
-  return true;
+  subPictureShown = false;
 }
 
 static AriesDisplayDma MainDisplayDma(const AriesScanout &v)
@@ -233,6 +173,7 @@ static bool PresentAriesMpegLine(const AriesScanout &v)
 
 static void UpdateAriesOverlay()
 {
+  if (subPictureShown) return;
   const auto &v = scanout;
   const auto &o = v.overlay;
   const auto &w = v.overlayWindow;
@@ -277,20 +218,11 @@ static void ReadDisplayRegisters()
   auto &v = scanout;
   const auto vdg = PE_VDGRegister;
   const AriesDisplayDma main = PE_DisplayChannelDMA(0), osd = PE_DisplayChannelDMA(1);
-  const AriesDisplayDma sub = PE_DisplayChannelDMA(2), commands = PE_DisplayChannelDMA(3);
   v.videoEnabled = (vdg(0) & 16) != 0;
   v.mode = vdg(1) & 31;
   v.mainEnabled = (vdg(1) & 0x80u) != 0;
-  v.subEnabled = (vdg(1) & (1u << 23)) != 0;
   v.mainWindow = {vdg(0x0d), vdg(0x0e), vdg(0x13), vdg(0x14)};
   v.overlayWindow = {vdg(0x0f), vdg(0x10), vdg(0x15), vdg(0x16)};
-  v.subWindow = {vdg(0x2f), vdg(0x30), vdg(0x31), vdg(0x32)};
-  v.subControl = vdg(0x2e);
-  v.subCount = vdg(0x33) & 15;
-  v.subFirst = vdg(0x34);
-  v.subEnd = vdg(0x35);
-  v.subColor = vdg(0x36);
-  v.subContrast = vdg(0x37);
   v.base = main.base;
   v.chromaBase = main.chroma;
   v.layout = main.layout;
@@ -305,15 +237,12 @@ static void ReadDisplayRegisters()
   v.lineStep = main.step;
   v.overlay = {osd.base, osd.layout, osd.fetch, osd.columns, osd.lines & 0xfffu, osd.lines >> 12, osd.phase, osd.step,
                (vdg(1) >> 8) & 31, vdg(0x2b), vdg(0x2c), (vdg(1) & 0x8000u) != 0};
-  v.subData = {sub.base, sub.columns, sub.lines, sub.layout, sub.phase, sub.step};
-  v.subCommands = {commands.base, commands.columns, commands.lines, commands.layout, commands.phase, commands.step};
 }
 
 static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
 {
   bool mpegLine = false;
-  bool overlayFetch = false;
-  bool subDataFetch = false, subControlFetch = false;
+  bool overlayFetch = false, fieldEnd = false;
   PE_SetDisplayRegisters(COMM_ID_MAIN_DMA, words);
   for(uint32 word : words)
   {
@@ -322,11 +251,12 @@ static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
     {
       case 0x09: scanout.fieldComplete = false; break;
       case 0x19: overlayFetch = true; break;
-      case 0x29: subDataFetch = true; break;
-      case 0x39: subControlFetch = true; break;
       case 0x50: break;
       case 0x52: mpegLine = true; break;
-      case 0x58: scanout.fieldComplete |= (data & 1) != 0; break; // bit n: channel n's list ends
+      case 0x58: // bit n: channel n's list ends
+        if(!(data & 1)) break;
+        scanout.fieldComplete = fieldEnd = true;
+        break;
       default:
         if(word >> 30) return false;
         break;
@@ -345,10 +275,13 @@ static bool ApplyDisplayDmaPacket(const uint32 (&words)[4])
     EngineLog(text);
     return false;
   }
-  if (subDataFetch && subControlFetch) return false;
-  if (subDataFetch && !FetchSubPicture(next, false)) return false;
-  if (subControlFetch && !FetchSubPicture(next, true)) return false;
   UpdateAriesScanout();
+  if (fieldEnd)
+  {
+    const bool wasShown = subPictureShown;
+    subPictureShown = PE_ShowSubpicture(scanout.originY);
+    overlayFetch |= wasShown && !subPictureShown; // the OSD alone again
+  }
   if (overlayFetch) UpdateAriesOverlay();
   return true;
 }
@@ -380,6 +313,7 @@ static void ApplyVideoControlPacket(const uint32 (&words)[4])
     if (std::none_of(std::begin(words), std::end(words), [&](uint32 word) { return display((word >> 24) & 63); })) return;
   } else if (!(words[0] >> 31) || (words[0] & 0xffffu) == 0x12c || ((words[0] & 0xffffu) >= 0x200 && (words[0] & 0xffffu) < 0x300)) return;
   ReadDisplayRegisters();
+  if (!scanout.videoEnabled || !(PE_VDGRegister(1) & 0x800000u)) subPictureShown = false;
   const auto &main = scanout.mainWindow;
   // The generator temporarily closes its windows during vertical blanking.
   // Present the last completed field until the next overlay fetch or disable.

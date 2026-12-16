@@ -28,8 +28,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   merged from the former `macos-standalone` branch.
 
 ### Changed
-- Samsung DVD-N501: Fast and Full start keep the display registers in one place,
-  based on the official project's store (`src/pe_loader.cpp`).
+- Samsung DVD-N501: Fast and Full start keep the display registers in one place
+  and draw DVD subpictures and menu highlights with the same code, based on the
+  official project's (`src/pe_loader.cpp`). The second subpicture decoder
+  (`src/AriesSubPicture.h`) is gone. A highlight is a list of colour changes,
+  the subpicture switch is VDG register 1 bit 23, and the first column follows
+  the PAL or NTSC raster. Subtitles no longer shift by a line while the player's
+  information panel opens.
 - Merged the official project (andkrau/NuanceResurrection) at `95e0e6c`,
   including the Samsung application/PE fast-start path and MPE0 ROM tables.
 - Merged the official project at `2382c4f`: BIOS calls accept pointers into

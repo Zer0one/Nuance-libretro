@@ -149,8 +149,6 @@ void InitializeColorSpaceTables();
 void RenderVideo(int width, int height);
 // When set, RenderVideo keeps the picture at 4:3, centred, with black bars in a window or screen of any other shape
 extern bool bVideoKeep4x3;
-bool AriesSubPictureVisible();
-void PaintAriesSubPicture(uint32 *frame);
 void RenderSoftwareVideo(uint32 *framebuffer);
 #ifdef NUANCE_DVD_PLAYBACK
 void RenderDvdVideo(int width, int height, const uint8 *pixels, bool playerOSD);

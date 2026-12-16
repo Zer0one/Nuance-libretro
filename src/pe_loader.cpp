@@ -11,7 +11,6 @@
 #include "archive.h"
 #include "DvdPhysicalFrame.h"
 #include "AriesDisplayDma.h"
-#include "AriesSubPicture.h"
 #include "Bios.h"
 #include "byteswap.h"
 #include "comm.h"
@@ -240,6 +239,11 @@ constexpr uint32 VDG_FIRST_LINE = 0x17;
 // The full display's first column, in quarter pixels, as the main channel's (VDG $0D), OSD's and
 // subpicture's are given
 constexpr uint32 VDG_FIRST_COLUMN = 0x21F;
+// It moves with the length of the raster's line, in 1/54 us: $21F with the 3432 of NTSC, $237 with
+// the 3456 of PAL. The 720 pixels take 2880 of them.
+constexpr uint32 VDG2_LINE_LENGTH = 0x0A;
+constexpr uint32 VDG_LINE_LENGTH = 0x088;
+constexpr uint32 VDG_LINE_LENGTH_NTSC = 3432;
 uint32 dmacMainBase;
 uint32 dmacMainBase2;
 uint32 dmacMainStep;
@@ -256,17 +260,18 @@ uint32 dmacHighlightBase;
 // subpicture format, 2 bits a pixel), fetched by DMA channel 2 from the PE's SP track buffer.
 // In each field the PE sets the field's first line of data and the display area; the address is
 // split over DMA channel 2's base (bits 8-31), its register $B bits 14-17 (address bits 4-7) and
-// VDG register $2E bits 4-7 (address bits 0-3). The SP's colours and contrasts select from CLUT
-// entries $F0-$FF (the program chain's palette) and their opacity. A menu button's highlight is
+// VDG register $2E bits 4-7 (address bits 0-3). The SP's colours and contrasts select from the 16
+// CLUT entries of the bank in VDG $2E bits 0-3 ($F, the program chain's palette) and their opacity. A menu button's highlight is
 // a band of lines (VDG $34-$35) in which a highlight entry from DMA channel 3 (address bits 4-7 in
-// its register $B, bits 0-3 in VDG $2E bits 9-12) gives other colours and contrasts from one x
-// to another: first x, colours, contrasts, x after the last, 16 bits each. VDG $33 counts its long
-// words. The PE writes the band's registers at the band's first line, so each field's bands are
-// kept as they arrive, and a field is shown once the PE starts the next field of its parity.
+// its register $B, bits 0-3 in VDG $2E bits 9-12) gives other colours and contrasts from an x
+// on: first x, colours, contrasts, 16 bits each. VDG $33 counts the entries: a button has two,
+// its own and one that returns to the subpicture's colours after its last x. The PE writes the
+// band's registers at the band's first line, so each field's bands are kept as they arrive, and a
+// field is shown once the PE starts the next field of its parity. VDG $01 bit 23 shows the
+// subpicture.
 // Vertical ends are the line after the last; the horizontal end is 1 quarter pixel after the
 // last pixel's start.
-constexpr uint32 VDG2_SP_CTRL = 0x04;       // bit 18: subpicture on
-constexpr uint32 VDG_SP_ENABLE = 0x40000;
+constexpr uint32 VDG_CTRL1_SP_ENABLE = 0x800000;
 constexpr uint32 VDG2_MAIN_HSTART = 0x0D;
 constexpr uint32 VDG2_MAIN_HEND = 0x0E;
 constexpr uint32 VDG2_SP_ADDRESS = 0x2E;
@@ -274,18 +279,18 @@ constexpr uint32 VDG2_SP_HSTART = 0x2F;     // quarter pixels, as the main chann
 constexpr uint32 VDG2_SP_HEND = 0x30;
 constexpr uint32 VDG2_SP_VSTART = 0x31;     // lines of a field
 constexpr uint32 VDG2_SP_VEND = 0x32;      // line after the last
-constexpr uint32 VDG2_HL_LONGS = 0x33;
+constexpr uint32 VDG2_HL_ENTRIES = 0x33;
 constexpr uint32 VDG2_HL_VSTART = 0x34;
 constexpr uint32 VDG2_HL_VEND = 0x35;      // line after the last
 constexpr uint32 VDG2_SP_COLOR = 0x36;      // colour of pixel values 3, 2, 1, 0 (4 bits each)
 constexpr uint32 VDG2_SP_CONTRAST = 0x37;   // their contrast, 0 transparent to 15 opaque
-constexpr uint32 SP_CLUT_FIRST = 0xF0;
 constexpr uint32 SP_BUFFER_SIZE = 0xD000;   // the PE's SP track buffers (the largest SP unit fits)
 constexpr uint32 SP_WIDTH = 720;
 // The player can program a 480-line field list while presenting a PAL disc.
 // The list and its subpictures share an aperture; RetroArch scales that
 // complete picture to the selected output standard.
 uint32 peApertureHeight = VIDEO_HEIGHT_NTSC;
+uint32 peFirstLine = VDG_FIRST_LINE; // the line shown at the top of the composed overlay
 #define SP_HEIGHT peApertureHeight
 uint32 vdgRegs2[64];   // mode 2 registers as written
 uint32 dmacRegs[4][16]; // DMA controller registers as written, by channel
@@ -293,18 +298,18 @@ struct SpHighlight
 {
   uint32 vstart, vend;
   uint32 entries;
-  uint16 entry[4][4]; // first x, colours, contrasts (as VDG $36 and $37), x after the last
+  uint16 entry[8][3]; // first x, colours, contrasts (as VDG $36 and $37)
 };
 constexpr uint32 HL_FIRST_X = 0;
 constexpr uint32 HL_COLOR = 1;
 constexpr uint32 HL_CONTRAST = 2;
-constexpr uint32 HL_END_X = 3;
 struct SpField
 {
   bool bValid;
   uint32 address;      // first line's data
   uint32 hstart, hend, vstart, vend;
   uint32 color, contrast;
+  uint32 clutFirst;    // CLUT entry of colour 0
   std::vector<SpHighlight> highlights;
 } spField[2],          // top and bottom field as the PE sets them up
   spShown[2];          // the last complete ones
@@ -313,6 +318,8 @@ struct SpField
 // refreshes on host time can come more often than the PE's fields.
 constexpr uint32 SP_STALE_FIELDS = 4;
 uint32 spFieldsSinceSetup[2];
+uint32 spCurrentField;   // the field the PE set up last: 0 top, 1 bottom
+bool bOsdFetchSetUp;     // the PE has set up an OSD fetch since then
 std::vector<uint32> spPixels[2]; // composed OSD and SP, shown alternately
 uint32 spPixelsShown;
 bool bDisplayFrameKnown; // the PE image is the one PE_DISPLAY_FRAME belongs to
@@ -817,6 +824,7 @@ uint32 VDGRegister2(const uint32 reg)
     return VDG2_HL_VSTART + ((reg - 0x328) >> 2);
   switch(reg)
   {
+    case VDG_LINE_LENGTH: return VDG2_LINE_LENGTH;
     case 0x104: return VDG2_PIX_PLEN;
     case 0x150: return VDG2_OSD_CTRL;
     case 0x160: return VDG2_OSD_PLEN;
@@ -884,6 +892,8 @@ void SetDMACRegister(const uint32 command)
     dmacMainPhase = data;
   else if(channel == DMAC_OSD && reg == DMAC_BASE)
     dmacOsdBase = data;
+  else if(channel == DMAC_OSD && reg == DMAC_ROWS)
+    bOsdFetchSetUp = true;
   else if(channel == DMAC_SP && reg == DMAC_BASE)
     dmacSpBase = data;
   else if(channel == DMAC_HIGHLIGHT && reg == DMAC_BASE)
@@ -891,7 +901,14 @@ void SetDMACRegister(const uint32 command)
   else if((channel == DMAC_SP || channel == DMAC_HIGHLIGHT) && reg == DMAC_OFFSET)
   {
     //the last of the PE's writes for the field's SP, or for a highlight band
-    SpField& field = spField[((videoLine % VIDEO_LINES) >= (VIDEO_LINES >> 1)) ? 1 : 0];
+    if(channel == DMAC_SP)
+    {
+      //which field it is: the first row of the OSD fetch, which the PE sets up just before. With no
+      //OSD fetch in this field (the player opens its panel), the other one than the last
+      spCurrentField = bOsdFetchSetUp ? ((dmacRegs[DMAC_OSD][DMAC_ROWS] >> 12) & 1U) : (spCurrentField ^ 1U);
+      bOsdFetchSetUp = false;
+    }
+    SpField& field = spField[spCurrentField];
     if(channel == DMAC_SP)
     {
       spShown[&field - spField] = field;
@@ -904,6 +921,7 @@ void SetDMACRegister(const uint32 command)
       field.vend = vdgRegs2[VDG2_SP_VEND];
       field.color = vdgRegs2[VDG2_SP_COLOR];
       field.contrast = vdgRegs2[VDG2_SP_CONTRAST];
+      field.clutFirst = (vdgRegs2[VDG2_SP_ADDRESS] & 0xFU) << 4;
       field.highlights.clear();
     }
     else
@@ -912,25 +930,32 @@ void SetDMACRegister(const uint32 command)
       SpHighlight hl;
       hl.vstart = vdgRegs2[VDG2_HL_VSTART];
       hl.vend = vdgRegs2[VDG2_HL_VEND];
-      hl.entries = (std::min)(vdgRegs2[VDG2_HL_LONGS] >> 1, 4U);
-      const uint8* const p = MainBus(address, hl.entries * 8);
+      hl.entries = (std::min)(vdgRegs2[VDG2_HL_ENTRIES] & 0xFU, 8U);
+      const uint8* const p = MainBus(address, hl.entries * 6);
       if(!p)
         hl.entries = 0;
       for(uint32 i = 0; i < hl.entries; i++)
-        for(uint32 j = 0; j < 4; j++)
-          hl.entry[i][j] = (uint16)((p[i * 8 + j * 2] << 8) | p[i * 8 + j * 2 + 1]);
+        for(uint32 j = 0; j < 3; j++)
+          hl.entry[i][j] = (uint16)((p[i * 6 + j * 2] << 8) | p[i * 6 + j * 2 + 1]);
       if(hl.entries && (hl.vend > hl.vstart) && (field.highlights.size() < 16))
         field.highlights.push_back(hl);
     }
   }
 }
 
+// The full display's first column with the raster the PE has set up
+uint32 FirstColumn()
+{
+  const uint32 length = vdgRegs2[VDG2_LINE_LENGTH];
+  return length ? (VDG_FIRST_COLUMN + length - VDG_LINE_LENGTH_NTSC) : VDG_FIRST_COLUMN;
+}
+
 // Draws a field's subpicture into pixels (SP_WIDTH x SP_HEIGHT NUON 32-bit pixels), below what is
 // there already.
 void DrawSpField(const SpField& field, const uint32 bottom, uint32* const pixels)
 {
-  const uint32 mainHstart = VDG_FIRST_COLUMN;
-  if(!field.bValid || (field.hstart < mainHstart) || (field.hend <= field.hstart) || (field.vstart < VDG_FIRST_LINE) || (field.vend < field.vstart))
+  const uint32 mainHstart = FirstColumn();
+  if(!field.bValid || (field.hstart < mainHstart) || (field.hend <= field.hstart) || (field.vstart < peFirstLine) || (field.vend < field.vstart))
     return;
   const uint8* const data = MainBus(field.address, 4);
   if(!data)
@@ -940,11 +965,10 @@ void DrawSpField(const SpField& field, const uint32 bottom, uint32* const pixels
   const uint32 x0 = (field.hstart - mainHstart) >> 2;
   const uint32 width = ((field.hend - field.hstart - 1) >> 2) + 1;
   uint32 nibble = 0;
-  const uint32 end = AriesSubPictureEndLine(field.vend, VDG_FIRST_LINE, SP_HEIGHT);
-  for(uint32 line = field.vstart; line < end; line++)
+  for(uint32 line = field.vstart; line < field.vend; line++)
   {
-    const uint32 y = ((line - VDG_FIRST_LINE) << 1) + bottom;
-    if(nibble >= maxNibbles)
+    const uint32 y = ((line - peFirstLine) << 1) + bottom;
+    if(y >= SP_HEIGHT || nibble >= maxNibbles)
       return;
 
     //colours and contrasts at each x on this line
@@ -983,18 +1007,35 @@ void DrawSpField(const SpField& field, const uint32 bottom, uint32* const pixels
         uint32 contrast = field.contrast;
         if(hl)
           for(uint32 e = 0; e < hl->entries; e++)
-            if(sx >= hl->entry[e][HL_FIRST_X] && sx < hl->entry[e][HL_END_X])
+            if(sx >= hl->entry[e][HL_FIRST_X])
             {
               contrast = hl->entry[e][HL_CONTRAST];
               color = hl->entry[e][HL_COLOR];
             }
         const uint32 k = (contrast >> (value << 2)) & 0xFU;
-        if(k == 0 || row[sx])
+        if(k == 0)
           continue;
         //CLUT entries hold Y, Cr, Cb, A in memory order, as a 32-bit pixel; A is transparency
         uint8* const pixel = (uint8*)&row[sx];
-        memcpy(pixel, &vdgCLUT[SP_CLUT_FIRST + ((color >> (value << 2)) & 0xFU)], 3);
-        pixel[3] = (uint8)(255 - (((k + 1) * 255) >> 4));
+        const uint8* const sp = (const uint8*)&vdgCLUT[field.clutFirst + ((color >> (value << 2)) & 0xFU)];
+        const uint32 transparency = 255 - (((k + 1) * 255) >> 4);
+        if(row[sx] == 0)
+        {
+          memcpy(pixel, sp, 3);
+          pixel[3] = (uint8)transparency;
+        }
+        else if(pixel[3])
+        {
+          //seen through a translucent OSD pixel, as the film is: one pixel that mixes as the two do
+          const uint32 osdPart = (255U - pixel[3]) * 255U;
+          const uint32 spPart = pixel[3] * (255U - transparency);
+          const uint32 sum = osdPart + spPart;
+          if(sum == 0)
+            continue;
+          for(uint32 c = 0; c < 3; c++)
+            pixel[c] = (uint8)((pixel[c] * osdPart + sp[c] * spPart + (sum >> 1)) / sum);
+          pixel[3] = (uint8)((pixel[3] * transparency + 127U) / 255U);
+        }
       }
     }
     //lines start on a byte
@@ -1015,8 +1056,8 @@ bool ComposeSp(const uint32 osdBase, const uint32 osdWidth, const uint32 osdHeig
     const uint8* const osd = MainBus(osdBase, bytes * osdHeight);
     if(!osd)
       return false;
-    const uint32 x0 = (vdgOsdHstart > VDG_FIRST_COLUMN) ? ((vdgOsdHstart - VDG_FIRST_COLUMN) >> 2) : 0;
-    const uint32 y0 = (vdgOsdVstart > VDG_FIRST_LINE) ? ((vdgOsdVstart - VDG_FIRST_LINE) << 1) : 0;
+    const uint32 x0 = (vdgOsdHstart > FirstColumn()) ? ((vdgOsdHstart - FirstColumn()) >> 2) : 0;
+    const uint32 y0 = (vdgOsdVstart > peFirstLine) ? ((vdgOsdVstart - peFirstLine) << 1) : 0;
     for(uint32 y = 0; y < osdHeight && y0 + y < SP_HEIGHT; y++)
       for(uint32 x = 0; x < osdWidth && x0 + x < SP_WIDTH; x++)
       {
@@ -1033,6 +1074,15 @@ bool ComposeSp(const uint32 osdBase, const uint32 osdWidth, const uint32 osdHeig
   DrawSpField(spShown[0], 0, pixels);
   DrawSpField(spShown[1], 1, pixels);
   return true;
+}
+
+//drops the fields of a subpicture that is switched off or no longer set up; true if one is left
+bool UpdateSpFields()
+{
+  for(uint32 i = 0; i < 2; i++)
+    if(!(vdgCtrl1 & VDG_CTRL1_SP_ENABLE) || (spFieldsSinceSetup[i] > SP_STALE_FIELDS))
+      spField[i].bValid = spShown[i].bValid = false;
+  return spShown[0].bValid || spShown[1].bValid;
 }
 
 //the OSD channel the PE has set up, or none
@@ -1056,10 +1106,7 @@ void UpdateOsd()
   const uint32 base = dmacOsdBase << 7;
   const bool bOsd = (vdgCtrl1 & VDG_CTRL1_OSD_ENABLE) && base && width && height &&
     (width <= ALLOCATED_TEXTURE_WIDTH) && (height <= ALLOCATED_TEXTURE_HEIGHT);
-  for(uint32 i = 0; i < 2; i++)
-    if(!(vdgRegs2[VDG2_SP_CTRL] & VDG_SP_ENABLE) || (spFieldsSinceSetup[i] > SP_STALE_FIELDS))
-      spField[i].bValid = spShown[i].bValid = false;
-  if(spShown[0].bValid || spShown[1].bValid)
+  if(UpdateSpFields())
   {
     std::vector<uint32>& pixels = spPixels[spPixelsShown ^ 1];
     pixels.resize(SP_WIDTH * SP_HEIGHT);
@@ -1087,7 +1134,7 @@ void UpdateDisplay()
     //a pixmap the player draws itself (its screens, VLM-2), not a decoded frame
     const AriesDisplayDma dma = { dmacMainBase << 7, dmacMainBase2 << 7, dmacMainLine, dmacMainFormat, dmacMainRows, dmacMainFetch, dmacMainPhase, dmacMainStep };
     const AriesDisplayWindow window = { vdgRegs2[VDG2_MAIN_HSTART], vdgRegs2[VDG2_MAIN_HEND], vdgPixVstart, vdgPixVend };
-    if(VidShowDisplayChannel(mode, dma, window, VDG_FIRST_COLUMN, VDG_FIRST_LINE))
+    if(VidShowDisplayChannel(mode, dma, window, FirstColumn(), VDG_FIRST_LINE))
     {
       UpdateOsd();
       return;
@@ -1128,13 +1175,13 @@ void UpdateDisplay()
     const uint32 hstart = vdgRegs2[VDG2_MAIN_HSTART];
     PresentationColumns columns = {};
     uint32 frameWidth = width;
-    if(stride && (stride <= ALLOCATED_TEXTURE_WIDTH) && hstep && (stride != width || hstep != PRESENTATION_STEP_ONE || (hstart && hstart != VDG_FIRST_COLUMN)))
+    if(stride && (stride <= ALLOCATED_TEXTURE_WIDTH) && hstep && (stride != width || hstep != PRESENTATION_STEP_ONE || (hstart && hstart != FirstColumn())))
     {
       columns.stride = stride;
       columns.left = ((dmacMainFetch >> 14) & 0xFU) << 3;
       columns.shownWidth = (std::min)(width, stride - (std::min)(stride, columns.left));
       columns.step = hstep;
-      columns.x = ((int32)hstart - (int32)VDG_FIRST_COLUMN) / 4;
+      columns.x = ((int32)hstart - (int32)FirstColumn()) / 4;
       frameWidth = stride;
     }
     frame = dmacMainBase << 7;
@@ -1295,6 +1342,7 @@ void PE_ResetDisplay()
   vdgOsdVstart = 0;
   vdgOsdVend = 0;
   peApertureHeight = VIDEO_HEIGHT;
+  peFirstLine = VDG_FIRST_LINE;
   dmacMainBase = 0;
   dmacMainBase2 = 0;
   dmacMainStep = 0;
@@ -1315,6 +1363,8 @@ void PE_ResetDisplay()
     spShown[i].highlights.clear();
     spFieldsSinceSetup[i] = 0;
   }
+  spCurrentField = 0;
+  bOsdFetchSetUp = false;
 }
 
 // The registers of the display that a packet to the VDG ($41) or the DMA controller ($47) writes.
@@ -1353,6 +1403,19 @@ AriesDisplayDma PE_DisplayChannelDMA(const uint32 channel)
 {
   const uint32* const regs = dmacRegs[channel & 3U];
   return { regs[DMAC_BASE] << 7, regs[DMAC_BASE2] << 7, regs[DMAC_LINE], regs[DMAC_FORMAT], regs[DMAC_ROWS], regs[DMAC_FETCH], regs[DMAC_PHASE], regs[DMAC_STEP] };
+}
+
+bool PE_ShowSubpicture(const uint32 firstLine)
+{
+  peApertureHeight = VIDEO_HEIGHT;
+  peFirstLine = firstLine;
+  for(uint32 i = 0; i < 2; i++)
+    spFieldsSinceSetup[i]++;
+  //with no subpicture the OSD is the caller's
+  if(!UpdateSpFields())
+    return false;
+  UpdateOsd();
+  return true;
 }
 
 void PE_RefreshDisplay()
