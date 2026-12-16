@@ -350,6 +350,9 @@
     <ClCompile Include="src\PerformanceTimer.cpp" />
     <ClCompile Include="src\hal_n501.cpp" />
     <ClCompile Include="src\pe_loader.cpp" />
+    <ClCompile Include="src\AriesBoard.cpp" />
+    <ClCompile Include="src\DiscDrive.cpp" />
+    <ClCompile Include="src\SamsungFrontDisplay.cpp" />
     <ClCompile Include="src\player_rom.cpp" />
     <ClCompile Include="src\PresentationEngine.cpp" />
     <ClCompile Include="src\PrintALU.cpp">
