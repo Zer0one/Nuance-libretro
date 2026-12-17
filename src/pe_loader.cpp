@@ -557,28 +557,6 @@ void StartReading(const uint32 lba, const uint32 sectors = 0)
 // 120 mm, one embossed layer, and the data area from $30000 to the end of the disc image.
 constexpr uint32 DVD_DATA_AREA = DvdPhysicalFrame::DataStart;
 
-struct DvdSequence {
-  uint32 width, height, aspect;
-};
-DvdSequence videoSequence{};
-
-void ObserveSequenceHeader(const uint8* pack)
-{
-  if (!n501PalRaster) return;
-  if (pack[0] || pack[1] || pack[2] != 1 || pack[3] != 0xba) return;
-  const unsigned pes = 14 + (pack[13] & 7);
-  if (pack[pes] || pack[pes+1] || pack[pes+2] != 1 || (pack[pes+3] & 0xf0) != 0xe0 ||
-      (pack[pes+6] & 0xf0) != 0x80) return;
-  const unsigned length = (unsigned(pack[pes+4]) << 8) | pack[pes+5];
-  const unsigned end = length ? (std::min)(2048u, pes + 6 + length) : 2048u;
-  for (unsigned i = pes + 9 + pack[pes+8]; i + 8 <= end; ++i) {
-    if (pack[i] || pack[i+1] || pack[i+2] != 1 || pack[i+3] != 0xb3) continue;
-    videoSequence = {(uint32(pack[i+4]) << 4) | (pack[i+5] >> 4),
-                     (uint32(pack[i+5] & 15) << 8) | pack[i+6], uint32(pack[i+7] >> 4)};
-    break;
-  }
-}
-
 bool ReadSector()
 {
   uint8 sectorInfo = 0;
@@ -852,14 +830,6 @@ void SetVDGRegister(const uint32 reg, const uint32 data, const bool bMode2)
     vdgPixVend = data;
   else if(bMode2 ? (reg == VDG2_PIX_PLEN) : (reg == VDG_PIX_PLEN))
     vdgPixPlen = data;
-  const uint32 lines = vdgRegs2[VDG2_LINES];
-  if((lines == 525 || lines == 625) && n501PalRaster != (lines == 625))
-  {
-    n501PalRaster = (lines == 625);
-    //the field timer of the emulator's BIOS (HLE) follows the raster
-    if(!nuonEnv.executePlayerFlash && nuonEnv.timer_rate[2] > 0)
-      TimerInit(2, 1000000 / VIDEO_HZ);
-  }
 }
 
 void SetDMACRegister(const uint32 command)
@@ -1185,15 +1155,6 @@ bool ShowMpegFrame()
     const uint32 top = (vdgPixVstart > VDG_FIRST_LINE) ? ((vdgPixVstart - VDG_FIRST_LINE) << 1) : 0;
     if (!top && (height == VIDEO_HEIGHT_NTSC || height == VIDEO_HEIGHT_PAL))
       peApertureHeight = height;
-    // The PE moves its DMA window between source rows. A single observed
-    // step can describe part of the picture. For a centred 16:9 letterbox,
-    // use the coded sequence height when the actual Y and C planes agree.
-    const uint32 pitch = (dmacMainLine & 0x3ffu) << 4;
-    if (n501PalRaster && videoSequence.aspect == 3 && videoSequence.width == width &&
-        videoSequence.height == VIDEO_HEIGHT_PAL && width == pitch &&
-        height * 4 == peApertureHeight * 3 && top * 2 + height == peApertureHeight &&
-        (uint64(dmacMainBase2) << 7) == (uint64(dmacMainBase) << 7) + pitch * videoSequence.height)
-      frameHeight = videoSequence.height;
     const bool bLetterbox = (frameHeight != height) || top;
     const uint32 displayHeight = bLetterbox ? (std::max)(SP_HEIGHT, top + height) : height;
     //part of the frame's width scaled across the display (pan-scan, zoom)
@@ -1542,7 +1503,6 @@ void PE_Load(MPE &mpe)
   bAudio = false;
   vidVint = 0;
   PE_ResetDisplay();
-  videoSequence = {};
   bDisplayTaken = false;
   displayField = ~0ull;
   cdiConfig = 0;
@@ -1630,6 +1590,8 @@ void PE_Unload()
 
   bAudio = false;
   nuonEnv.bPEVideoInterrupt = false;
+  //the emulator's BIOS takes the video interrupt back from the raster compare the player's PE set up
+  StopPlayerRaster();
   VidEndPresentation();
   const bool bRestartAudio = (nuonEnv.nuonAudioPlaybackRate != savedAudio.rate) || (nuonEnv.nuonAudioBufferSize != savedAudio.bufferSize);
   nuonEnv.nuonAudioPlaybackRate = savedAudio.rate;
@@ -1669,6 +1631,7 @@ void PE_Reset()
   nuonEnv.timer_rate[1] = savedTimerRate[1];
   nuonEnv.bPEPump = false;
   nuonEnv.bPEVideoInterrupt = false;
+  StopPlayerRaster();
   StopReading();
   disc.reset();
   bAudio = false;
@@ -1677,16 +1640,9 @@ void PE_Reset()
   bLoaded = false;
 }
 
-void PE_ObserveDiscSector(const uint8* const pack)
-{
-  if(bLoaded && bDiscImage)
-    ObserveSequenceHeader(pack);
-}
-
 void PE_SetDiscImage(const std::string& file)
 {
   PE_SetDiscFile(file);
-  videoSequence = {};
   discFirstSector = DVD_DATA_AREA;
   bDiscImage = true;
   disc = DiscSource::open(file.c_str());

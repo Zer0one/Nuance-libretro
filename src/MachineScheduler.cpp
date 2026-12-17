@@ -361,7 +361,8 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
                 if (new_time >= last_time2 + vidRate) {
                     IncrementVideoFieldCounter();
                     ++completedVideoFields;
-                    if (!nuonEnv.executePlayerFlash || !playerRaster.configured)
+                    // Until the firmware sets up the raster compare (LLE and HLE)
+                    if (!playerRaster.configured)
                         nuonEnv.TriggerVideoInterrupt();
                     nuonEnv.trigger_render_video = true;
                     const uint32 fieldCounter = SwapBytes(*((uint32*)&nuonEnv.systemBusDRAM[VIDEO_FIELD_COUNTER_ADDRESS & SYSTEM_BUS_VALID_MEMORY_MASK]));

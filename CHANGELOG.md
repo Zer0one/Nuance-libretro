@@ -68,6 +68,17 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   DMA by their own state (idle, they are never due; they are cleared when the
   content is unloaded), and the reset request and the external host by the
   bus state, no longer by asking for the mode.
+- Samsung DVD-N501 HLE: the presentation engine's VDG and DMA controller
+  packets go to the Aries raster compare and scanout, as in LLE. The video
+  interrupt comes from the raster the PE programs, not from a line counter of
+  its own, the player's pixmaps show as their registers arrive, and the
+  letterboxed film no longer takes the coded height of the disc's sequence
+  header with PAL (one rule less, the same picture on Riddick). A program the
+  player starts on the Nuance BIOS gets the BIOS's field interrupt back when
+  the PE unloads. `NUANCE_PERF_EVENTS` traces the bus in both modes. HLE
+  now has LLE's firmware race on the switch to 625 lines with PAL selected;
+  in HLE it switches later, and until then the picture runs ahead of the
+  sound (ROADMAP, **NTSC raster kept with PAL selected**).
 - Core options: **System (Restart)** replaces BIOS and Start Mode. **NUON
   (Nuance BIOS)**, the default, runs NUON games only; DVD-Video discs, Video
   CDs, audio CDs and NUON enhanced DVDs are refused with a short notice (for

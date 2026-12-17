@@ -29,6 +29,8 @@ extern SamsungSpb samsungSpb;
 
 void AdvanceAriesTimer0(uint64 cycle);
 void AdvancePlayerRaster(uint64 cycle);
+// The emulator's BIOS takes the video interrupt back when the player's PE goes (HLE)
+void StopPlayerRaster();
 
 // Supplied by the host: a notice shown to the user. Diagnostic lines go to
 // the engine log (EngineLog.h).
@@ -54,6 +56,10 @@ void FinishSamsungBoardReset(bool chipReset, uint32 debugConfig);
 void ClearSamsungMedia();
 // The Samsung player's firmware runs: from reset on the board model (LLE) or on the Nuance BIOS (HLE)
 bool PlayerFirmwareRunning();
+// The player's firmware programs the Aries devices: from reset (LLE), or through its presentation
+// engine on the Nuance BIOS (HLE). A program the player starts on the Nuance BIOS uses the BIOS's
+// video and audio.
+bool PlayerDrivesAriesDevices();
 
 // Disc tray and medium, for the host's disc control.
 bool SamsungPlayerHasMedia();

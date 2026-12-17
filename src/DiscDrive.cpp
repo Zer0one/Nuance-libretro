@@ -7,7 +7,6 @@
 #include "NuonEnvironment.h"
 #include "comm.h"
 #include "mpe.h"
-#include "pe_loader.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -162,8 +161,6 @@ void AdvanceDiscInput(uint64_t cycle)
         drive.nextPacket = DiscDrive::Never;
         return;
     }
-    if (!drive.offset && drive.halModel && drive.sector >= DvdPhysicalFrame::DataStart)
-        PE_ObserveDiscSector(drive.frame.bytes.data() + 12);
     for (unsigned i = 0; i < 4; ++i) {
         const auto *p = drive.frame.bytes.data() + drive.offset + i * 4;
         receiver.commrecv[i] = (uint32(p[0]) << 24) | (uint32(p[1]) << 16) | (uint32(p[2]) << 8) | p[3];

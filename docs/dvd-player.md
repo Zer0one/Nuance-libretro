@@ -536,13 +536,13 @@ In the 625-line raster the PE centres the panel and the Setup screen (first line
 leaves Setup's preview of the film on the lines that it has in NTSC (67 to 246), so the film does
 not fill the frame around it.
 
-What still differs between LLE and HLE: HLE runs the PE through the HAL and raises the video
-interrupt from its own line counter (`PumpVideo`); LLE runs the firmware's boot code on the board
-model, and `AriesRasterTimer` raises it. LLE refuses a DMA controller command it does not know, so
-the firmware waits; HLE ignores it. The player's own pixmaps show at the end of the field in HLE
-(`UpdateDisplay`) and as their registers arrive in LLE (`UpdateAriesScanout` in `src/comm.cpp`),
-which stretches them over the display while the raster is not the selected system's. Both
-decode with the MPEG hardware of `src/mpeg_hw.cpp`, as games on the Nuance BIOS do. In its motion
+In both LLE and HLE the PE's VDG and DMA controller packets go to the Aries raster compare
+(`AriesRasterTimer`), which raises the video interrupt, and to the scanout (`UpdateAriesScanout` in
+`src/comm.cpp`), which shows the player's own pixmaps as their registers arrive and stretches them
+over the display while the raster is not the selected system's. What still differs: HLE runs the PE
+through the HAL; LLE refuses a DMA controller command it does not know, so the firmware waits, and
+HLE ignores it. When the PE unloads in HLE (a program the player starts), the Nuance BIOS takes the
+video interrupt back with its field timer. Both decode with the MPEG hardware of `src/mpeg_hw.cpp`, as games on the Nuance BIOS do. In its motion
 commands for field predictions y counts frame lines: bits 2 and up are the field line, bit 0 its
 half-pel, and bit 1 was never set on the test discs.
 

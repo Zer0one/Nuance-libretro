@@ -12,7 +12,9 @@
 #include "dma.h"
 #include "hal_n501.h"
 #include "mpe.h"
+#include "pe_loader.h"
 #include "player_rom.h"
+#include "timer.h"
 #include "FlashEEPROM.h"
 #include "miniz.h"
 
@@ -459,6 +461,11 @@ bool PlayerFirmwareRunning()
     return nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning();
 }
 
+bool PlayerDrivesAriesDevices()
+{
+    return nuonEnv.executePlayerFlash || (PlayerROM_IsPlayerRunning() && PE_IsLoaded());
+}
+
 void AdvancePlayerRaster(uint64 cycle)
 {
     const uint64 deadline = playerRaster.next;
@@ -477,7 +484,16 @@ void WriteAriesRasterTiming(uint32 reg, uint32 data)
     AdvancePlayerRaster(cycle);
     playerRaster.Write(reg, data, cycle);
     // The output follows the raster the firmware programs, in either register form
-    if (reg == 0x0c && (data == 525 || data == 625)) n501PalRaster = data == 625;
+    if (reg == 0x0c && (data == 525 || data == 625) && n501PalRaster != (data == 625)) {
+        n501PalRaster = data == 625;
+        // The field timer of the emulator's BIOS (HLE) follows it too
+        if (nuonEnv.timer_rate[2] > 0) TimerInit(2, 1000000 / VIDEO_HZ);
+    }
+}
+
+void StopPlayerRaster()
+{
+    playerRaster = {};
 }
 
 

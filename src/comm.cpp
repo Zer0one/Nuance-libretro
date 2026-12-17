@@ -7,6 +7,7 @@
 #include "mpeg_hw.h"
 #include "player_rom.h"
 #include "AriesAudioDma.h"
+#include "AriesBoard.h"
 #include "AriesDisplayDma.h"
 #include "SamsungSpb.h"
 extern SamsungSpb samsungSpb;
@@ -305,10 +306,9 @@ void DoCommBusController(void)
 
   const uint32 target = nuonEnv.mpe[currentTransmitID].commctl & COMM_TARGET_ID_BITS;
 
-  if(onMissingCommDevice)
   {
     static const bool tracePackets = getenv("NUANCE_PERF_EVENTS") != nullptr;
-    if(tracePackets)
+    if(tracePackets && PlayerDrivesAriesDevices())
     {
       const MPE &sender = nuonEnv.mpe[currentTransmitID];
       char line[160];
@@ -383,7 +383,10 @@ void DoCommBusController(void)
   else
   {
     MPE &sender = nuonEnv.mpe[currentTransmitID];
-    if (!nuonEnv.executePlayerFlash && PE_CommDevice(currentTransmitID, target, sender.commxmit))
+    // The player's firmware, LLE or HLE, drives the Aries display: the VDG's raster and the scanout.
+    // PE_CommDevice keeps the official models for a PE a program loads itself ([PresentationEngine]).
+    const bool playerDisplay = PlayerDrivesAriesDevices() && (target == COMM_ID_VDG || target == COMM_ID_MAIN_DMA);
+    if (!nuonEnv.executePlayerFlash && !playerDisplay && PE_CommDevice(currentTransmitID, target, sender.commxmit))
     {
       sender.commctl &= ~COMM_XMIT_BUFFER_FULL_BIT;
       sender.TriggerInterrupt(INT_COMMXMIT);
@@ -473,7 +476,7 @@ void DoCommBusController(void)
     }
     const bool dmaReply = dmaConfigPacket && readDmaControl;
     const bool mainDmaAccepted = target == COMM_ID_MAIN_DMA && (dmaConfigPacket
-        || (nuonEnv.executePlayerFlash && ApplyDisplayDmaPacket(sender.commxmit))
+        || (playerDisplay && ApplyDisplayDmaPacket(sender.commxmit))
         );
     (void)mainDmaAccepted; // Unsupported-device reporting is provided by the frontend.
     extern bool WriteAriesTimer0(uint32 reload);
@@ -685,7 +688,7 @@ void DoCommBusController(void)
     }
     else if(target == COMM_ID_VDG)
     {
-      if(nuonEnv.executePlayerFlash) ApplyVideoControlPacket(sender.commxmit);
+      if(playerDisplay) ApplyVideoControlPacket(sender.commxmit);
       //vdg target
       uint32 cmdValue = nuonEnv.mpe[currentTransmitID].commxmit[0];
       switch(cmdValue >> 31)
