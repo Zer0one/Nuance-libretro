@@ -38,7 +38,7 @@ void PE_InitHALJumpTable();
 bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet[4]);
 
 // The display registers that the player software sets, however it was started: with PE_Load, or by
-// its own boot code (the Samsung firmware's Full start, which hands its packets over from comm.cpp).
+// its own boot code (the Samsung firmware in LLE, which hands its packets over from comm.cpp).
 // The registers in a packet to the VDG ($41) or the DMA controller ($47)
 void PE_SetDisplayRegisters(const uint32 target, const uint32 packet[4]);
 void PE_ResetDisplay();
@@ -49,7 +49,7 @@ AriesDisplayDma PE_DisplayChannelDMA(const uint32 channel);
 // The first column and line of the full display. Line 0, the whole display whatever the window, while
 // the raster is not the selected television system's (the player starts with 525 lines).
 void PE_DisplayOrigin(uint32& column, uint32& line);
-// At the end of each field in Full start: the main channel shows the film's MPEG frame (false, with
+// At the end of each field in LLE: the main channel shows the film's MPEG frame (false, with
 // nothing changed, if there is none), and the overlay channel the OSD, over the subpicture if any.
 bool PE_ShowFilm();
 void PE_ShowOverlay();

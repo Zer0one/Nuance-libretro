@@ -36,6 +36,15 @@ the Controller array or before it exists (`5ecbbf3`).
 Deliberate differences from the official behaviour, in this fork's frontends
 (the official files keep theirs):
 
+- **Video discs with the Nuance BIOS.** The official project starts the DVD
+  player for a video disc when `[PlayerROM]` is set, and without it starts a
+  NUON enhanced DVD's own program (`NUON/nuon.run`) on the Nuance BIOS
+  (`ResolveGameFile`, `src/archive.cpp`). Here System NUON (Nuance BIOS) plays
+  NUON games only: DVD-Video discs, Video CDs, audio CDs and NUON enhanced DVDs
+  are refused with a notice ("... Playback not supported with System: NUON
+  (Nuance BIOS)"), and System Samsung DVD-N501 plays them. Andrea's decision,
+  2026-12-17. The core and the macOS app recognise the disc themselves
+  (`src/PlayerDisc.h`).
 - **The player's settings file.** The official HAL model keeps the player's
   settings in `<rom>.nv`. The core and the macOS app read the `.nic5` EEPROM
   dump, or the HAL's factory settings, and write nothing

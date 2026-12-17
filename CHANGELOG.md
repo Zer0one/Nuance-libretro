@@ -52,13 +52,29 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
-- Samsung DVD-N501, Full start mode: the start no longer slows down each time
-  the firmware invalidates the instruction cache; the compiled-code map is
-  cleared page by page and skips pages that hold no code (`src/PageMap.h`).
-- Samsung DVD-N501: the `.nic5` EEPROM dump is optional in both start modes.
+- Core options: **System (Restart)** replaces BIOS and Start Mode. **NUON
+  (Nuance BIOS)**, the default, runs NUON games only; DVD-Video discs, Video
+  CDs, audio CDs and NUON enhanced DVDs are refused with a short notice (for
+  example "Video-CD Playback not supported with System: NUON (Nuance BIOS)").
+  **Samsung DVD-N501** is the complete player for every disc, games too.
+  **Samsung DVD-N501: Firmware Emulation (Restart)** chooses **LLE** (default,
+  the former Full start mode) or **HLE** (the former Fast). The options that
+  apply only to the player are named "Samsung DVD-N501: ..." and are always
+  shown. No selector falls back to another mode by itself. The old keys
+  `nuance_bios` and `nuance_start_mode` are ignored: select System Samsung
+  DVD-N501 again, and HLE if Fast was wanted. HLE checks the NIC11 image by
+  its CRC, as LLE does. Notices use RetroArch's extended message interface.
+- macOS app: `[System]` (`NUON` or `N501`) and `[FirmwareEmulation]` (`LLE` or
+  `HLE`) replace `[PlayerStartMode]`. With `N501` every disc, games too, goes
+  to the player, in LLE and HLE; with `NUON` the player's discs are refused
+  with the core's message in the log.
+- Samsung DVD-N501, LLE: the start no longer slows down each time the firmware
+  invalidates the instruction cache; the compiled-code map is cleared page by
+  page and skips pages that hold no code (`src/PageMap.h`).
+- Samsung DVD-N501: the `.nic5` EEPROM dump is optional in LLE and HLE.
   Without it the player starts from the HAL's factory settings, with the CRC
   the firmware checks and the settings version of a used player ($8C; with the
-  HAL's $88 the firmware in Full replaces them with its NTSC defaults), kept in
+  HAL's $88 the LLE firmware replaces them with its NTSC defaults), kept in
   memory only; a notice says so. Full no longer
   stops at the first EEPROM transfer, and PAL applies without a dump. The core
   and the macOS app no longer read or write `<firmware>.nv`.

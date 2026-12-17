@@ -8,10 +8,10 @@
 
 // The disc drive of the Samsung DVD-N501: the medium, the tray, the pickup's position and the
 // stream of sectors it passes to the CDI at 1x on the machine clock. The drive does not know who
-// commands it: the MIC2 drive controller in Full start mode, the HAL model in Fast.
+// commands it: the MIC2 drive controller in LLE firmware emulation, the HAL model in HLE.
 struct DiscDrive
 {
-  // Fast start mode with a disc image: the HAL model commands the drive and the CDI
+  // HLE firmware emulation with a disc image: the HAL model commands the drive and the CDI
   bool halModel = false;
   std::shared_ptr<DiscSource> disc;
   std::shared_ptr<CdMedium> cd;
@@ -139,7 +139,7 @@ bool DiscDriveHasModeledLeadIn();
 // commands the drive (Fast).
 bool DiscDriveCdiModelled();
 
-// For the HAL model of Fast start mode: the drive and CDI calls of the XAA v1.2 HAL, with the
+// For the HAL model of HLE firmware emulation: the drive and CDI calls of the XAA v1.2 HAL, with the
 // writes the HAL makes. DRIVESEEKPHYSICAL ($6318, at $8076D7A0): unless flags bit 12 is set it
 // resets the CDI and, with flags bit 0, sets it to pass the sectors from `sector` on to MPE
 // `receiver` (flags bit 1: CSS descrambling, else DescrOff); then it asks the drive for the

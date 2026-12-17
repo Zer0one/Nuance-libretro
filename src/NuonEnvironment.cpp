@@ -1681,11 +1681,17 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           ReplaceNewline(line, 0, 1024);
           playerEEPROMFile = line;
         }
-        else if (_strnicmp(&line[1],"PlayerStartMode]",sizeof("PlayerStartMode]")) == 0)
+        else if (_strnicmp(&line[1],"System]",sizeof("System]")) == 0)
         {
           tokenType = ReadConfigLine(configFile,line);
           ReplaceNewline(line, 0, 1024);
-          playerFullStart = !_stricmp(line,"Full");
+          samsungSystem = !_stricmp(line,"N501");
+        }
+        else if (_strnicmp(&line[1],"FirmwareEmulation]",sizeof("FirmwareEmulation]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          samsungHle = !_stricmp(line,"HLE");
         }
         else if (_strnicmp(&line[1],"DVDRegion]",sizeof("DVDRegion]")) == 0)
         {

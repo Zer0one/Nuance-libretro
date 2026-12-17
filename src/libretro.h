@@ -261,6 +261,34 @@ struct retro_input_descriptor {
 
 enum retro_log_level { RETRO_LOG_DEBUG = 0, RETRO_LOG_INFO, RETRO_LOG_WARN, RETRO_LOG_ERROR };
 typedef void (*retro_log_printf_t)(enum retro_log_level level, const char *fmt, ...);
+
+/* unsigned * -- the version of the message interface; 1 or more: RETRO_ENVIRONMENT_SET_MESSAGE_EXT */
+#define RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION 59
+/* const struct retro_message_ext * -- a message with a duration in ms, a level and a target */
+#define RETRO_ENVIRONMENT_SET_MESSAGE_EXT 60
+enum retro_message_target
+{
+   RETRO_MESSAGE_TARGET_ALL = 0,
+   RETRO_MESSAGE_TARGET_OSD,
+   RETRO_MESSAGE_TARGET_LOG
+};
+enum retro_message_type
+{
+   RETRO_MESSAGE_TYPE_NOTIFICATION = 0,
+   RETRO_MESSAGE_TYPE_NOTIFICATION_ALT,
+   RETRO_MESSAGE_TYPE_STATUS,
+   RETRO_MESSAGE_TYPE_PROGRESS
+};
+struct retro_message_ext
+{
+   const char *msg;
+   unsigned duration;      /* in ms */
+   unsigned priority;
+   enum retro_log_level level;
+   enum retro_message_target target;
+   enum retro_message_type type;
+   int8_t progress;        /* -1: no progress */
+};
 struct retro_log_callback {
    retro_log_printf_t log;
 };

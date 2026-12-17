@@ -1,7 +1,7 @@
 #pragma once
 
 // The Samsung DVD-N501 HAL's front display entries (FLINSTALL, FLRESET,
-// FLSETMODE, FLGETMODE, FLUPDATE) for the Fast start mode: they turn the
+// FLSETMODE, FLGETMODE, FLUPDATE) for HLE firmware emulation: they turn the
 // player's display structure into the front panel's commands, as the
 // firmware's HAL does in Full.
 

@@ -52,6 +52,7 @@
 #include "LibretroTiming.h"
 #include "TimingHud.h"
 #include "SamsungFrontPanel.h"
+#include "PlayerDisc.h"
 #include <chrono>
 #include "LibretroSlot.h"
 #include "file.h"
@@ -139,7 +140,7 @@ static retro_hw_render_callback hw_render;
 
 static bool gl_initialized = false;
 static bool game_loaded = false;
-static bool samsungFastSelectedAtLoad = false;
+static bool samsungHleSelectedAtLoad = false;
 static std::string frontendContentPath;
 static std::vector<uint8> n501Flash;
 
@@ -788,26 +789,6 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
 #define NUANCE_CORE_CPU_OPTION
 #endif
 
-static bool startModeVisible;
-static bool startModeVisibilityKnown;
-static bool UpdateStartModeVisibility()
-{
-    retro_core_option_display display{"nuance_start_mode", !strcmp(CoreOption("nuance_bios", "nuance"), "n501")};
-    if (startModeVisibilityKnown && display.visible == startModeVisible) return false;
-    if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
-    display.key = "nuance_n501_dvd_region";
-    if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
-    display.key = "nuance_n501_video_system";
-    if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
-#ifdef NUANCE_DVD_PLAYBACK
-    display.key = "nuance_n501_video_decoder";
-    if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
-#endif
-    startModeVisibilityKnown = true;
-    startModeVisible = display.visible;
-    return true;
-}
-
 static void RegisterCoreOptions(retro_environment_t cb)
 {
     static retro_core_option_v2_category categories[] = {
@@ -817,18 +798,18 @@ static void RegisterCoreOptions(retro_environment_t cb)
         {},
     };
     static retro_core_option_v2_definition options[] = {
-        { "nuance_bios", "BIOS (Restart)", nullptr,
-          "Select the firmware used at the next restart.",
+        { "nuance_system", "System (Restart)", nullptr,
+          "NUON runs NUON games on the Nuance BIOS. Samsung DVD-N501 is the complete DVD player: NUON games, DVD-Video, Video CD and audio CD; it needs nuance/dvd-n501_xaa_ver1.2.nic11. Restart to apply.",
           nullptr, "system",
-          {{ "nuance", "Nuance BIOS" }, { "n501", "Samsung DVD-N501" }}, "nuance" },
-        { "nuance_start_mode", "Start Mode", nullptr,
-          "Fast starts the Samsung player application directly. Full starts the board from reset. Restart to apply.",
-          nullptr, "system", {{ "fast", "Fast" }, { "full", "Full" }}, "fast" },
-        { "nuance_n501_video_system", "DVD Video System (Restart)", nullptr,
-          "PAL enables PAL and NTSC discs and selects 576-line, 50 Hz output on the Samsung player.",
+          {{ "nuon", "NUON (Nuance BIOS)" }, { "n501", "Samsung DVD-N501" }}, "nuon" },
+        { "nuance_n501_firmware", "Samsung DVD-N501: Firmware Emulation (Restart)", nullptr,
+          "LLE runs the player's firmware from reset. HLE replaces its BIOS and HAL with the emulator's; the presentation engine and the player application stay the firmware's. Applies to Samsung DVD-N501 only. Restart to apply.",
+          nullptr, "system", {{ "lle", "LLE" }, { "hle", "HLE" }}, "lle" },
+        { "nuance_n501_video_system", "Samsung DVD-N501: DVD Video System (Restart)", nullptr,
+          "PAL enables PAL and NTSC discs and selects 576-line, 50 Hz output on the Samsung player. Applies to Samsung DVD-N501 only.",
           nullptr, "system", {{ "firmware", "Firmware Default" }, { "pal", "PAL (50 Hz)" }}, "firmware" },
-        { "nuance_n501_dvd_region", "DVD Region (Restart)", nullptr,
-          "Select the Samsung player's DVD-Video region. Region Free enables all DVD regions.",
+        { "nuance_n501_dvd_region", "Samsung DVD-N501: DVD Region (Restart)", nullptr,
+          "Select the Samsung player's DVD-Video region. Region Free enables all DVD regions. Applies to Samsung DVD-N501 only.",
           nullptr, "system", {{ "firmware", "Firmware Default" }, { "all", "Region Free" },
           { "1", "Region 1 (US, Canada, US Territories)" }, { "2", "Region 2 (Europe, Japan, Middle East, South Africa)" }, { "3", "Region 3 (Southeast Asia, South Korea, Taiwan, Hong Kong)" }, { "4", "Region 4 (Latin America, Caribbean, Oceania)" },
           { "5", "Region 5 (Russia, South Asia, Much of Africa)" }, { "6", "Region 6 (Mainland China)" }, { "7", "Region 7 (Reserved)" }, { "8", "Region 8 (International Airlines and Ships)" }}, "firmware" },
@@ -847,19 +828,19 @@ static void RegisterCoreOptions(retro_environment_t cb)
           nullptr, "video",
           {{ "auto", "Automatic" }, { "opengl", "OpenGL" }, { "software", "Software" }}, "auto" },
 #ifdef NUANCE_DVD_PLAYBACK
-        { "nuance_n501_video_decoder", "DVD Video Decoder", nullptr,
-          "MPEG Hardware emulates the Samsung player's decoder. FFmpeg is faster and replaces it for the film's pictures only; the firmware still runs menus, sound and subtitles.",
+        { "nuance_n501_video_decoder", "Samsung DVD-N501: DVD Video Decoder", nullptr,
+          "MPEG Hardware emulates the Samsung player's decoder. FFmpeg is faster and replaces it for the film's pictures only; the firmware still runs menus, sound and subtitles. Applies to Samsung DVD-N501 only.",
           nullptr, "system", {{ "hardware", "MPEG Hardware" }, { "ffmpeg", "FFmpeg (Faster)" }}, "hardware" },
 #endif
-        { "nuance_n501_display", "Samsung DVD-N501 Front Display", nullptr,
-          "Show the Samsung firmware's front panel at full or half size.", nullptr, "video",
+        { "nuance_n501_display", "Samsung DVD-N501: Front Display", nullptr,
+          "Show the Samsung firmware's front panel at full or half size. Applies to Samsung DVD-N501 only.", nullptr, "video",
           {{ "off", "OFF" }, { "overlay", "ON (100%)" }, { "overlay_half", "ON (50%)" }}, "off" },
-        { "nuance_n501_display_position", "Samsung DVD-N501 Display Position", nullptr,
-          "Choose the corner for the front display.", nullptr, "video",
+        { "nuance_n501_display_position", "Samsung DVD-N501: Display Position", nullptr,
+          "Choose the corner for the front display. Applies to Samsung DVD-N501 only.", nullptr, "video",
           {{ "top_left", "Top Left" }, { "top_right", "Top Right" }, { "bottom_right", "Bottom Right" },
            { "bottom_left", "Bottom Left" }}, "top_right" },
-        { "nuance_n501_display_opacity", "Samsung DVD-N501 Display Background Opacity", nullptr,
-          "Adjust the display background while keeping the lit segments opaque.", nullptr, "video",
+        { "nuance_n501_display_opacity", "Samsung DVD-N501: Display Background Opacity", nullptr,
+          "Adjust the display background while keeping the lit segments opaque. Applies to Samsung DVD-N501 only.", nullptr, "video",
           {{ "0", "0%" }, { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" }, { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" }}, "80" },
         { "nuance_timing_overlay", "Timing / FPS Overlay", nullptr,
           "Show 61-frame timing averages, actual frontend FPS and estimated processing capacity. NUON counters show completed fields, speed, repeats and measurable game FPS. Auto uses 13 px.",
@@ -901,12 +882,12 @@ static void RegisterCoreOptions(retro_environment_t cb)
     }
 
     static retro_variable legacy[] = {
-        { "nuance_bios", "BIOS (Restart); nuance|n501" },
-        { "nuance_start_mode", "Start Mode; fast|full" },
-        { "nuance_n501_video_system", "DVD Video System (Restart); firmware|pal" },
-        { "nuance_n501_dvd_region", "DVD Region (Restart); firmware|all|1|2|3|4|5|6|7|8" },
+        { "nuance_system", "System (Restart); nuon|n501" },
+        { "nuance_n501_firmware", "Samsung DVD-N501: Firmware Emulation (Restart); lle|hle" },
+        { "nuance_n501_video_system", "Samsung DVD-N501: DVD Video System (Restart); firmware|pal" },
+        { "nuance_n501_dvd_region", "Samsung DVD-N501: DVD Region (Restart); firmware|all|1|2|3|4|5|6|7|8" },
 #ifdef NUANCE_DVD_PLAYBACK
-        { "nuance_n501_video_decoder", "DVD Video Decoder; hardware|ffmpeg" },
+        { "nuance_n501_video_decoder", "Samsung DVD-N501: DVD Video Decoder; hardware|ffmpeg" },
 #endif
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
@@ -918,9 +899,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_spinner_sensitivity", "Spinner Sensitivity; 100%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|200%|300%|400%" },
         { "nuance_spinner_inertia", "Spinner Inertia; 100%|0%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|175%|200%" },
         { "nuance_spinner_invert", "Spinner Direction; normal|reversed" },
-        { "nuance_n501_display", "Samsung DVD-N501 Front Display; off|overlay|overlay_half" },
-        { "nuance_n501_display_position", "Samsung DVD-N501 Display Position; top_right|top_left|bottom_right|bottom_left" },
-        { "nuance_n501_display_opacity", "Samsung DVD-N501 Display Background Opacity; 80|0|10|20|30|40|50|60|70|90|100" },
+        { "nuance_n501_display", "Samsung DVD-N501: Front Display; off|overlay|overlay_half" },
+        { "nuance_n501_display_position", "Samsung DVD-N501: Display Position; top_right|top_left|bottom_right|bottom_left" },
+        { "nuance_n501_display_opacity", "Samsung DVD-N501: Display Background Opacity; 80|0|10|20|30|40|50|60|70|90|100" },
         { "nuance_timing_overlay", "Timing / FPS Overlay; disabled|auto|11|12|13|14" },
         { "nuance_max_fps", "Maximum game frame rate; config file|unlimited|30|24|20|15" },
         { "nuance_t3k_high_scores", "Tempest 3000: High Score Save Hack; disabled|keep" },
@@ -939,11 +920,7 @@ void retro_set_environment(retro_environment_t cb)
         log_cb = logging.log;
     bool no_game = true;
     cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &no_game);
-    startModeVisibilityKnown = false;
     RegisterCoreOptions(cb);
-    retro_core_options_update_display_callback updateDisplay{UpdateStartModeVisibility};
-    cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK, &updateDisplay);
-    UpdateStartModeVisibility();
 
     static const retro_controller_description gamepad[] = {{"NUON Gamepad", RETRO_DEVICE_JOYPAD}};
     static const retro_controller_info ports[] = {{gamepad, 1}, {gamepad, 1}, {nullptr, 0}};
@@ -1025,7 +1002,7 @@ static unsigned reportedAudioRate = 32000;
 static unsigned OutputAudioRate()
 {
     if (!n501Flash.empty()) return AriesAudioRate();
-    if (samsungFastSelectedAtLoad) {
+    if (samsungHleSelectedAtLoad) {
 #ifdef NUANCE_DVD_PLAYBACK
         if (DvdPresentation::IsPlaying()) return 32000;
 #endif
@@ -1234,19 +1211,20 @@ static bool LoadMountedProgram()
 static bool LoadContent(std::string path, bool restarting);
 static void UnloadContent(bool releaseRenderer);
 
-static bool SamsungBiosSelected()
+static bool SamsungSystemSelected()
 {
-    return !strcmp(CoreOption("nuance_bios", "nuance"), "n501");
+    return !strcmp(CoreOption("nuance_system", "nuon"), "n501");
 }
 
-static bool FastStartSelected()
+// Samsung DVD-N501 in HLE: the emulator's BIOS and HAL under the firmware's PE and player
+static bool HleSelected()
 {
-    return SamsungBiosSelected() && !strcmp(CoreOption("nuance_start_mode", "fast"), "fast");
+    return SamsungSystemSelected() && !strcmp(CoreOption("nuance_n501_firmware", "lle"), "hle");
 }
 
 static bool PalProfileSelected()
 {
-    return SamsungBiosSelected() && !strcmp(CoreOption("nuance_n501_video_system", "firmware"), "pal");
+    return SamsungSystemSelected() && !strcmp(CoreOption("nuance_n501_video_system", "firmware"), "pal");
 }
 
 static uint16 SelectedDvdRegion()
@@ -1260,7 +1238,7 @@ static uint16 SelectedDvdRegion()
 static N501PlayerSettings SelectedPlayerSettings()
 {
     N501PlayerSettings settings;
-    if (SamsungBiosSelected()) {
+    if (SamsungSystemSelected()) {
         settings.regionMask = SelectedDvdRegion();
         settings.pal = PalProfileSelected();
     }
@@ -1281,11 +1259,33 @@ static std::string SamsungEepromPath()
     return system && *system ? std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic5" : std::string();
 }
 
-static void FirmwareNotice(const char *text)
+// A notification in RetroArch's overlay, with the same text in the log. "Not supported" notices
+// are brief (3 s); messages that name a file to put somewhere stay longer.
+static void Notice(retro_log_level level, const char *text, unsigned durationMs = 3000)
 {
     log_printf("libretro: %s\n", text);
-    retro_message message{text, 360};
+    unsigned version = 0;
+    if (environ_cb(RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION, &version) && version >= 1) {
+        retro_message_ext message{text, durationMs, level >= RETRO_LOG_ERROR ? 2u : 1u, level,
+                                  RETRO_MESSAGE_TARGET_OSD, RETRO_MESSAGE_TYPE_NOTIFICATION, -1};
+        if (environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &message)) return;
+    }
+    retro_message message{text, (durationMs * 60 + 999) / 1000};
     environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+}
+
+// "<function> not supported with System: NUON (Nuance BIOS)"
+static void NoticeNotSupported(const char *function, const char *mode)
+{
+    char text[256];
+    snprintf(text, sizeof(text), "%s not supported with System: %s", function, mode);
+    Notice(RETRO_LOG_WARN, text);
+}
+
+// Missing or wrong files, and the board's own notices
+static void FirmwareNotice(const char *text)
+{
+    Notice(RETRO_LOG_ERROR, text, 5000);
 }
 
 static bool ReadSamsungFlash(std::vector<uint8> &image)
@@ -1324,7 +1324,7 @@ static void NoticeFactorySettings()
 {
     uint8 eeprom[N501_EEPROM_SIZE];
     if (!N501ReadEeprom(SamsungEepromPath().c_str(), eeprom))
-        FirmwareNotice("Samsung DVD-N501: no valid nuance/dvd-n501_xaa_ver1.2.nic5, factory settings in use (not saved).");
+        Notice(RETRO_LOG_WARN, "Samsung DVD-N501: no valid nuance/dvd-n501_xaa_ver1.2.nic5, factory settings in use (not saved).", 5000);
 }
 
 // Init reads the BIOS files and nuance.cfg from the working directory.
@@ -1362,7 +1362,7 @@ void retro_reset(void)
         return;
 
     const bool runningSamsung = !n501Flash.empty();
-    if (samsungFastSelectedAtLoad || FastStartSelected() || SamsungBiosSelected() != runningSamsung || n501Settings != SelectedPlayerSettings()) {
+    if (samsungHleSelectedAtLoad || HleSelected() || SamsungSystemSelected() != runningSamsung || n501Settings != SelectedPlayerSettings()) {
         if (LoadContent(frontendContentPath, true)) {
             retro_system_av_info av{};
             retro_get_system_av_info(&av);
@@ -1389,8 +1389,7 @@ void retro_reset(void)
     ApplyInputOptions();
     if (!bRun) {
         log_printf("libretro: could not restart %s\n", mountedBootPath.c_str());
-        retro_message message{"Nuance: Could not restart the mounted content.", 240};
-        environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+        Notice(RETRO_LOG_ERROR, "Nuance: Could not restart the mounted content.", 4000);
         return;
     }
 
@@ -1487,14 +1486,13 @@ static bool SelectVideoRenderer()
 static bool LoadContent(std::string path, bool restarting)
 {
     std::vector<uint8> flash;
-    const bool fastStart = FastStartSelected();
-    if (SamsungBiosSelected() && !fastStart) {
+    const bool hle = HleSelected();
+    if (SamsungSystemSelected()) {
+        // The same image and the same check in LLE and HLE; HLE boots the player from the file
         if (!ReadSamsungFlash(flash)) return false;
-    } else if (fastStart && !PlayerROM_IsImage(SamsungFlashPath().c_str())) {
-        FirmwareNotice("Samsung DVD-N501 requires a valid NIC11 firmware image.");
-        return false;
-    } else if (!fastStart && path.empty()) {
-        FirmwareNotice("Nuance BIOS requires a game. Load content to start.");
+        if (hle) flash.clear();
+    } else if (path.empty()) {
+        NoticeNotSupported("Start without a disc", "NUON (Nuance BIOS)");
         return false;
     }
     if (restarting) StopEmuThread();
@@ -1503,18 +1501,18 @@ static bool LoadContent(std::string path, bool restarting)
         return false;
     }
 
-    if (SamsungBiosSelected()) NoticeFactorySettings();
+    if (SamsungSystemSelected()) NoticeFactorySettings();
     if (restarting) UnloadContent(false);
     frontendContentPath = path;
-    samsungFastSelectedAtLoad = fastStart;
+    samsungHleSelectedAtLoad = hle;
     // With the Samsung firmware the keyboard is the player's remote
-    if (SamsungBiosSelected()) RequestKeyboard();
+    if (SamsungSystemSelected()) RequestKeyboard();
     // Fast: the HAL model works the shared drive's tray (Full registers it at the board reset)
-    if (fastStart && !path.empty()) environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
+    if (hle && !path.empty()) environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
     n501Settings = SelectedPlayerSettings();
     n501PalRaster = n501Settings.pal;
-    nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();
-    nuonEnv.playerEEPROMFile = fastStart ? SamsungEepromPath() : std::string();
+    nuonEnv.playerROMFile = hle ? SamsungFlashPath() : std::string();
+    nuonEnv.playerEEPROMFile = hle ? SamsungEepromPath() : std::string();
     log_printf("libretro: loading %s\n", path.c_str()); fflush(stderr);
     if (!restarting && !SelectVideoRenderer())
         return false;
@@ -1539,7 +1537,7 @@ static bool LoadContent(std::string path, bool restarting)
     // Find game file
     log_printf("libretro: ResolveGameFile(%s)...\n", path.c_str()); fflush(stderr);
     std::string gamePath;
-    auto cd = fastStart && !path.empty() ? CdMedium::Open(path.c_str()) : nullptr;
+    auto cd = hle && !path.empty() ? CdMedium::Open(path.c_str()) : nullptr;
     if (cd) {
         PlayerROM_SetDisc(path, std::move(cd));
         gamePath = SamsungFlashPath();
@@ -1548,14 +1546,29 @@ static bool LoadContent(std::string path, bool restarting)
         gamePath = SamsungFlashPath();
     } else {
         gamePath = ResolveGameFile(path.c_str());
-        if (fastStart && !gamePath.empty() && !g_ISOPath.empty()) {
+        if (hle && !gamePath.empty() && !g_ISOPath.empty()) {
             PlayerROM_SetDisc(g_ISOPath);
             gamePath = SamsungFlashPath();
         }
     }
     log_printf("libretro: ResolveGameFile returned: '%s'\n", gamePath.c_str()); fflush(stderr);
+    if (!SamsungSystemSelected()) {
+        // System NUON plays NUON games only: the DVD player's discs are refused, never sent elsewhere
+        const char *kind = gamePath.empty() ? PlayerOnlyDiscKind(path.c_str())
+                         : IsEnhancedMovieProgram(gamePath) ? "NUON Enhanced DVD" : nullptr;
+        if (kind) {
+            const std::string function = std::string(kind) + " Playback";
+            NoticeNotSupported(function.c_str(), "NUON (Nuance BIOS)");
+            CleanupArchives();
+            g_ISOPath.clear();
+            g_ISOPrefix.clear();
+            return false;
+        }
+    }
     if (gamePath.empty()) {
-        log_printf("libretro: cannot find NUON game in %s\n", path.c_str());
+        const size_t slash = path.find_last_of("/\\");
+        const std::string text = "No NUON program found in " + path.substr(slash == std::string::npos ? 0 : slash + 1);
+        Notice(RETRO_LOG_ERROR, text.c_str(), 5000);
         CleanupArchives();
         return false;
     }
@@ -1603,9 +1616,7 @@ static bool LoadContent(std::string path, bool restarting)
             char msg[256];
             snprintf(msg, sizeof(msg),
                      "Nuance: %s is missing. Put bios.cof, minibios.cof and minibiosX.cof in the system folder's nuance/ subfolder.", f);
-            log_printf("libretro: %s\n", msg);
-            struct retro_message rmsg = { msg, 600 };
-            environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &rmsg);
+            Notice(RETRO_LOG_ERROR, msg, 10000);
             CleanupArchives();
             g_ISOPath.clear();
             g_ISOPrefix.clear();
@@ -1642,8 +1653,8 @@ static bool LoadContent(std::string path, bool restarting)
 
 
     // Load game
-    nuonEnv.playerROMFile = fastStart ? SamsungFlashPath() : std::string();
-    nuonEnv.playerEEPROMFile = fastStart ? SamsungEepromPath() : std::string();
+    nuonEnv.playerROMFile = hle ? SamsungFlashPath() : std::string();
+    nuonEnv.playerEEPROMFile = hle ? SamsungEepromPath() : std::string();
     bool ok = nuonEnv.mpe[3].LoadNuonRomFile(gamePath.c_str());
     if (!ok) ok = nuonEnv.mpe[3].LoadCoffFile(gamePath.c_str());
     if (!ok) {
@@ -1730,7 +1741,7 @@ static void UnloadContent(bool releaseRenderer)
     PE_Reset();
     PlayerROM_Reset();
     PlayerROM_SetDisc({});
-    samsungFastSelectedAtLoad = false;
+    samsungHleSelectedAtLoad = false;
     n501Settings = {};
     n501PalRaster = false;
     CleanupArchives();
@@ -1878,7 +1889,6 @@ void retro_run(void)
             buttons[port] = GetInputButtons(port);
     bool optionsChanged = false;
     environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &optionsChanged);
-    if (optionsChanged) UpdateStartModeVisibility();
     bool requestedFastForward = false;
     if (!environ_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &requestedFastForward))
         requestedFastForward = false;

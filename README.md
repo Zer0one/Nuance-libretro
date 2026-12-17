@@ -117,7 +117,7 @@ asked for.
 
 ### Libretro Core Options and Save Files
 
-**Quick Menu → Core Options → System → BIOS (Restart)** defaults to **Nuance BIOS**. Selecting **Samsung DVD-N501** displays **Start Mode**, **DVD Region (Restart)** and **DVD Video System (Restart)**. DVD Video System defaults to **Firmware Default**. Select **PAL (50 Hz)** to play PAL discs, with 576-line output at 50 Hz; NTSC discs keep their 480 lines at 60 Hz. DVD Region defaults to the firmware setting (region 1 on XAA v1.2). Choose a DVD region or **Region Free**, then restart the content. Both settings change the core's copies of the firmware and of the player's EEPROM, as a region free firmware does ([details](docs/dvd-player.md#dvd-region-and-tv-system)); the files are never written. **DVD Video Decoder** defaults to **MPEG Hardware**, the emulated decoder. **FFmpeg (Faster)** decodes the film's pictures outside the emulated machine, at once and without a restart; menus, sound and subtitles stay the firmware's ([details](docs/dvd-player.md#video-decoder)). Place the player's EEPROM dump next to the flash as `nuance/dvd-n501_xaa_ver1.2.nic5`: both start modes read its settings. It is optional: without it the player starts from the HAL's factory settings, kept in memory only, and a notice says so. **Fast** (default) starts the player application from the firmware. **Full** boots the board from reset. Both draw the film, subtitles and the player's menus with the same code and either renderer. Restart to apply. Place the XAA v1.2 NIC11 dump in the RetroArch system directory as `nuance/dvd-n501_xaa_ver1.2.nic11`.
+**Quick Menu → Core Options → System → System (Restart)** defaults to **NUON (Nuance BIOS)**, which runs NUON games only: DVD-Video discs, Video CDs, audio CDs and NUON enhanced DVDs are refused with a short notice such as "Video-CD Playback not supported with System: NUON (Nuance BIOS)". **Samsung DVD-N501** is the complete DVD player and takes every disc, NUON games too; it needs the XAA v1.2 NIC11 dump in the RetroArch system directory as `nuance/dvd-n501_xaa_ver1.2.nic11`. The options that apply only to the player are named **Samsung DVD-N501: …** and are always shown. **Samsung DVD-N501: Firmware Emulation (Restart)** defaults to **LLE**, which boots the player's firmware from reset; **HLE** runs the player's presentation engine and application on the emulator's BIOS and HAL. Both draw the film, subtitles and the player's menus with the same code and either renderer. No option switches to another mode by itself: what a mode lacks is refused with a notice. **Samsung DVD-N501: DVD Video System (Restart)** defaults to **Firmware Default**. Select **PAL (50 Hz)** to play PAL discs, with 576-line output at 50 Hz; NTSC discs keep their 480 lines at 60 Hz. DVD Region defaults to the firmware setting (region 1 on XAA v1.2). Choose a DVD region or **Region Free**, then restart the content. Both settings change the core's copies of the firmware and of the player's EEPROM, as a region free firmware does ([details](docs/dvd-player.md#dvd-region-and-tv-system)); the files are never written. **Samsung DVD-N501: DVD Video Decoder** defaults to **MPEG Hardware**, the emulated decoder. **FFmpeg (Faster)** decodes the film's pictures outside the emulated machine, at once and without a restart; menus, sound and subtitles stay the firmware's ([details](docs/dvd-player.md#video-decoder)). Place the player's EEPROM dump next to the flash as `nuance/dvd-n501_xaa_ver1.2.nic5`: LLE and HLE read its settings. It is optional: without it the player starts from the HAL's factory settings, kept in memory only, and a notice says so. Restart to apply.
 
 **CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. On Apple silicon this selection also applies to Samsung Full from board reset. The ARM64 JIT runs its startup check.
 
@@ -182,7 +182,7 @@ and Setup opens the prompt to leave Enhanced Mode.
 
 
 With the Samsung DVD-N501 firmware, the keyboard works the player's remote in
-both start modes, with the standalone app's keys: the number row or numeric
+LLE and HLE, with the standalone app's keys: the number row or numeric
 keypad for the digits (enter a title in Movie information and press A to
 confirm), Enter ENTER, Backspace RETURN, Space PLAY, Home TITLE MENU, M DISC
 MENU, End STOP, Page Up/Down previous/next chapter, [ and ] fast reverse/forward,
@@ -196,8 +196,8 @@ Focus (Toggle)** hotkey turns it off (Scroll Lock by default; on a Mac keyboard
 without one, bind another key in **Settings → Input → Hotkeys**). Without Game
 Focus, RetroArch's default binds also use Enter (Start), Z (B), Space and L
 (fast-forward), P (pause), M (next shader) and U (cheats).
-**Samsung DVD-N501 Front Display** shows the player's front panel in both start
-modes. During DVD or CD playback, in both start modes,
+**Samsung DVD-N501: Front Display** shows the player's front panel in LLE and
+HLE. During DVD or CD playback, in LLE and HLE,
 press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can
 also use **Quick Menu → Disc Control → Eject Disc / Insert Disc** to operate
 the same tray: the core presses the player's OPEN/CLOSE key.
@@ -239,12 +239,13 @@ The standalone app runs the same engine as the libretro core, on the same
 timers behave as in the core with the Nuance BIOS. It feeds the first
 controller port only.
 
-With `[PlayerROM]` in `nuance.cfg` ([DVD player mode](#dvd-player-mode)),
-DVD-Video discs, Video CDs and audio CDs go to the Samsung DVD-N501 firmware
-and games stay on the Nuance BIOS. `[PlayerStartMode]` chooses the start mode:
-**Fast** (default) starts the player application, **Full** boots the board from
-reset with the same board, drive, audio and video code as the core's Full
-start mode; the NIC11 image must be XAA v1.2. `[PlayerEEPROM]`, `[DVDRegion]`,
+`[System]` in `nuance.cfg` chooses the system as the core's option does:
+`NUON` (default) runs NUON games on the Nuance BIOS and refuses the DVD
+player's discs, with the core's message in the log; `N501` sends every disc,
+games too, to the Samsung DVD-N501 firmware named by `[PlayerROM]` ([DVD player
+mode](#dvd-player-mode)), which must be the XAA v1.2 NIC11 image.
+`[FirmwareEmulation]` is `LLE` (default: the board boots from reset with the
+same board, drive, audio and video code as the core) or `HLE`. `[PlayerEEPROM]`, `[DVDRegion]`,
 `[DVDVideoSystem]` and `[DVDVideoDecoder]` apply as in the core. The keyboard
 works the player's remote with the core's keys. The app keeps the front
 display's state but does not show it yet, and has no tray command.
@@ -689,8 +690,8 @@ c:/nuon/dvd-n501.nic11
 A disc image with a `VIDEO_TS` directory then starts the player instead of a game. The NUON enhanced
 movies (Buckaroo Banzai, Dr. Dolittle 2 and the other two) start the player too, and the player starts
 the movie's own NUON program with its menus, Viddies, Gamma Zooms and Scene Selection. Encrypted DVD images require a Libretro build with the optional VideoLAN reader. The controller drives the player's menus, and the keyboard works its IR
-remote. In the macOS app, Video CDs and audio CDs start the player too, and `[PlayerStartMode] Full` boots
-the player's board from reset instead. `nuance-cli --player-rom FILE` does the same without a window. In RetroArch, select Samsung DVD-N501 in the System core options.
+remote. The macOS app follows the core instead: `[System] N501` sends every disc to the player, Video CDs
+and audio CDs too, and `[FirmwareEmulation]` chooses LLE (from reset, the default) or HLE. `nuance-cli --player-rom FILE` does the same without a window. In RetroArch, select Samsung DVD-N501 in the System core options.
 
 [docs/dvd-player.md](docs/dvd-player.md) has the keys, the movies' NUON features, and what was learned
 about the firmware and the hardware it drives.

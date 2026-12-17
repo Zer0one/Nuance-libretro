@@ -1,4 +1,4 @@
-// The Samsung DVD-N501 HAL's front display entries, for the Fast start mode.
+// The Samsung DVD-N501 HAL's front display entries, for HLE firmware emulation.
 // Translated from the XAA v1.2 HAL: FLINSTALL $8076D0F6, FLRESET $8076B93A,
 // FLSETMODE $8076B95E, FLGETMODE $8076B98E, FLUPDATE $8076D05C with its
 // formatting at $8076BBF4. In Full the firmware runs that code itself and its

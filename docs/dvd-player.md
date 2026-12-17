@@ -5,6 +5,13 @@ DVD-N501: the player's own application draws its menus, its presentation engine 
 disc, and Nuance models the hardware below them. This document describes how to use it and what
 was learned about the firmware and the hardware it drives.
 
+In the libretro core and the macOS app the player is **System: Samsung DVD-N501** (`[System] N501`),
+and **System: NUON (Nuance BIOS)**, the default, plays NUON games only. The player's firmware runs in
+one of two ways, **Samsung DVD-N501: Firmware Emulation** (`[FirmwareEmulation]`): **LLE** (the
+default; earlier called the Full start mode) boots the whole firmware from reset on the board model;
+**HLE** (earlier called Fast) runs the player's presentation engine and application on the emulator's
+BIOS and HAL. Neither falls back to the other: what the selected mode lacks is refused with a notice.
+
 ## Using it
 
 1. Get the N501 flash image: the 2 MB AT49BV1614 flash (board location NIC11) as the NUON reads it
@@ -26,9 +33,8 @@ The player keeps its settings (menu language, parental level and password, TV ty
 board's 256 byte EEPROM. The official project keeps them in a file next to the ROM, `<rom>.nv`, and
 starts with the HAL's factory defaults without one. The libretro core and the macOS app use no `.nv`
 file: they read a dump of the board's EEPROM (`.nic5`; in the core
-`nuance/dvd-n501_xaa_ver1.2.nic5`, in the app `[PlayerEEPROM]`) in both start modes, as the board
-does in Full, and keep the player's changes in memory only until it quits: the dump is never written.
-Without a valid dump both start modes begin from the HAL's factory settings (menu language English,
+`nuance/dvd-n501_xaa_ver1.2.nic5`, in the app `[PlayerEEPROM]`) in LLE and HLE, and keep the player's changes in memory only until it quits: the dump is never written.
+Without a valid dump LLE and HLE begin from the HAL's factory settings (menu language English,
 country US, parental password 9999) with the CRC the firmware checks and the settings version a
 used XAA v1.2 player stores, `$8C` at byte `$15` (with the HAL's `$88` the firmware replaces the
 settings with its own, NTSC whatever is selected), and the core shows a notice
@@ -57,7 +63,7 @@ systems. With PAL the copy of the EEPROM the board reads also selects PAL output
 updated (an EEPROM whose CRC already fails is left as it is). The patch table
 in `src/hal_n501.cpp` lists each change with the HAL's bytes; if they differ the patch is not
 applied and the log says so. **Firmware Default** leaves the firmware and the EEPROM as they are.
-In Fast start the HAL model builds its settings image with the same values. The files in the
+In HLE the HAL model builds its settings image with the same values. The files in the
 system directory are never written. The standalone app has the same settings as `[DVDRegion]`
 and `[DVDVideoSystem]` in `nuance.cfg`.
 
@@ -68,7 +74,7 @@ The film contains 25 frames/s and uses a 16:9 picture letterboxed within the pla
 
 The libretro core takes `[PlayerROM]` from the `nuance.cfg` in the system folder's `nuance/`
 subfolder, next to the BIOS files. The controller drives the player there, and the movies' NUON
-programs too; the keyboard works the remote, with the keys below, in both start modes.
+programs too; the keyboard works the remote, with the keys below, in LLE and HLE.
 
 ### Controls
 
@@ -226,10 +232,10 @@ finished field leaves of the frame to the next one.
 
 ### Video decoder
 
-**System → DVD Video Decoder** (`[DVDVideoDecoder]` in `nuance.cfg`) chooses who decodes the film's
+**System → Samsung DVD-N501: DVD Video Decoder** (`[DVDVideoDecoder]` in `nuance.cfg`) chooses who decodes the film's
 pictures. **MPEG Hardware**, the default, is the model of the chip in `src/mpeg_hw.cpp`, with the
 firmware's MPEG driver on MPE2. **FFmpeg (Faster)** (`src/MpegFfmpeg.cpp`, in builds with
-`NUANCE_DVD_PLAYBACK`) takes the macroblocks over, in Fast and Full and for Video CDs too:
+`NUANCE_DVD_PLAYBACK`) takes the macroblocks over, in HLE and LLE and for Video CDs too:
 
 - FFmpeg reads the bits that the bit shifter receives. The driver still runs, reads the headers and
   decodes the first coded macroblock of each picture, which tells where the picture goes in SDRAM.
@@ -241,7 +247,7 @@ firmware's MPEG driver on MPE2. **FFmpeg (Faster)** (`src/MpegFfmpeg.cpp`, in bu
   frames coded as two field pictures, which no test disc has.
 - The setting can change while a film plays.
 
-On an Apple M4 the Riddick film plays at 70% of real time in Fast and 72% in Full, against 56% and
+On an Apple M4 the Riddick film plays at 70% of real time in HLE and 72% in LLE, against 56% and
 59%. In 1989 pictures of Riddick, Bedazzled and the Pulp Fiction Video CD the two decoders differ by
 at most 3 levels out of 255. In the Riddick intro sound and picture have the same offset with both.
 
@@ -258,7 +264,7 @@ Modelled:
 | `SIGETSETTING`, `SISETSETTING`, `SIGETSETTINGLENGTH`, `SILOADSETTINGS`, `SISTORESETTINGS`, `SILOADDEFAULTSETTINGS`, `SIGETSTATUS` | settings image and EEPROM (below) |
 | `NVREAD`, `NVWRITE`, `NVGETSIZE`, `NVGETSTATUS` | 256 byte EEPROM in `<rom>.nv` |
 | `TRAYGETSTATUS` | 1 open or 2 closed, the shared drive's tray (3 opening and 4 closing are not used) |
-| `TRAYOPEN`, `TRAYCLOSE` | open and close the shared drive's tray, as MIC2 commands 07 and 08 do in Full; closing loads the disc selected in Disc Control |
+| `TRAYOPEN`, `TRAYCLOSE` | open and close the shared drive's tray, as MIC2 commands 07 and 08 do in LLE; closing loads the disc selected in Disc Control |
 | `TRAYNUMOFDISC` | 1 |
 | `DRIVEGETDETECTEDDISKTYPE` | 0 for DVD, 1 for dual-layer DVD, 2 for CD-DA, 3 for Video CD, -2 for an open or empty tray |
 | `DRIVEDETECTDISKTYPE`, `DRIVEGETSTATUS` | done, ready (0; >0 is busy) |
@@ -272,7 +278,7 @@ Every other entry answers 0 and is reported once on stderr.
 
 ### Compact Discs in RetroArch
 
-Select **Samsung DVD-N501** and open the CHD directly. Both Fast and Full accept
+Select **Samsung DVD-N501** and open the CHD directly. Both HLE and LLE accept
 Red Book CD audio and White Book Video CD images with raw Mode 2 tracks.
 The drive exposes the track table, pregaps, lead-out and Q-channel position.
 It sends CD audio as stereo PCM through Aries AIN2. For Video CD it feeds the
@@ -317,7 +323,7 @@ DISPLAY, 25-28 up, down, left, right, 29 ENTER (A), 30 CLEAR, 31 RETURN (B), 32 
 MENU, 34 DISC MENU, 35 ANGLE, 36 SUBTITLE, 37 AUDIO, 45 ZOOM, 47 NUON, 49 VOLUME.
 
 Nuance's model queues one key number for each key press (`RemoteKey`, called by the window
-frontends, and the libretro core) and returns flags 0. In the Full start mode the firmware's own HAL
+frontends, and the libretro core) and returns flags 0. In LLE the firmware's own HAL
 reads the remote: the front panel's microcontroller sends it a code for each key through the board's
 serial bus, and the HAL turns it into the key number with a table at `$80777C5C`. The core sends
 the code for each key number, from the inverse of that table (`src/AriesBoard.cpp`).
@@ -328,7 +334,7 @@ The player hands `FLUPDATE` its display state, a 68-byte structure, once per fie
 the front panel a command for each part that changed since the last call, and keeps a copy.
 `FLINSTALL` clears the copy, `FLSETMODE(1)` turns the updates on and `FLRESET` off. Nuance's model
 (`src/SamsungFrontDisplay.cpp`, from the XAA v1.2 HAL's `FLUPDATE` at `$8076D05C`) sends the same
-commands to the panel model the Full start mode feeds from the serial bus, so the display is the
+commands to the panel model LLE feeds from the serial bus, so the display is the
 same in both modes. Offsets in the structure (big endian):
 
 | Offset | Content | Panel command |
@@ -364,11 +370,11 @@ as 2064 bytes (ID, IED, CPR_MAI, 2048 data bytes, EDC) to the MPE the CDI config
 (bits 5-11; MPE 1 for the N501 PE). The first packet of a sector has `$20` in bits 16-23 of
 `comminfo`.
 
-- Both start modes use one drive and one CDI model (`src/DiscDrive.cpp`, `src/comm.cpp`). The
+- LLE and HLE use one drive and one CDI model (`src/DiscDrive.cpp`, `src/comm.cpp`). The
   drive passes the sectors at 1x on the machine clock (676 DVD sectors a second) from the sector it
   was asked for; the CDI hands a sector to its receiver only with READ SECTOR, post filter 4 and a
-  matching sector number, or continuously with CSS control bit 2. In Full the firmware's HAL
-  programs the CDI and commands the drive through the MIC2 controller. In Fast the HAL model
+  matching sector number, or continuously with CSS control bit 2. In LLE the firmware's HAL
+  programs the CDI and commands the drive through the MIC2 controller. In HLE the HAL model
   performs `DRIVESEEKPHYSICAL` (`$6318`, the HAL's `$8076D7A0`) with the HAL's own writes: r0 is
   the layer, r1 the sector, r3 the receiving MPE; flags bit 0 passes the sectors to it (CSS unit
   reset, configuration `$03BBC024` with the receiver, CSS control `$04` with flags bit 1 or `$24`
@@ -511,7 +517,7 @@ for about 10 fields; the fields still alternate.
 The first column of the full display depends on the raster: `$21F` with lines of 3432 clocks (NTSC),
 `$237` with 3456 (PAL), from VDG `$0A`.
 
-Fast and Full start send the same packets, as the same PE builds them. Both keep the registers in
+HLE and LLE send the same packets, as the same PE builds them. Both keep the registers in
 one place (`PE_SetDisplayRegisters` in `src/pe_loader.cpp`) and draw the film (`ShowMpegFrame`) and
 the subpicture with the same code, the subpicture into the overlay channel with the OSD above it. A
 film's line list has one entry for each line of the field; its planes and step are the same in the
@@ -526,11 +532,11 @@ In the 625-line raster the PE centres the panel and the Setup screen (first line
 leaves Setup's preview of the film on the lines that it has in NTSC (67 to 246), so the film does
 not fill the frame around it.
 
-What still differs between the two starts: Fast runs the PE through the HAL and raises the video
-interrupt from its own line counter (`PumpVideo`); Full runs the firmware's boot code on the board
-model, and `AriesRasterTimer` raises it. Full refuses a DMA controller command it does not know, so
-the firmware waits; Fast ignores it. The player's own pixmaps show at the end of the field in Fast
-(`UpdateDisplay`) and as their registers arrive in Full (`UpdateAriesScanout` in `src/comm.cpp`),
+What still differs between LLE and HLE: HLE runs the PE through the HAL and raises the video
+interrupt from its own line counter (`PumpVideo`); LLE runs the firmware's boot code on the board
+model, and `AriesRasterTimer` raises it. LLE refuses a DMA controller command it does not know, so
+the firmware waits; HLE ignores it. The player's own pixmaps show at the end of the field in HLE
+(`UpdateDisplay`) and as their registers arrive in LLE (`UpdateAriesScanout` in `src/comm.cpp`),
 which stretches them over the display while the raster is not the selected system's. Both
 decode with the MPEG hardware of `src/mpeg_hw.cpp`, as games on the Nuance BIOS do. In its motion
 commands for field predictions y counts frame lines: bits 2 and up are the field line, bit 0 its

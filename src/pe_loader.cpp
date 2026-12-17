@@ -381,7 +381,7 @@ uint32 ain2Special;
 // file into the CDI as DVD data sectors of 2064 bytes: ID (sector information byte, 24 bit sector
 // number), IED (2), CPR_MAI (6), the 2048 data bytes, EDC (4). The receiver checks the sector
 // numbers against the ones it was asked to present, which count from the sector GET_PHYSICAL
-// returned. A disc image (the Samsung player in Fast start mode) is read by the shared drive and
+// returned. A disc image (the Samsung player in HLE firmware emulation) is read by the shared drive and
 // CDI model (DiscDrive.h), as in Full.
 constexpr uint32 SECTOR_SIZE = 2048;
 constexpr uint32 SECTOR_HEADER_SIZE = 12;
@@ -856,7 +856,7 @@ void SetVDGRegister(const uint32 reg, const uint32 data, const bool bMode2)
   if((lines == 525 || lines == 625) && n501PalRaster != (lines == 625))
   {
     n501PalRaster = (lines == 625);
-    //the field timer of the emulator's BIOS (Fast start) follows the raster
+    //the field timer of the emulator's BIOS (HLE) follows the raster
     if(!nuonEnv.executePlayerFlash && nuonEnv.timer_rate[2] > 0)
       TimerInit(2, 1000000 / VIDEO_HZ);
   }
@@ -1432,7 +1432,7 @@ void PE_ResetDisplay()
 }
 
 // The registers of the display that a packet to the VDG ($41) or the DMA controller ($47) writes.
-// The packets are the same whether the player's own boot code (Full start) or PE_Load started the PE.
+// The packets are the same whether the player's own boot code (LLE) or PE_Load started the PE.
 void PE_SetDisplayRegisters(const uint32 target, const uint32 packet[4])
 {
   if(target == COMM_ID_MAIN_DMA)
