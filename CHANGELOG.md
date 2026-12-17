@@ -131,6 +131,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   official one (Configuration File, Unlimited, 30, 24, 20, 15) and applies to
   every game, as `[MaxFrameRate]` does in the standalone app.
 
+- The MPEs run faster with the Arm64 JIT. A request to flush the code caches,
+  which the program loader leaves pending on an MPE that only runs code in its
+  own instruction RAM, no longer ends every chain of compiled blocks there. On
+  an Apple M4 the Riddick film goes from 26% to 37% of real time in Fast.
 - One MPEG decoder, the official project's `src/mpeg_hw.cpp`, for the Samsung
   DVD-N501 in Fast and Full and for games on the Nuance BIOS. This fork's own
   bitstream and macroblock model (`src/BduBitstream.cpp`, `src/BduMacroblock.h`,

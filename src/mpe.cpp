@@ -2360,9 +2360,9 @@ bool MPE::FetchDecodeExecute()
                 pcexec = pcfetchnext;
               }
 
-              if(!(mpectl & MPECTRL_MPEGO) || (excephalten & excepsrc) || bInvalidateInstructionCaches || interpretNextPacket)
+              if(!(mpectl & MPECTRL_MPEGO) || (excephalten & excepsrc) || interpretNextPacket)
               {
-                a64EndReason = (!(mpectl & MPECTRL_MPEGO) || (excephalten & excepsrc)) ? A64END_HALTED : bInvalidateInstructionCaches ? A64END_ICACHE_INVALIDATE : A64END_BAIL;
+                a64EndReason = (!(mpectl & MPECTRL_MPEGO) || (excephalten & excepsrc)) ? A64END_HALTED : A64END_BAIL;
                 break;
               }
               if(intsrc && ((intctl & (1U << 5)) == 0))
@@ -2400,6 +2400,14 @@ bool MPE::FetchDecodeExecute()
                   break;
                 }
                 lookup |= overlayMask;
+              }
+              else if(bInvalidateInstructionCaches)
+              {
+                // Code outside IRAM may have been replaced, and the top of this function
+                // drops the caches only once the MPE runs such code. An MPE that stays in
+                // IRAM keeps the request pending, so it must not end every chain there.
+                a64EndReason = A64END_ICACHE_INVALIDATE;
+                break;
               }
 
               const NativeCodeCacheEntry * const pNext = nativeCodeCache.pageMap.FindEntry(lookup);
