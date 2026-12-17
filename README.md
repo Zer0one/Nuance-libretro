@@ -448,9 +448,9 @@ The configuration entries applicable to dynamic compilation are:
   Note that these files can grow in size very quickly.  It is not uncommon for the files to
   grow beyond 500 megabytes or even wrap around the maximum file size of 4 GB, recommended: `Disabled`
 
-- **`[MPE3PacketHack]`** `Enabled`/`Disabled`: toggles a dynamic compiler hack that avoids e.g. a hang in T3K, recommended: `Enabled`
-  (otherwise (Disabled), for T3K please use the recommendation in GameCompatibility.txt instead)
-  (one can also choose `T3K` for the minimal subset needed to make T3Ks level select hang go away)
+- **`[MPE3PacketHack]`** `Enabled`/`Disabled`: a dynamic compiler hack that avoided a hang in T3K's level select in older builds. It slows
+  games down, the Samsung player by about a third, recommended: `Disabled`
+  (one can also choose `T3K` for the minimal subset that made T3Ks level select hang go away)
 
 - **`[Arm64NativeCode]`** `Enabled`/`Disabled`/`Auto`: Arm64 builds only. Compiles blocks to native Arm64 code; without it,
   Arm64 builds interpret every packet, whatever `[DynamicCompiler]` says. `Auto` enables it on Apple silicon Macs and
@@ -685,9 +685,9 @@ The constant propagation optimizations are still being debugged.  Most programs 
 be safely run with constant propagation turned on while others may not.  Dead code
 elimination is extremely buggy.  Some programs will appear to be working smoothly only
 to freeze unexpectedly later on.  Play around with compiler options to determine the best
-setting for a particular program.  The MPE3PacketHack is an option to enable in order to
-resolve e.g. T3K to hang during level selection. It may also fix (yet unknown) hangs
-in other apps/games.
+setting for a particular program.  The MPE3PacketHack option resolved a T3K hang during level
+selection in older builds. It is off by default; it may also fix (yet unknown) hangs in other
+apps/games.
 
 ### Pixel shader issues
 

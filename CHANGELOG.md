@@ -135,6 +135,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   which the program loader leaves pending on an MPE that only runs code in its
   own instruction RAM, no longer ends every chain of compiled blocks there. On
   an Apple M4 the Riddick film goes from 26% to 37% of real time in Fast.
+- `[MPE3PacketHack]` is now `Disabled` by default: the scheduler counts packets,
+  so the Tempest 3000 level select no longer needs it. The option stays. With
+  the change above, on an Apple M4 the Riddick film goes from 26% to 56% of real
+  time in Fast and from 36% to 59% in Full, and the CD-Audio test disc from 35%
+  to 80-99% and from 64% to 94-100%.
 - One MPEG decoder, the official project's `src/mpeg_hw.cpp`, for the Samsung
   DVD-N501 in Fast and Full and for games on the Nuance BIOS. This fork's own
   bitstream and macroblock model (`src/BduBitstream.cpp`, `src/BduMacroblock.h`,

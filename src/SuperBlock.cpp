@@ -1150,8 +1150,8 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
   // MPE3 packet hack (bMPE3PacketHack, see CompilerOptions): MPE3's system-bus
   // code may(!) contain a tight cross-MPE handshake (e.g. T3K level select: the
   // dispatch/spin loop around the 0x8003DE40 completion mailbox) that may(!)
-  // rely on per-packet interleaving with the sub-MPEs. The scheduler
-  // (NuanceMain.cpp) runs one whole native block per MPE per round-robin step
+  // rely on per-packet interleaving with the sub-MPEs. The scheduler used to
+  // run one whole native block per MPE per round-robin step
   // (cycleCounter += numPackets), whereas the interpreter advances one packet
   // per step - so batching MPE3's handshake packets into a multi-packet native
   // block lets MPE3 run a whole block ahead atomically, the sub-MPEs never get
@@ -1161,6 +1161,8 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
   // codegen bug. Capping MPE3's system-bus blocks to a single packet restores
   // the per-packet yielding for that loop; the other/sub-MPEs and MPE3 IRAM/overlay (the
   // heavy DSP work) keep full-length blocks, so the perf cost should be minimal.
+  // Off by default: the scheduler (MachineScheduler.cpp) now starts an MPE's next
+  // turn only once the others have executed as many packets.
   //
   // To tailor this to T3K's needs, the checked address range can even be further reduced to the bare
   // minimum needed to just avoid the level select hang.
