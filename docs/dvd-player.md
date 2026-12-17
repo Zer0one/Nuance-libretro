@@ -243,8 +243,12 @@ firmware's MPEG driver on MPE2. **FFmpeg (Faster)** (`src/MpegFfmpeg.cpp`, in bu
   the picture as usual. FFmpeg's picture is in SDRAM by then.
 - No firmware address is used. Navigation, menus, sound, subpictures, the information panel and the
   timing of the pictures stay the firmware's.
-- The chip model decodes a picture whose reference pictures FFmpeg has not seen (after a search) and
-  frames coded as two field pictures, which no test disc has.
+- FFmpeg takes every picture; the chip model never decodes one in its place. A picture FFmpeg cannot
+  decode, before a sequence header or without the reference pictures it needs (after a search),
+  leaves the frame as it was, as FFmpeg handles such a stream. Frames coded as two field pictures,
+  which no test disc has, are not handled yet: a notice says so once ("Field-coded MPEG-2 pictures
+  not supported with DVD Video Decoder: FFmpeg"). A build whose FFmpeg has no MPEG-2 decoder decodes
+  no pictures with this setting and says so.
 - The setting can change while a film plays.
 
 On an Apple M4 the Riddick film plays at 70% of real time in HLE and 72% in LLE, against 56% and

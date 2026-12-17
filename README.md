@@ -119,14 +119,14 @@ asked for.
 
 **Quick Menu → Core Options → System → System (Restart)** defaults to **NUON (Nuance BIOS)**, which runs NUON games only: DVD-Video discs, Video CDs, audio CDs and NUON enhanced DVDs are refused with a short notice such as "Video-CD Playback not supported with System: NUON (Nuance BIOS)". **Samsung DVD-N501** is the complete DVD player and takes every disc, NUON games too; it needs the XAA v1.2 NIC11 dump in the RetroArch system directory as `nuance/dvd-n501_xaa_ver1.2.nic11`. The options that apply only to the player are named **Samsung DVD-N501: …** and are always shown. **Samsung DVD-N501: Firmware Emulation (Restart)** defaults to **LLE**, which boots the player's firmware from reset; **HLE** runs the player's presentation engine and application on the emulator's BIOS and HAL. Both draw the film, subtitles and the player's menus with the same code and either renderer. No option switches to another mode by itself: what a mode lacks is refused with a notice. **Samsung DVD-N501: DVD Video System (Restart)** defaults to **Firmware Default**. Select **PAL (50 Hz)** to play PAL discs, with 576-line output at 50 Hz; NTSC discs keep their 480 lines at 60 Hz. DVD Region defaults to the firmware setting (region 1 on XAA v1.2). Choose a DVD region or **Region Free**, then restart the content. Both settings change the core's copies of the firmware and of the player's EEPROM, as a region free firmware does ([details](docs/dvd-player.md#dvd-region-and-tv-system)); the files are never written. **Samsung DVD-N501: DVD Video Decoder** defaults to **MPEG Hardware**, the emulated decoder. **FFmpeg (Faster)** decodes the film's pictures outside the emulated machine, at once and without a restart; menus, sound and subtitles stay the firmware's ([details](docs/dvd-player.md#video-decoder)). Place the player's EEPROM dump next to the flash as `nuance/dvd-n501_xaa_ver1.2.nic5`: LLE and HLE read its settings. It is optional: without it the player starts from the HAL's factory settings, kept in memory only, and a notice says so. Restart to apply.
 
-**CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. On Apple silicon this selection also applies to Samsung Full from board reset. The ARM64 JIT runs its startup check.
+**CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. The selection also applies to the Samsung firmware in LLE. The ARM64 JIT runs its startup check: if it fails, **JIT** refuses the content with a notice, and **Automatic** uses the interpreter and says so. Outside Apple silicon, **Automatic** runs the Samsung firmware with the interpreter, the only engine validated for it there.
 
 **Renderer (Reload Content)** is under **Video**. **Automatic** (the default)
 on macOS tries `gl` first only when that driver is configured in RetroArch.
 If RetroArch rejects it and allows driver switching, the core tries `glcore`.
 With any other configured driver, the first choice is `glcore`. If a switch
 would be needed, RetroArch must allow it. If OpenGL is unavailable, **Automatic**
-uses **Software** with the current driver and shows a notification. Software
+uses **Software** with the current driver and shows a notification; **OpenGL** refuses the content with a notice. Software
 composes the NUON main and overlay channels on the CPU and uses nearest-neighbor
 scaling. Close and reopen content after changing the renderer.
 
@@ -231,8 +231,8 @@ optional `nuance.cfg` override live in `~/Library/Application Support/Nuance`.
 Set `NUANCE_DATA_DIR` when launching from a shell to use a separate data directory.
 
 The shared Arm64 JIT was backported from [jake74's macos-arm64 branch](https://github.com/jake74/NuanceResurrection/tree/796f1b5b26145613ae645b6e45805757eee6e142).
-It is enabled by default and falls back to the interpreter if its startup
-self-test fails. The macOS standalone app uses SDL and a macOS OpenGL context.
+It is enabled by default; if its startup self-test fails the interpreter runs
+and the log says so. The macOS standalone app uses SDL and a macOS OpenGL context.
 
 The standalone app runs the same engine as the libretro core, on the same
 54 MHz machine scheduler: disc BIOS, direct CHD reading, guest file rules and

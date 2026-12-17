@@ -9,6 +9,17 @@ void StderrLine(const char *text) { fputs(text, stderr); }
 
 void (*messageHandler)(const char *) = StderrMessage;
 void (*lineHandler)(const char *) = StderrLine;
+void (*noticeHandler)(const char *) = StderrMessage;
+}
+
+void EngineNotice(const char *text)
+{
+  noticeHandler(text);
+}
+
+void SetEngineNoticeHandler(void (*notice)(const char *))
+{
+  noticeHandler = notice ? notice : StderrMessage;
 }
 
 void EngineLog(const char *text)

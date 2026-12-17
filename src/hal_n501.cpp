@@ -11,6 +11,7 @@
 #include "player_rom.h"
 #include "AriesBoard.h"
 #include "SamsungFrontDisplay.h"
+#include "EngineLog.h"
 
 extern NuonEnvironment nuonEnv;
 
@@ -675,7 +676,7 @@ void N501ApplyEepromSettings(uint8* const eeprom, const bool crcChecked)
   // Settings the player would not accept stay as they are: it replaces them with its defaults
   if(crcChecked && SettingsCrc(eeprom + CRC_START, CRC_LENGTH) != ReadBE16(eeprom + CRC))
   {
-    fprintf(stderr, "N501: the EEPROM's settings fail their check; TV system not set\n");
+    EngineNotice("PAL Video System not supported with this EEPROM image: its settings checksum fails");
     return;
   }
   eeprom[TV_SYSTEM] = 1;

@@ -23,6 +23,7 @@
 // GLES headers.
 #include <thread>
 #include <atomic>
+#include <mutex>
 #if defined(__APPLE__)
 #include <pthread/qos.h>
 #endif
@@ -94,6 +95,14 @@ static std::atomic<WorkerRequest> workerRequest{WorkerRequest::Idle};
 static uint64 lastWorkerFieldUs = 0;
 static void StopEmuThread();
 static void FirmwareNotice(const char *text);
+// Notices from the emulated machine, which can run on the emulation thread: shown by retro_run
+static std::mutex engineNoticeLock;
+static std::vector<std::string> engineNotices;
+static void QueueNotice(const char *text)
+{
+    std::lock_guard<std::mutex> lock(engineNoticeLock);
+    engineNotices.emplace_back(text);
+}
 
 // GLWindow stubs for libretro (no windowing needed)
 #include "GLWindow.h"
@@ -815,7 +824,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
           { "5", "Region 5 (Russia, South Asia, Much of Africa)" }, { "6", "Region 6 (Mainland China)" }, { "7", "Region 7 (Reserved)" }, { "8", "Region 8 (International Airlines and Ships)" }}, "firmware" },
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content)", nullptr,
-          "Select how the NUON processors execute code. Automatic uses the configured engine. Reload content to apply.",
+          "Select how the NUON processors execute code. Automatic uses the configured engine; it takes the interpreter where the JIT fails its self-test and, outside Apple silicon, for the Samsung DVD-N501 firmware. Reload content to apply.",
           nullptr, "system",
           {{ "auto", "Automatic" }, { "interpreter", "Interpreter" }, { "jit", "JIT" }}, "auto" },
 #endif
@@ -1029,6 +1038,7 @@ void retro_init(void)
     SetEngineLogHandlers(libretro_log_info, EngineLogLine);
 
     SetSamsungBoardNotice(FirmwareNotice);
+    SetEngineNoticeHandler(QueueNotice);
     // The player's settings start from the .nic5, or the factory's, and are never written
     n501SettingsInMemory = true;
     fflush(stderr);
@@ -1084,8 +1094,14 @@ static void InitGuestWithSelectedEngine(bool bootMiniBios)
     nuonEnv.Init(bootMiniBios);
 
 #if !defined(USE_A64_JIT) || !defined(__APPLE__)
-    // Full firmware execution has been validated with the Apple ARM64 backend.
-    if (!bootMiniBios) {
+    // Full firmware execution has been validated with the Apple ARM64 backend only: elsewhere
+    // Automatic runs the Samsung firmware with the interpreter, as its info text says; CPU Engine
+    // JIT runs the JIT, as selected.
+    if (!bootMiniBios
+#ifdef NUANCE_CORE_CPU_OPTION
+        && strcmp(CoreOption("nuance_cpu_engine", "auto"), "jit")
+#endif
+        ) {
         nuonEnv.compilerOptions.bAllowCompile = false;
         nuonEnv.compilerOptions.bArm64NativeCode = false;
         log_printf("libretro: CPU engine: Interpreter\n");
@@ -1127,8 +1143,11 @@ static void InitGuestWithSelectedEngine(bool bootMiniBios)
         const bool passed = A64_JitSelfTest(selfTest, sizeof(selfTest));
         log_printf("libretro: Arm64 JIT self-test: %s\n", selfTest);
         if (!passed) {
+            // Only Automatic gets here: LoadContent refuses CPU Engine JIT on such a machine
             nuonEnv.compilerOptions.bArm64NativeCode = false;
-            log_printf("libretro: Arm64 JIT disabled, using the interpreter\n");
+            static bool told;
+            if (!told) QueueNotice("JIT not supported on this machine (self-test failed): CPU Engine Automatic uses the Interpreter");
+            told = true;
         } else if (const char* const diffTest = getenv("NUANCE_A64_DIFFTEST")) {
             // <trials>[,<seed>]: check the emitter against the interpreter on random code.
             unsigned trials = 0, seed = 1;
@@ -1280,6 +1299,44 @@ static void NoticeNotSupported(const char *function, const char *mode)
     char text[256];
     snprintf(text, sizeof(text), "%s not supported with System: %s", function, mode);
     Notice(RETRO_LOG_WARN, text);
+}
+
+// The options that apply only to the Samsung player: changed while a NUON game runs, they are
+// said to be not supported, once per change
+static const struct { const char *key, *label; } samsungOnlyOptions[] = {
+    { "nuance_n501_firmware", "Firmware Emulation" }, { "nuance_n501_video_system", "DVD Video System" },
+    { "nuance_n501_dvd_region", "DVD Region" }, { "nuance_n501_video_decoder", "DVD Video Decoder" },
+    { "nuance_n501_display", "Front Display" }, { "nuance_n501_display_position", "Display Position" },
+    { "nuance_n501_display_opacity", "Display Background Opacity" },
+};
+static std::string samsungOnlyValues[sizeof(samsungOnlyOptions) / sizeof(samsungOnlyOptions[0])];
+static bool samsungSystemAtLoad;
+static bool playerStateNoticeShown;
+
+static void CaptureSamsungOnlyOptions()
+{
+    for (size_t i = 0; i < std::size(samsungOnlyOptions); ++i)
+        samsungOnlyValues[i] = CoreOption(samsungOnlyOptions[i].key, "");
+}
+
+static void NoticeSamsungOnlyOptions()
+{
+    for (size_t i = 0; i < std::size(samsungOnlyOptions); ++i) {
+        const char *value = CoreOption(samsungOnlyOptions[i].key, "");
+        if (samsungOnlyValues[i] == value) continue;
+        samsungOnlyValues[i] = value;
+        if (samsungSystemAtLoad) continue;
+        const std::string function = std::string("Samsung DVD-N501: ") + samsungOnlyOptions[i].label;
+        NoticeNotSupported(function.c_str(), "NUON (Nuance BIOS)");
+    }
+}
+
+// Save states are the Nuance BIOS's: the player has none yet
+static void NoticePlayerStates()
+{
+    if (playerStateNoticeShown || !PlayerROM_IsPlayerRunning()) return;
+    playerStateNoticeShown = true;
+    NoticeNotSupported("Save States", "Samsung DVD-N501 (HLE)");
 }
 
 // Missing or wrong files, and the board's own notices
@@ -1471,8 +1528,10 @@ static bool SelectVideoRenderer()
                        hw_render.context_type == RETRO_HW_CONTEXT_OPENGL_CORE ? " Core" : "");
             return true;
         }
-        if (requireOpenGL)
+        if (requireOpenGL) {
+            Notice(RETRO_LOG_WARN, "Renderer OpenGL not supported with the frontend's video driver");
             return false;
+        }
         softwareFallbackNoticePending = true;
     }
 
@@ -1485,6 +1544,17 @@ static bool SelectVideoRenderer()
 
 static bool LoadContent(std::string path, bool restarting)
 {
+#if defined(NUANCE_CORE_CPU_OPTION) && defined(USE_A64_JIT)
+    // CPU Engine JIT is used as selected or not at all
+    if (!strcmp(CoreOption("nuance_cpu_engine", "auto"), "jit")) {
+        char selfTest[256];
+        if (!A64_JitSelfTest(selfTest, sizeof(selfTest))) {
+            log_printf("libretro: Arm64 JIT self-test: %s\n", selfTest);
+            Notice(RETRO_LOG_WARN, "CPU Engine JIT not supported on this machine (self-test failed)");
+            return false;
+        }
+    }
+#endif
     std::vector<uint8> flash;
     const bool hle = HleSelected();
     if (SamsungSystemSelected()) {
@@ -1502,6 +1572,9 @@ static bool LoadContent(std::string path, bool restarting)
     }
 
     if (SamsungSystemSelected()) NoticeFactorySettings();
+    samsungSystemAtLoad = SamsungSystemSelected();
+    playerStateNoticeShown = false;
+    CaptureSamsungOnlyOptions();
     if (restarting) UnloadContent(false);
     frontendContentPath = path;
     samsungHleSelectedAtLoad = hle;
@@ -1877,8 +1950,16 @@ void retro_run(void)
 
     if (softwareFallbackNoticePending) {
         softwareFallbackNoticePending = false;
-        retro_message message{ "Nuance: OpenGL unavailable. Using the software renderer.", 4 * VIDEO_HZ };
-        environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+        Notice(RETRO_LOG_WARN, "OpenGL not supported by the frontend's video driver: Renderer Automatic uses Software");
+    }
+    {
+        std::vector<std::string> notices;
+        {
+            std::lock_guard<std::mutex> lock(engineNoticeLock);
+            notices.swap(engineNotices);
+        }
+        for (const std::string &text : notices)
+            Notice(RETRO_LOG_WARN, text.c_str());
     }
 
     // Input
@@ -1889,6 +1970,7 @@ void retro_run(void)
             buttons[port] = GetInputButtons(port);
     bool optionsChanged = false;
     environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &optionsChanged);
+    if (optionsChanged) NoticeSamsungOnlyOptions();
     bool requestedFastForward = false;
     if (!environ_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &requestedFastForward))
         requestedFastForward = false;
@@ -2306,7 +2388,10 @@ size_t retro_serialize_size(void)
 bool retro_serialize(void *data, size_t size)
 {
     if (!retro_serialize_size()) return false;
-    if (!canTransferSlot()) return false;
+    if (!canTransferSlot()) {
+        NoticePlayerStates();
+        return false;
+    }
     SlotInput input{};
     for (size_t i = 0; i < spinners.size(); ++i) {
         const auto &p = spinners[i];
@@ -2325,7 +2410,10 @@ bool retro_serialize(void *data, size_t size)
 bool retro_unserialize(const void *data, size_t size)
 {
     if (!retro_serialize_size()) return false;
-    if (!canTransferSlot()) return false;
+    if (!canTransferSlot()) {
+        NoticePlayerStates();
+        return false;
+    }
     SlotInput input{};
     try {
         if (!ReadGameplaySlot(data, size, input, slotContent, mountedBootPrefix)) return false;

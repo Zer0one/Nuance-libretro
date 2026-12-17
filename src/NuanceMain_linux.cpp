@@ -352,7 +352,7 @@ int main(int argc, char* argv[])
     fprintf(stderr, "Arm64 JIT self-test: %s\n", result);
     if (!passed) {
       nuonEnv.compilerOptions.bArm64NativeCode = false;
-      fprintf(stderr, "Using the interpreter.\n");
+      fprintf(stderr, "JIT not supported on this machine (self-test failed): the Interpreter runs.\n");
     }
   }
 #endif

@@ -52,6 +52,18 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- No implicit fallbacks: a selected mode is used as selected, and what it
+  lacks gives a short notice. DVD Video Decoder FFmpeg takes every picture (the
+  MPEG hardware model no longer decodes the ones FFmpeg could not: pictures
+  without their references after a search, field pictures, a build without
+  FFmpeg's MPEG-2 decoder); field-coded pictures are not handled yet and say
+  so. CPU Engine JIT runs the JIT or, if its self-test fails, refuses the
+  content; Automatic tells when it takes the interpreter, and outside Apple
+  silicon CPU Engine JIT also runs the Samsung firmware with the JIT. Renderer
+  OpenGL without an OpenGL context says why the content does not start. PAL
+  with an EEPROM whose settings fail their checksum, save states while the
+  player runs in HLE, and a Samsung-only option changed while a NUON game runs
+  give a notice instead of being ignored.
 - Core options: **System (Restart)** replaces BIOS and Start Mode. **NUON
   (Nuance BIOS)**, the default, runs NUON games only; DVD-Video discs, Video
   CDs, audio CDs and NUON enhanced DVDs are refused with a short notice (for

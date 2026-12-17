@@ -13,7 +13,7 @@ namespace MpegFfmpeg {
 
 #ifdef NUANCE_DVD_PLAYBACK
 bool Available();
-// Pictures are taken over from the next I picture on
+// Pictures are taken over from the next picture on
 void Enable(bool enable);
 #else
 inline bool Available() { return false; }

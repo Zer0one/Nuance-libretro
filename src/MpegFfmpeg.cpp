@@ -17,10 +17,8 @@ namespace {
 
 constexpr uint8 PICTURE_START_CODE = 0x00;
 constexpr uint8 LAST_SLICE_START_CODE = 0xAF;
-constexpr uint8 SEQUENCE_START_CODE = 0xB3;
 constexpr uint8 EXTENSION_START_CODE = 0xB5;
 constexpr uint32 PICTURE_CODING_EXTENSION = 8;
-constexpr uint32 I_PICTURE = 1, B_PICTURE = 3;
 
 class FfmpegPictureDecoder final : public MpegPictureDecoder
 {
@@ -50,11 +48,11 @@ public:
     data.clear();
     scanned = 0;
     slices = false;
-    pictureType = references = 0;
-    sequence = fieldPicture = false;
+    fieldPicture = false;
     pictureEnd = 0;
     taken = haveFrame = false;
-    avcodec_flush_buffers(context);
+    if(context)
+      avcodec_flush_buffers(context);
   }
 
   void Receive(const uint64 position, const uint8 a, const uint8 b) override
@@ -70,14 +68,15 @@ public:
   {
     // The end may have been read ahead, and the picture decoded already
     const bool ended = pictureEnd >= position;
-    const uint32 type = ended ? endedType : pictureType;
-    const uint32 known = ended ? endedReferences : references;
-    // FFmpeg needs a sequence header first. The fields of a frame coded one by one stay
-    // with the driver: no test disc has them
-    if(!sequence || (ended ? endedFieldPicture : fieldPicture))
-      return false;
-    if(type != I_PICTURE && known < (type == B_PICTURE ? 2U : 1U))
-      return false;
+    // FFmpeg takes every picture: the MPEG hardware model never decodes one in its place. A picture
+    // FFmpeg cannot decode (before a sequence header, or without the reference pictures it needs, as
+    // after a jump) leaves the frame as it was. Fields of a frame coded one by one are not handled
+    // yet (no test disc has them): the user is told once.
+    if((ended ? endedFieldPicture : fieldPicture) && !fieldNoticeShown)
+    {
+      fieldNoticeShown = true;
+      EngineNotice("Field-coded MPEG-2 pictures not supported with DVD Video Decoder: FFmpeg");
+    }
     if(!ended)
       haveFrame = false;
     taken = true;
@@ -124,7 +123,7 @@ private:
       }
       const uint8 code = data[scanned + 3];
       const bool extension = code == EXTENSION_START_CODE;
-      if((code == PICTURE_START_CODE && scanned + 6 > data.size()) || (extension && scanned + 7 > data.size()))
+      if(extension && scanned + 7 > data.size())
         return; // the fields read below have not arrived
       if(code != PICTURE_START_CODE && code <= LAST_SLICE_START_CODE)
         slices = true;
@@ -132,13 +131,8 @@ private:
       {
         if(slices)
           EndPicture();
-        if(code == SEQUENCE_START_CODE)
-          sequence = true;
-        else if(code == PICTURE_START_CODE)
-        {
-          pictureType = (data[scanned + 5] >> 3) & 7;
+        if(code == PICTURE_START_CODE)
           fieldPicture = false;
-        }
         else if(extension && (data[scanned + 4] >> 4) == PICTURE_CODING_EXTENSION)
           fieldPicture = (data[scanned + 6] & 3) != 3; // picture_structure
       }
@@ -149,12 +143,8 @@ private:
   void EndPicture()
   {
     pictureEnd = dataStart + scanned;
-    endedType = pictureType;
-    endedReferences = references;
     endedFieldPicture = fieldPicture;
     Decode((int)scanned);
-    if(pictureType != B_PICTURE && (pictureType == I_PICTURE || references))
-      references = std::min(references + 1, 2U);
     data.erase(data.begin(), data.begin() + scanned);
     dataStart += scanned;
     scanned = 0;
@@ -165,7 +155,7 @@ private:
   void Decode(const int size)
   {
     haveFrame = false;
-    if(av_new_packet(packet, size) < 0)
+    if(!context || av_new_packet(packet, size) < 0)
       return;
     std::copy_n(data.begin(), size, packet->data);
     const int sent = avcodec_send_packet(context, packet);
@@ -209,14 +199,12 @@ private:
   size_t scanned = 0;
   uint64 dataStart = 0;                // their position in the stream
   bool slices = false;                 // the data hold slices of the current picture
-  uint32 pictureType = 0, references = 0;
-  bool sequence = false;               // a sequence header has arrived
   bool fieldPicture = false;           // a picture is one field
   uint64 pictureEnd = 0;               // of the last complete picture
-  uint32 endedType = 0, endedReferences = 0;
   bool endedFieldPicture = false;
   bool taken = false, haveFrame = false;
   uint64 takenAt = 0;
+  bool fieldNoticeShown = false;
   Plane planes[2] = {};
 };
 
@@ -234,12 +222,10 @@ void MpegFfmpeg::Enable(const bool enable)
     mpegPictureDecoder = nullptr;
     return;
   }
+  // Without FFmpeg's decoder the pictures are still taken from the MPEG hardware model, and none is
+  // decoded: the selected decoder is used, and the user is told
   auto* const decoder = new FfmpegPictureDecoder;
-  if(decoder->Open())
-    mpegPictureDecoder = decoder;
-  else
-  {
-    delete decoder;
-    EngineLogf("FFmpeg has no MPEG-2 video decoder: the MPEG hardware model decodes\n");
-  }
+  if(!decoder->Open())
+    EngineNotice("DVD Video Decoder FFmpeg not supported by this build (no MPEG-2 decoder)");
+  mpegPictureDecoder = decoder;
 }
