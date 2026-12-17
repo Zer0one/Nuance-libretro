@@ -69,6 +69,10 @@ git log --oneline upstream/master..jake74/macos-arm64
   draws it over the picture. How the standalone app shows a second display is
   andkrau's choice.
 
+- **`MPE3PacketHack`.** This fork's `nuance.cfg` defaults it to Disabled
+  (official: Enabled): with the machine scheduler the Tempest 3000 level
+  select works without it. Candidate for removal upstream (ROADMAP).
+
 ## Merged local history
 
 | Source | Revision | How |
