@@ -254,16 +254,18 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
         if (schedulerCycle >= hardwareTimer0.nextInterrupt)
             AdvanceAriesTimer0(schedulerCycle);
 
-        if (nuonEnv.executePlayerFlash && schedulerCycle >= playerRaster.next)
+        // Only the Samsung firmware programs these devices; idle, they are never due
+        if (schedulerCycle >= playerRaster.next)
             AdvancePlayerRaster(schedulerCycle);
-        if (nuonEnv.executePlayerFlash && schedulerCycle >= playerControllers.next)
+        if (schedulerCycle >= playerControllers.next)
             playerControllers.Advance(nuonEnv, schedulerCycle);
-        if (nuonEnv.executePlayerFlash && schedulerCycle >= playerAudio.next)
+        if (schedulerCycle >= playerAudio.next)
             playerAudio.Advance(nuonEnv, schedulerCycle);
         if (nuonEnv.pendingCommRequests)
             DoCommBusController();
 
-        if (nuonEnv.executePlayerFlash && (nuonEnv.debugCtrl & NuonEnvironment::SystemReset)) {
+        // comm.cpp accepts the request from the Samsung firmware only
+        if (nuonEnv.debugCtrl & NuonEnvironment::SystemReset) {
             EngineLogf("libretro: N501 Aries system reset requested by firmware\n");
             leavePlayer();
             return MachineFieldEnd::SystemReset; // The next field starts a fresh scheduler epoch.
@@ -416,11 +418,11 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
 
 MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
 {
-    MpegFfmpeg::Enable(nuonEnv.ffmpegVideo && (nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning()));
+    MpegFfmpeg::Enable(nuonEnv.ffmpegVideo && PlayerFirmwareRunning());
     // NUANCE_MPE_HZ does not change the player's pace, and an unlimited fast
     // forward has none.
     const bool unlimited = options.fastForward && options.fastClockRate == 0.0;
-    if (!unlimited && (nuonEnv.bPEPump || nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning()))
+    if (!unlimited && (nuonEnv.bPEPump || PlayerFirmwareRunning()))
         return RunField<true>(options);
     pace.active = false;
     return RunField<false>(options);

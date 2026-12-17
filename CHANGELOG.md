@@ -64,6 +64,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with an EEPROM whose settings fail their checksum, save states while the
   player runs in HLE, and a Samsung-only option changed while a NUON game runs
   give a notice instead of being ignored.
+- The scheduler runs the Samsung board's raster timer, controller bus and audio
+  DMA by their own state (idle, they are never due; they are cleared when the
+  content is unloaded), and the reset request and the external host by the
+  bus state, no longer by asking for the mode.
 - Core options: **System (Restart)** replaces BIOS and Start Mode. **NUON
   (Nuance BIOS)**, the default, runs NUON games only; DVD-Video discs, Video
   CDs, audio CDs and NUON enhanced DVDs are refused with a short notice (for

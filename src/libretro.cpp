@@ -767,7 +767,7 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
 #else
     DiscBios::SetButtons(buttons[0]);
 #endif
-    if (nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning())
+    if (PlayerFirmwareRunning())
         PollRemoteKeys();
     if (nuonEnv.executePlayerFlash) {
         for (unsigned port = 0; port < buttons.size(); ++port) {

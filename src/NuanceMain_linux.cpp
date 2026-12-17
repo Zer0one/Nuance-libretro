@@ -405,7 +405,7 @@ int main(int argc, char* argv[])
         ResetPlayerBoard(true);
       if (nuonEnv.executePlayerFlash)
         PlayPlayerAudio();
-      if (nuonEnv.trigger_render_video && (nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning()))
+      if (nuonEnv.trigger_render_video && PlayerFirmwareRunning())
         PollPlayerRemote();
 #else
       if (RunMachineField({}) == MachineFieldEnd::SystemReset)

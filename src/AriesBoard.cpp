@@ -448,6 +448,15 @@ void ClearSamsungMedia()
 {
     discDrive = {};
     playerDisk = {};
+    // Idle devices are never due: the scheduler runs them without asking for the mode
+    playerAudio = {};
+    playerControllers = {};
+    playerRaster = {};
+}
+
+bool PlayerFirmwareRunning()
+{
+    return nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning();
 }
 
 void AdvancePlayerRaster(uint64 cycle)

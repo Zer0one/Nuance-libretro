@@ -52,6 +52,8 @@ SamsungFlashRead ReadSamsungFlash(const std::string &path, std::vector<uint8> &i
 uint32 BeginSamsungBoardReset(bool chipReset, const std::string &contentPath, const std::vector<uint8> &flash);
 void FinishSamsungBoardReset(bool chipReset, uint32 debugConfig);
 void ClearSamsungMedia();
+// The Samsung player's firmware runs: from reset on the board model (LLE) or on the Nuance BIOS (HLE)
+bool PlayerFirmwareRunning();
 
 // Disc tray and medium, for the host's disc control.
 bool SamsungPlayerHasMedia();

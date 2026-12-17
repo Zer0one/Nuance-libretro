@@ -569,7 +569,7 @@ void DoCommBusController(void)
     // A read needs a free receive slot. Preserve an unread packet and use
     // the same retry/failure convention as an MPE-to-MPE transfer.
     if(((dmaReply || (reg.value && !write)) && (sender.commctl & COMM_DISABLED_BITS)) ||
-       (nuonEnv.executePlayerFlash && target == COMM_ID_EXTERNAL_HOST && nuonEnv.busConfig.hostReceive.full))
+       (target == COMM_ID_EXTERNAL_HOST && nuonEnv.busConfig.hostReceive.full))
     {
       if(!(sender.commctl & COMM_XMIT_RETRY_BIT))
       {
