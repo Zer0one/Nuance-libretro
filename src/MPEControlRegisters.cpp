@@ -163,7 +163,11 @@ uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48
     {
       if((address & 0x0FU)==0x0CU)
         //commrecv3: reading this register clears recv buffer full bit in commctl
+      {
+        if(commctl & COMM_RECV_BUFFER_FULL_BIT)
+          CommRecvBufferEmptied(mpeIndex);
         commctl &= ~COMM_RECV_BUFFER_FULL_BIT;
+      }
       //scalar commrecv register
       return commrecv[(address & 0x0FU)>>2];
     }

@@ -162,6 +162,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- The comm bus now takes 4 cycles to carry a packet. Before, a packet waiting for
+  a full receive buffer arrived in the same cycle the receiver read `commrecv`,
+  before it read `comminfo`. The Samsung firmware then dropped a Video CD packet
+  now and then, which broke a few picture blocks of Pulp Fiction in Fast and Full.
 - MPEG field predictions took the vertical half-pel from the wrong bit of the
   motion command and never interpolated, so interlaced DVDs (Riddick) drifted
   from the source within a group of pictures.

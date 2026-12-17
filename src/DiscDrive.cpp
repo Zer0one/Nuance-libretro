@@ -115,6 +115,10 @@ void AdvanceDiscInput(uint64_t cycle)
             (bus.audioInput2Format & 0x8000u) || (throughCdi && (bus.cdiConfig & (1u<<26)))) return;
         auto& receiver=nuonEnv.mpe[target];
         if (receiver.commctl & (COMM_DISABLED_BITS | COMM_RECV_BUFFER_FULL_BIT)) return;
+        if (const uint64_t ready=CommRecvReadyCycle(target,cycle); ready!=cycle) {
+            drive.nextPacket=ready;
+            return;
+        }
         unsigned tag,period;
         if (!drive.cd->NextPacket(throughCdi,receiver.commrecv,tag,period)) {
             drive.nextPacket=DiscDrive::Never;
@@ -148,6 +152,10 @@ void AdvanceDiscInput(uint64_t cycle)
     auto &receiver = nuonEnv.mpe[dest];
     if (receiver.commctl & COMM_DISABLED_BITS) {
         drive.nextPacket = cycle + 16;
+        return;
+    }
+    if (const uint64_t ready = CommRecvReadyCycle(dest, cycle); ready != cycle) {
+        drive.nextPacket = ready;
         return;
     }
     if (!drive.offset && !drive.frame.Load(*drive.disc, drive.sector, drive.mediumSize)) {

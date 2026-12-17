@@ -35,5 +35,9 @@ bool AccessAriesTimer0(uint32 reg, bool write, uint32 &value);
 uint32 GetCommTransmitter();
 void RestoreCommTransmitter(uint32 id);
 void DoCommBusController(void);
+// A receive buffer emptied by reading commrecv3 takes the next packet only once that packet has
+// crossed the comm bus. These give the first cycle at which MPE mpe can receive again.
+void CommRecvBufferEmptied(uint32 mpe);
+uint64 CommRecvReadyCycle(uint32 mpe, uint64 cycle);
 
 #endif

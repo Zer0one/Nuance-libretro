@@ -13,6 +13,7 @@ extern SamsungSpb samsungSpb;
 #include "video.h"
 #include "NuonEnvironment.h"
 #include "pe_loader.h"
+#include "MachineScheduler.h"
 
 extern NuonEnvironment nuonEnv;
 extern uint32 vdgCLUT[];
@@ -25,6 +26,26 @@ static uint32 currentTransmitID = 0;
 void (*onMissingCommDevice)(uint32, uint32) = nullptr;
 uint32 GetCommTransmitter() { return currentTransmitID; }
 void RestoreCommTransmitter(uint32 id) { currentTransmitID = id & 3; }
+
+// A packet takes this many cycles to cross the comm bus: four 32-bit transfers. The figure is an
+// estimate; what matters is that it is not zero. A sender waiting for a full receive buffer does
+// not land its packet in the cycle the receiver reads commrecv, before the receiver has read the
+// comminfo and commctl of the packet it took. The Samsung DVD-N501 firmware reads comminfo after
+// commrecv in MPE1's CD handler; a packet from MPE0 in between made it drop a CD packet.
+static constexpr uint64 COMM_PACKET_TRANSFER_CYCLES = 4;
+static uint64 commRecvEmptied[4];
+
+void CommRecvBufferEmptied(uint32 mpe)
+{
+  if(mpe < 4) commRecvEmptied[mpe] = MachineCycle();
+}
+
+uint64 CommRecvReadyCycle(uint32 mpe, uint64 cycle)
+{
+  // A machine cycle below the mark is a new scheduler epoch: the buffer has long been free.
+  const uint64 ready = commRecvEmptied[mpe & 3] + COMM_PACKET_TRANSFER_CYCLES;
+  return (cycle < commRecvEmptied[mpe & 3] || cycle >= ready) ? cycle : ready;
+}
 
 struct BusRegister
 {
@@ -303,6 +324,9 @@ void DoCommBusController(void)
   // the same transmit failure/retry path as a disabled receive buffer.
   if(target < 4 || (nuonEnv.executePlayerFlash && target < 0x40))
   {
+    // The bus is still moving a packet into the target's receive buffer.
+    if(target < 4 && CommRecvReadyCycle(target, MachineCycle()) != MachineCycle())
+      return;
     if(target < 4 && !(nuonEnv.mpe[target].commctl & COMM_DISABLED_BITS))
     {
       nuonEnv.mpe[currentTransmitID].commctl &= ~(COMM_XMIT_BUFFER_FULL_BIT);

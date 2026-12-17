@@ -813,7 +813,11 @@ is running, as they would on hardware, where a level 1 interrupt handler calls t
 The communications bus is fully supported for communications between MPEs.
 Similar to DMA implementation, the real world latency of the Comm Bus is not
 emulated and it is possible for a target MPE to receive a sent packet in the
-same cycle in which it was sent.
+same cycle in which it was sent. One exception: a receive buffer emptied by
+reading `commrecv3` accepts the next packet only 4 cycles later
+(`COMM_PACKET_TRANSFER_CYCLES`, an estimate). Without it, a packet waiting for
+that buffer arrived before the receiver read the `comminfo` of the packet it
+had taken. The Samsung DVD-N501 firmware reads `comminfo` after `commrecv`.
 
 On MPE3 the BIOS's level 2 comm interrupt handler only queues each received packet
 (up to 63) and raises level 1 interrupt 3. The level 1 handler for interrupt 3 then
