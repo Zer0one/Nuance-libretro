@@ -232,6 +232,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   refused.
 
 ### Removed
+- A second copy of the `NUANCE_ARM64_JIT`, `NUANCE_MPE3_HACK` and
+  `NUANCE_MAX_FPS` overrides in `NuonEnvironment::Init()`, left by a merge. No
+  change in behaviour.
 - The "Tempest 3000: Frame Rate Hack" core option. With the 54 MHz scheduler
   Tempest 3000 never reaches its 30 FPS cap (about 14 frames a second in
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.

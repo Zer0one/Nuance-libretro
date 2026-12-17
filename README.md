@@ -165,6 +165,7 @@ path with FFmpeg. CMake finds `libavformat`, `libavcodec`, `libavutil` and
 and MPEG-video demuxers, MPEG-2 and AC-3 decoders, and their parsers.
 Both DVD flags apply to the core and the standalone app and are off by default.
 `NUANCE_DVD_PLAYBACK` also adds the **DVD Video Decoder** option of the Samsung player.
+With the Nuance BIOS it also stands in for the missing presentation engine: the movies a game hands to it (`API_PresentVOB`, `src/PresentationEngine.cpp`), such as Ballistic's and Freefall 3050 A.D.'s, play through FFmpeg, and builds without `NUANCE_DVD_PLAYBACK` do not show them. Games that decode MPEG themselves, such as Iron Soldier 3, use the model of the MPEG hardware (`src/mpeg_hw.cpp`) in every build.
 The optional build flag `-DNUANCE_DVD_CSS=ON` adds libdvdread (6.1 or later). Protected Samsung playback also needs its libdvdcss backend. DVD-Video packs are read from the mounted ISO or CHD. The Samsung firmware navigates the disc.
 
 This path plays contiguous DVD cells from the mounted disc. The Libretro core reads DVD CHDs and single-track cooked MODE1 CD CHDs on demand with libchdr. Only the boot executable is extracted. Other CHD layouts retain the existing ISO extraction path.
