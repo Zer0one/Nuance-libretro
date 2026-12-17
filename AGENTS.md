@@ -68,6 +68,8 @@ git for-each-ref --no-merged=upstream/master --format='%(refname:short)' refs/re
   for the item.
 - Update README, ROADMAP and CHANGELOG in the same commit as the change.
 - Private notes, evidence and diagnostic builds go in `.local/` (ignored).
+- When new tasks emerge during work, do now only what the current goal needs
+  and record the rest in ROADMAP.md as items to evaluate later.
 
 ## Build
 
