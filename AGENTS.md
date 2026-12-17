@@ -50,7 +50,9 @@ git for-each-ref --no-merged=upstream/master --format='%(refname:short)' refs/re
   Actions run (manual dispatch included): explicit ok for that action each time.
   A roadmap entry or approval to implement is not enough.
 - Alert Andrea **before** introducing per-game behavior. The named Tempest 3000
-  hacks are explicit exceptions: labelled, optional, off by default.
+  hacks are explicit exceptions: labelled, optional, off by default. A hack that
+  a game needs to be playable, when the shared model cannot be fixed, is on by
+  default for that game only (Auto), with the cause recorded in ROADMAP.md.
 - Nuance BIOS is the default. Start Mode (Fast/Full) is visible only with the
   Samsung BIOS and defaults to Fast. Retiring Fast requires evidence that Full
   covers its use cases.
