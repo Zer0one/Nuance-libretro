@@ -7,6 +7,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- macOS app: the Samsung DVD-N501 firmware. With `[PlayerROM]`, DVD-Video
+  discs, Video CDs and audio CDs go to the player, and `[PlayerStartMode] Full`
+  boots its board from reset as the core's Full start mode does (default
+  Fast). The board's audio, the keyboard remote and the region and PAL
+  settings work as in the core.
 - Samsung DVD-N501 firmware path (XAA v1.2 dump in `system/nuance/`):
   Fast and Full start modes, Aries bus devices, audio and video DMA, CDI and
   drive commands, front panel, RetroPad discovery, ordinary DVD Setup, search,
@@ -47,6 +52,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- The NIC11 image check, the player EEPROM, the remote's keyboard keys and the
+  Samsung front display's contents (`SamsungFrontPanel::View()`) are shared by
+  the core and the macOS app.
 - Samsung DVD-N501: Fast and Full read discs with one drive and one CDI model.
   The drive passes sectors at 1x on the machine clock in both start modes (Fast
   delivered DVD data at twice the rate and sent about two thirds of it again);

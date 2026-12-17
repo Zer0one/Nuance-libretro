@@ -87,6 +87,15 @@ public:
     LoadFromFile("FlashEEPROM.bin");
     macPersistenceEnabled = true;
   }
+  // The player firmware takes the flash's place: the games' flash is written out first and comes
+  // back with EnableMacPersistence.
+  void SuspendMacPersistence()
+  {
+    if(macPersistenceEnabled)
+      SaveToFile("FlashEEPROM.bin");
+    macPersistenceEnabled = false;
+  }
+  bool MacPersistenceEnabled() const { return macPersistenceEnabled; }
 #endif
 
   uint8 *GetBasePointer()

@@ -270,6 +270,12 @@ public:
   // ring, without an audio interrupt. Returns false if the ring isn't ready or has no free slot.
   bool PushAudioPeriod(const uint8* pPeriod);
 
+  // Audio that does not come from the Nuon audio DMA (the Samsung DVD-N501's Aries audio DMA): the
+  // host output opens at rate, and native 16-bit stereo frames go to its ring. Returns false if the
+  // ring has no room for them.
+  void OpenHostAudio(uint32 rate);
+  bool WriteHostAudio(const int16_t* frames, uint32 count);
+
   // Audio DMA with the sample interrupt (ENABLE_SAMP_INT, used by libSYNTH). The interrupt comes each time
   // the DMA fetches AUDIO_DMA_FETCH_BYTES (8 stereo samples), so 4000 times a second at 32 kHz. Programs
   // count these interrupts to follow the DMA pointer: none may be lost, and the fetches must keep pace
@@ -468,6 +474,7 @@ public:
   std::string presentationEngineFile; // unpacked presentation engine COFF image from a player firmware, loaded by LoadPE ([PresentationEngine])
   std::string playerROMFile; // DVD player firmware ROM: video discs start its player application ([PlayerROM])
   std::string playerEEPROMFile; // the player's EEPROM image, read only: its settings ([PlayerEEPROM])
+  bool playerFullStart = false; // the standalone app boots the player's flash itself ([PlayerStartMode] Full)
 
   bool bAlwaysOnTop; // keep the display window above all other windows once a program is loaded
 

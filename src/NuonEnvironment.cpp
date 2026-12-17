@@ -454,6 +454,35 @@ bool NuonEnvironment::PushAudioPeriod(const uint8* pPeriod)
   return WriteAudioRing(pPeriod, audioRingPeriodBytes);
 }
 
+void NuonEnvironment::OpenHostAudio(const uint32 rate)
+{
+  if(audioRing && audioDeviceRate == rate)
+    return;
+  CloseAudio();
+  nuonAudioPlaybackRate = rate;
+  nuonAudioBufferSize = ((rate / 50) * 4) << 1; // two 20 ms periods of 16-bit stereo
+  InitAudio();
+}
+
+bool NuonEnvironment::WriteHostAudio(const int16_t* const frames, const uint32 count)
+{
+  const uint32 numBytes = count * 4;
+  if(!audioRing || numBytes == 0)
+    return false;
+  const uint32 ringSize = audioRingSize;
+  const uint32 w = audioRingWritePos.load(std::memory_order_relaxed);
+  const uint32 r = audioRingReadPos.load(std::memory_order_acquire);
+  if((w - r) + numBytes > ringSize)
+    return false;
+  const uint32 ringStart = w % ringSize;
+  const uint32 firstChunk = (ringStart + numBytes <= ringSize) ? numBytes : (ringSize - ringStart);
+  memcpy(audioRing + ringStart, frames, firstChunk);
+  if(firstChunk < numBytes)
+    memcpy(audioRing, (const uint8*)frames + firstChunk, numBytes - firstChunk);
+  audioRingWritePos.store(w + numBytes, std::memory_order_release);
+  return true;
+}
+
 void NuonEnvironment::PumpSampleAudio(const uint64 now)
 {
   if(!IsSampleAudioActive())
@@ -1651,6 +1680,12 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           tokenType = ReadConfigLine(configFile,line);
           ReplaceNewline(line, 0, 1024);
           playerEEPROMFile = line;
+        }
+        else if (_strnicmp(&line[1],"PlayerStartMode]",sizeof("PlayerStartMode]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          playerFullStart = !_stricmp(line,"Full");
         }
         else if (_strnicmp(&line[1],"DVDRegion]",sizeof("DVDRegion]")) == 0)
         {

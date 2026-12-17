@@ -36,6 +36,12 @@ void SetSamsungBoardNotice(void (*notice)(const char *text));
 
 // Reads nuance/dvd-n501_xaa_ver1.2.nic5 from the system directory, if any.
 void LoadSamsungSettings(const char *systemDir);
+// Reads a player EEPROM image (.nic5), if the file exists. The file is never written.
+void LoadSamsungEeprom(const std::string &path);
+
+// Reads the 2 MB NIC11 flash image the board boots, which must be XAA v1.2.
+enum class SamsungFlashRead { Ok, Missing, Invalid };
+SamsungFlashRead ReadSamsungFlash(const std::string &path, std::vector<uint8> &image);
 
 // A board reset is three steps: BeginSamsungBoardReset, the host recreating
 // the guest (NuonEnvironment::Init without the mini BIOS, keeping external
@@ -63,6 +69,9 @@ bool SamsungSetDiskIndex(unsigned index);
 // the tray command.
 constexpr unsigned PLAYER_REMOTE_KEYS = 80;
 void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed);
+// The same from the host keys held, as Windows virtual-key codes (the standalone app's remote keys,
+// hal_n501.cpp). The number row and the keypad give the digits.
+void PollPlayerRemoteKeys(const int *vkeys, unsigned count);
 AriesControllerBus::Input &AriesControllerInput(unsigned port);
 
 unsigned AriesAudioRate();

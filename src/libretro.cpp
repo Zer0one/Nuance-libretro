@@ -721,7 +721,8 @@ static void RequestKeyboard()
     environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, (void*)&callback);
 }
 
-static std::bitset<PLAYER_REMOTE_KEYS> RemoteKeysHeld()
+// The keys of the standalone app's remote, as Windows virtual-key codes.
+static void PollRemoteKeys()
 {
     static const struct { unsigned id; int vkey; } keys[] = {
         { RETROK_RETURN, 0x0D }, { RETROK_BACKSPACE, 0x08 }, { RETROK_SPACE, 0x20 },
@@ -730,19 +731,15 @@ static std::bitset<PLAYER_REMOTE_KEYS> RemoteKeysHeld()
         { RETROK_RIGHTBRACKET, 0xDD }, { RETROK_u, 'U' }, { RETROK_l, 'L' }, { RETROK_g, 'G' },
         { RETROK_i, 'I' }, { RETROK_z, 'Z' }, { RETROK_p, 'P' }, { RETROK_c, 'C' },
     };
-    constexpr int numpad0 = 0x60; // VK_NUMPAD0
-    std::bitset<PLAYER_REMOTE_KEYS> held;
-    auto press = [&](int vkey) {
-        const int key = RemoteKeyForVKey(vkey);
-        if (key >= 0 && unsigned(key) < held.size()) held.set(key);
-    };
+    int held[std::size(keys) + 10];
+    unsigned count = 0;
     for (const auto &k : keys)
-        if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, k.id)) press(k.vkey);
+        if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, k.id)) held[count++] = k.vkey;
     for (unsigned digit = 0; digit < 10; ++digit)
         if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
             input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_KP0 + digit))
-            press(numpad0 + int(digit));
-    return held;
+            held[count++] = '0' + int(digit);
+    PollPlayerRemoteKeys(held, count);
 }
 
 static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &buttons, bool optionsChanged)
@@ -761,7 +758,7 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
     DiscBios::SetButtons(buttons[0]);
 #endif
     if (nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning())
-        PollPlayerRemote(RemoteKeysHeld());
+        PollRemoteKeys();
     if (nuonEnv.executePlayerFlash) {
         for (unsigned port = 0; port < buttons.size(); ++port) {
             auto &input = AriesControllerInput(port);
@@ -1291,23 +1288,16 @@ static void FirmwareNotice(const char *text)
 
 static bool ReadSamsungFlash(std::vector<uint8> &image)
 {
-    const char *system = nullptr;
-    environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system);
-    const std::string path = std::string(system ? system : "") + "/nuance/dvd-n501_xaa_ver1.2.nic11";
-    FILE *file = system && *system ? fopen(path.c_str(), "rb") : nullptr;
-    if (!file) {
+    switch (ReadSamsungFlash(SamsungFlashPath(), image)) {
+    case SamsungFlashRead::Ok:
+        return true;
+    case SamsungFlashRead::Missing:
         FirmwareNotice("Samsung DVD-N501 requires nuance/dvd-n501_xaa_ver1.2.nic11 in the system directory.");
         return false;
-    }
-    image.resize(DEFAULT_EEPROM_SIZE);
-    bool valid = fread(image.data(), 1, image.size(), file) == image.size() &&
-                 fgetc(file) == EOF && !ferror(file);
-    fclose(file);
-    if (!valid || mz_crc32(MZ_CRC32_INIT, image.data(), image.size()) != 0x0285411eu) {
+    default:
         FirmwareNotice("Samsung DVD-N501: incorrect NIC11 flash image (expected XAA v1.2).");
         return false;
     }
-    return true;
 }
 
 static retro_disk_control_callback playerDiskControl = {

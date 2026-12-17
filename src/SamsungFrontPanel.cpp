@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -64,71 +63,42 @@ void SamsungFrontPanel::Draw(unsigned width, unsigned height) const
     auto& draw = *ImGui::GetBackgroundDrawList();
     draw.AddRectFilled(point(0,0),point(panelWidth,panelHeight),
                        IM_COL32(4,13,22,255*options.background/100),3*scale);
-    if (!initialized || state == 0 || state == 10 || state == 11) return;
-    const ImU32 lit = intensity ? IM_COL32(71,184,218,255) : IM_COL32(101,221,249,255);
+    const SamsungFrontPanelView view = View();
+    if (!view.shown) return;
+    const ImU32 lit = view.dim ? IM_COL32(71,184,218,255) : IM_COL32(101,221,249,255);
     auto label = [&](float px,float py,const char* text) {
         draw.AddText(ImGui::GetFont(),11*scale,point(px,py),lit,text);
     };
 
-    const bool playing = state == 4 || state == 5;
-    const bool dvd = medium == 1;
-    const bool music = medium == 2 || medium == 3 || medium == 4 || medium == 5;
-    const char* disc[] = {"","DVD","VCD","VCD","CD","SVCD"};
-    if (medium < 6) label(4,2,disc[medium]);
-    if (indicators & 0x20) label(4,13,"ANGLE");
-    if (indicators & 0x40) label(4,24,"3D");
-    if (repeat) label(127,2,repeat>=4?"A-B":"REPEAT");
-    if (indicators & 4) label(194,2,"LPCM");
-    if (indicators & 2) label(225,2,"DOLBY");
-    if (indicators & 8) label(225,12,"DTS");
-    if (indicators & 0x80) label(225,22,"MP3");
-    if (indicators & 0x10) label(225,31,"MPEG");
+    if (*view.disc) label(4,2,view.disc);
+    if (view.angle) label(4,13,"ANGLE");
+    if (view.threeD) label(4,24,"3D");
+    if (*view.repeat) label(127,2,view.repeat);
+    if (view.lpcm) label(194,2,"LPCM");
+    if (view.dolby) label(225,2,"DOLBY");
+    if (view.dts) label(225,12,"DTS");
+    if (view.mp3) label(225,22,"MP3");
+    if (view.mpeg) label(225,31,"MPEG");
+    if (view.title) label(41,2,"TITLE");
+    if (view.chapter) label(80,2,"CHP");
+    if (view.track) label(80,2,"TRK");
 
-    char text[10]{};
-    bool clock = false;
-    if (playing && (special & 0x20) && !(numbers[0] & 1)) {
-        std::snprintf(text,sizeof(text),"  HDCD");
-    } else if (playing) {
-        unsigned minutes=numbers[1], seconds=numbers[0];
-        char prefix[5]="    ";
-        if (dvd) {
-            label(41,2,"TITLE"); label(80,2,"CHP");
-            std::snprintf(prefix,sizeof(prefix),"%02u%02u",numbers[3]%100u,numbers[2]%100u);
-        } else if (music) {
-            label(80,2,"TRK");
-            // On CD-DA the firmware sends index in byte 2 and track in byte 3.
-            const unsigned track = medium == 4 ? numbers[3] : numbers[2];
-            std::snprintf(prefix,sizeof(prefix),"  %02u",track%100u);
-        }
-        std::snprintf(text,sizeof(text),"%s%u%02u%02u",prefix,minutes/60,minutes%60,seconds%60);
-        clock = true;
-    } else {
-        const char* message = nullptr;
-        switch (state) {
-        case 1: message="CLOSE"; break;
-        case 2: message="OPEN"; break;
-        case 3: message="STOP"; break;
-        case 6: message="MENU"; break;
-        case 7: message="LOAD"; break;
-        case 8: message="SETUP"; break;
-        }
-        if (message) std::snprintf(text,sizeof(text),"  %s",message);
-    }
+    const char* text = view.text;
     for (unsigned i=0;text[i];++i) {
         const float gap = (i>=2?4.f:0.f)+(i>=4?6.f:0.f)+(i>=5?3.f:0.f)+(i>=7?3.f:0.f);
         cell(draw,point(40+i*18+gap,16),scale,text[i],lit);
     }
-    if (clock) {
+    if (view.clock) {
         for (float px : {140.f,179.f}) {
             draw.AddCircleFilled(point(px,22),scale,lit);
             draw.AddCircleFilled(point(px,29),scale,lit);
         }
     }
-    if (state==5) {
+    if (view.symbol == SamsungFrontPanelView::Symbol::Pause) {
         draw.AddRectFilled(point(22,29),point(24,36),lit);
         draw.AddRectFilled(point(26,29),point(28,36),lit);
-    } else if (state==4) {
-        const bool reverse = speed & 0x80;
+    } else if (view.symbol != SamsungFrontPanelView::Symbol::None) {
+        const bool reverse = view.symbol == SamsungFrontPanelView::Symbol::Reverse;
         draw.AddTriangleFilled(point(reverse?29:22,28),point(reverse?29:22,36),
                                point(reverse?21:30,32),lit);
     }

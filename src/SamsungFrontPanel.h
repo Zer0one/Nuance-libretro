@@ -3,8 +3,27 @@
 #include <array>
 #include <cstdint>
 
+// What the front display shows, for any frontend to present (SamsungFrontPanel::View).
+struct SamsungFrontPanelView {
+    enum class Symbol { None, Play, Reverse, Pause };
+    bool shown = false;              // the display is on; nothing else is lit without it
+    bool dim = false;                // the firmware's lower intensity
+    const char* disc = "";           // DVD, VCD, CD or SVCD
+    const char* repeat = "";         // REPEAT or A-B
+    bool angle = false, threeD = false;
+    bool lpcm = false, dolby = false, dts = false, mp3 = false, mpeg = false;
+    bool title = false, chapter = false, track = false; // labels over the digits
+    char text[10]{};                 // the seven/fourteen-segment cells, left to right
+    bool clock = false;              // the colons of h:mm:ss
+    Symbol symbol = Symbol::None;
+};
+
+// The front panel microcontroller's state, from the firmware's commands in Full (Sally) and
+// from the HAL model's FLUPDATE in Fast (AriesBoard.cpp).
 struct SamsungFrontPanel {
     void Receive(unsigned command, const uint8_t* bytes, unsigned length);
+    SamsungFrontPanelView View() const;
+    // The libretro core's overlay (SamsungFrontPanel.cpp).
     void Draw(unsigned width, unsigned height) const;
 
     bool initialized = false;

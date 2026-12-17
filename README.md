@@ -215,6 +215,12 @@ cmake --build build-macos --parallel
 codesign --force --sign - build-macos/Nuance.app
 ```
 
+The DVD options of the core apply to the app as well: add
+`-DNUANCE_DVD_CSS=ON` (libdvdread and its libdvdcss backend) for protected
+DVD-Video discs, which otherwise play with broken blocks, and
+`-DNUANCE_DVD_PLAYBACK=ON` (FFmpeg) for `[DVDVideoDecoder]`, with the same
+`PKG_CONFIG_PATH` as the core's build.
+
 Open `build-macos/Nuance.app` and choose **File → Open Game** (⌘O), or pass a
 game path to `build-macos/Nuance.app/Contents/MacOS/Nuance`. The default
 keyboard bindings use **A** for Start, **D** for the NUON A button, and the
@@ -231,7 +237,17 @@ self-test fails. The macOS standalone app uses SDL and a macOS OpenGL context.
 The standalone app runs the same engine as the libretro core, on the same
 54 MHz machine scheduler: disc BIOS, direct CHD reading, guest file rules and
 timers behave as in the core with the Nuance BIOS. It feeds the first
-controller port only and does not boot the Samsung DVD-N501 firmware yet.
+controller port only.
+
+With `[PlayerROM]` in `nuance.cfg` ([DVD player mode](#dvd-player-mode)),
+DVD-Video discs, Video CDs and audio CDs go to the Samsung DVD-N501 firmware
+and games stay on the Nuance BIOS. `[PlayerStartMode]` chooses the start mode:
+**Fast** (default) starts the player application, **Full** boots the board from
+reset with the same board, drive, audio and video code as the core's Full
+start mode; the NIC11 image must be XAA v1.2. `[PlayerEEPROM]`, `[DVDRegion]`,
+`[DVDVideoSystem]` and `[DVDVideoDecoder]` apply as in the core. The keyboard
+works the player's remote with the core's keys. The app keeps the front
+display's state but does not show it yet, and has no tray command.
 
 ## Roadmap
 
@@ -673,7 +689,8 @@ c:/nuon/dvd-n501.nic11
 A disc image with a `VIDEO_TS` directory then starts the player instead of a game. The NUON enhanced
 movies (Buckaroo Banzai, Dr. Dolittle 2 and the other two) start the player too, and the player starts
 the movie's own NUON program with its menus, Viddies, Gamma Zooms and Scene Selection. Encrypted DVD images require a Libretro build with the optional VideoLAN reader. The controller drives the player's menus, and the keyboard works its IR
-remote. `nuance-cli --player-rom FILE` does the same without a window. In RetroArch, select Samsung DVD-N501 in the System core options.
+remote. In the macOS app, Video CDs and audio CDs start the player too, and `[PlayerStartMode] Full` boots
+the player's board from reset instead. `nuance-cli --player-rom FILE` does the same without a window. In RetroArch, select Samsung DVD-N501 in the System core options.
 
 [docs/dvd-player.md](docs/dvd-player.md) has the keys, the movies' NUON features, and what was learned
 about the firmware and the hardware it drives.

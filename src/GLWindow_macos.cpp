@@ -111,7 +111,18 @@ static int16 MapKey(SDL_Keycode key)
     return 'A' + (key - SDLK_a);
   if (key >= SDLK_0 && key <= SDLK_9)
     return '0' + (key - SDLK_0);
+  if (key >= SDLK_KP_1 && key <= SDLK_KP_9)
+    return 0x61 + (key - SDLK_KP_1); // VK_NUMPAD1..9
+  // Windows virtual-key codes, for the Samsung DVD-N501 remote (hal_n501.cpp)
   switch (key) {
+    case SDLK_KP_0: return 0x60;         // VK_NUMPAD0
+    case SDLK_BACKSPACE: return 0x08;    // VK_BACK
+    case SDLK_HOME: return 0x24;         // VK_HOME
+    case SDLK_END: return 0x23;          // VK_END
+    case SDLK_PAGEUP: return 0x21;       // VK_PRIOR
+    case SDLK_PAGEDOWN: return 0x22;     // VK_NEXT
+    case SDLK_LEFTBRACKET: return 0xDB;  // VK_OEM_4
+    case SDLK_RIGHTBRACKET: return 0xDD; // VK_OEM_6
     case SDLK_UP: return VK_UP;
     case SDLK_DOWN: return VK_DOWN;
     case SDLK_LEFT: return VK_LEFT;
@@ -168,6 +179,15 @@ void GLWindow::MessagePump()
     }
   }
   inputManager->UpdateState(applyControllerState, nullptr, nullptr);
+}
+
+unsigned MacHeldKeys(int *keys, unsigned size)
+{
+  unsigned count = 0;
+  for (int16 key : heldKeys)
+    if (count < size)
+      keys[count++] = key;
+  return count;
 }
 
 void SDL2_SwapWindow()

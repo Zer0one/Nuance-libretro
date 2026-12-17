@@ -33,7 +33,13 @@
 #ifdef NUANCE_MAC_STANDALONE
 #include <filesystem>
 #include "a64_emit.h"
+#include "AriesBoard.h"
+#include "CdMedium.h"
+#include "file.h"
+#include "hal_n501.h"
+#include "media.h"
 #include "NuanceMac.h"
+#include "player_rom.h"
 #endif
 
 NuonEnvironment nuonEnv;
@@ -120,6 +126,15 @@ bool OnDisplayResize(uint16 width, uint16 height)
 
 static void ApplyControllerState(const unsigned int controllerIdx, const uint16 buttons)
 {
+#ifdef NUANCE_MAC_STANDALONE
+  // The board's controller bus takes the pad of each port, not the BIOS's controller slots.
+  if (nuonEnv.executePlayerFlash) {
+    for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port)
+      if (controllerIdx == NuonGamepadSlot(port))
+        AriesControllerInput(port).buttons = buttons;
+    return;
+  }
+#endif
   if (controller)
     controller[controllerIdx].buttons = SwapBytes(buttons);
 }
@@ -137,20 +152,122 @@ static void Run()
   bRun = true;
 }
 
+#ifdef NUANCE_MAC_STANDALONE
+// [PlayerStartMode] Full: the Samsung DVD-N501 board boots the NIC11 flash itself, as the libretro
+// core's Full start mode does (AriesBoard.h).
+static std::vector<uint8> playerFlash;
+
+static void ResetGuest(const bool bootMiniBios, const bool preserveExternalRam)
+{
+  InstallGuestFiles({});
+  MediaResetForReload();
+  nuonEnv.CloseAudio();
+  VideoReset();
+  controller = nullptr;
+  StartNewClockEpoch();
+  nuonEnv.MPE3wait_fieldCounter = 0;
+  nuonEnv.Init(bootMiniBios, preserveExternalRam);
+}
+
+// A chip reset comes from the firmware and keeps the drive, its disc and the front panel.
+static void ResetPlayerBoard(const bool chipReset)
+{
+  const uint32 debugConfig = BeginSamsungBoardReset(chipReset, g_LastLoadedPath, playerFlash);
+  ResetGuest(false, chipReset);
+  FinishSamsungBoardReset(chipReset, debugConfig);
+}
+
+static bool StartPlayerFull()
+{
+  std::vector<uint8> flash;
+  switch (ReadSamsungFlash(nuonEnv.playerROMFile, flash)) {
+    case SamsungFlashRead::Ok: break;
+    case SamsungFlashRead::Missing:
+      fprintf(stderr, "Samsung DVD-N501: cannot open [PlayerROM] %s\n", nuonEnv.playerROMFile.c_str());
+      return false;
+    default:
+      fprintf(stderr, "Samsung DVD-N501: incorrect NIC11 flash image (expected XAA v1.2): %s\n", nuonEnv.playerROMFile.c_str());
+      return false;
+  }
+  // The board's flash holds the firmware now: the games' flash is kept in its file.
+  nuonEnv.flashEEPROM.SuspendMacPersistence();
+  playerFlash.swap(flash);
+  n501PalRaster = n501Settings.pal;
+  LoadSamsungEeprom(nuonEnv.playerEEPROMFile);
+  ResetPlayerBoard(false);
+  return true;
+}
+
+// The Samsung DVD-N501 board's audio goes to the host output.
+static void PlayPlayerAudio()
+{
+  nuonEnv.OpenHostAudio(AriesAudioRate());
+  int16_t frames[2048];
+  while (const unsigned count = DrainAriesAudio(frames, 1024))
+    if (!nuonEnv.WriteHostAudio(frames, count))
+      break;
+}
+
+static void PollPlayerRemote()
+{
+  int keys[32];
+  PollPlayerRemoteKeys(keys, MacHeldKeys(keys, 32));
+}
+#endif
+
 bool Load(const char* file)
 {
   if (!file) return false;
   g_LastLoadedPath = file;   // remember for Reset → re-Load
 
+#ifdef NUANCE_MAC_STANDALONE
+  // With [PlayerROM], video DVDs, Video CDs and audio CDs go to the player's firmware.
+  const std::string& playerROM = nuonEnv.playerROMFile;
+  const bool player = PlayerROM_IsImage(playerROM.c_str());
+  auto cd = player ? CdMedium::Open(file) : nullptr;
+  std::string actualFile;
+  if (cd) {
+    PlayerROM_SetDisc(file, std::move(cd));
+    actualFile = playerROM;
+  } else {
+    actualFile = ResolveGameFile(file);
+  }
+#else
   const std::string actualFile = ResolveGameFile(file);
+#endif
   if (actualFile.empty()) {
     fprintf(stderr, "Cannot resolve / extract: %s\n", file);
     return false;
   }
 
   static bool s_loadedOnce = false;
+#ifdef NUANCE_MAC_STANDALONE
+  const bool playerDisc = player && actualFile == playerROM;
+  if (playerDisc && nuonEnv.playerFullStart) {
+    // The board reads the disc through its own drive; the HAL model's disc stays empty.
+    PlayerROM_SetDisc(std::string());
+    g_ISOPath.clear();
+    g_ISOPrefix.clear();
+    if (!StartPlayerFull())
+      return false;
+    s_loadedOnce = true;
+    Run();
+    return true;
+  }
+  if (nuonEnv.executePlayerFlash) {
+    // Back from the player's board to the Nuance BIOS.
+    ClearSamsungMedia();
+    playerFlash.clear();
+    n501PalRaster = false;
+    ResetGuest(true, false);
+  } else if (s_loadedOnce)
+    nuonEnv.ResetForReload();
+  if (!nuonEnv.flashEEPROM.MacPersistenceEnabled())
+    nuonEnv.flashEEPROM.EnableMacPersistence();
+#else
   if (s_loadedOnce)
     nuonEnv.ResetForReload();
+#endif
 
   // Try loading as NUONROM-DISK/Bles first, then as raw COFF
   bool bSuccess = nuonEnv.mpe[3].LoadNuonRomFile(actualFile.c_str());
@@ -260,8 +377,17 @@ int main(int argc, char* argv[])
       static uint64 lastPackets = 0;
       // A system reset comes only from the Samsung firmware, which the
       // standalone does not boot yet.
+#ifdef NUANCE_MAC_STANDALONE
+      if (RunMachineField({}) == MachineFieldEnd::SystemReset)
+        ResetPlayerBoard(true);
+      if (nuonEnv.executePlayerFlash)
+        PlayPlayerAudio();
+      if (nuonEnv.trigger_render_video && (nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning()))
+        PollPlayerRemote();
+#else
       if (RunMachineField({}) == MachineFieldEnd::SystemReset)
         bRun = false;
+#endif
       const uint64 packets = perf_packets[0] + perf_packets[1] + perf_packets[2] + perf_packets[3];
       cycles = packets - lastPackets;
       lastPackets = packets;

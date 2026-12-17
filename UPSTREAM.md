@@ -61,6 +61,14 @@ git fetch --all
 git log --oneline upstream/master..jake74/macos-arm64
 ```
 
+## To propose to the official project
+
+- **Samsung DVD-N501 front display in the standalone app.** The panel's state
+  comes from shared code in both start modes and is read with
+  `SamsungFrontPanel::View()` (`src/SamsungFrontPanel.h`); the libretro core
+  draws it over the picture. How the standalone app shows a second display is
+  andkrau's choice.
+
 ## Merged local history
 
 | Source | Revision | How |

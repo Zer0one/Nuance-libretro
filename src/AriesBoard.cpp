@@ -13,6 +13,8 @@
 #include "hal_n501.h"
 #include "mpe.h"
 #include "player_rom.h"
+#include "FlashEEPROM.h"
+#include "miniz.h"
 
 #include <algorithm>
 #include <bitset>
@@ -87,6 +89,58 @@ void SamsungFrontPanel::Receive(unsigned command, const uint8_t* bytes, unsigned
         case 0x08: intensity = bytes[0]; break;
         }
     }
+}
+
+SamsungFrontPanelView SamsungFrontPanel::View() const
+{
+    SamsungFrontPanelView view;
+    if (!initialized || state == 0 || state == 10 || state == 11) return view;
+    view.shown = true;
+    view.dim = intensity != 0;
+    const bool playing = state == 4 || state == 5;
+    const bool dvd = medium == 1;
+    const bool music = medium == 2 || medium == 3 || medium == 4 || medium == 5;
+    static const char* const discs[] = {"", "DVD", "VCD", "VCD", "CD", "SVCD"};
+    if (medium < 6) view.disc = discs[medium];
+    view.angle = indicators & 0x20;
+    view.threeD = indicators & 0x40;
+    if (repeat) view.repeat = repeat >= 4 ? "A-B" : "REPEAT";
+    view.lpcm = indicators & 4;
+    view.dolby = indicators & 2;
+    view.dts = indicators & 8;
+    view.mp3 = indicators & 0x80;
+    view.mpeg = indicators & 0x10;
+    if (playing && (special & 0x20) && !(numbers[0] & 1)) {
+        std::snprintf(view.text, sizeof(view.text), "  HDCD");
+    } else if (playing) {
+        const unsigned minutes = numbers[1], seconds = numbers[0];
+        char prefix[5] = "    ";
+        if (dvd) {
+            view.title = view.chapter = true;
+            std::snprintf(prefix, sizeof(prefix), "%02u%02u", numbers[3] % 100u, numbers[2] % 100u);
+        } else if (music) {
+            view.track = true;
+            // On CD-DA the firmware sends index in byte 2 and track in byte 3.
+            const unsigned track = medium == 4 ? numbers[3] : numbers[2];
+            std::snprintf(prefix, sizeof(prefix), "  %02u", track % 100u);
+        }
+        std::snprintf(view.text, sizeof(view.text), "%s%u%02u%02u", prefix, minutes / 60, minutes % 60, seconds % 60);
+        view.clock = true;
+    } else {
+        const char* message = nullptr;
+        switch (state) {
+        case 1: message = "CLOSE"; break;
+        case 2: message = "OPEN"; break;
+        case 3: message = "STOP"; break;
+        case 6: message = "MENU"; break;
+        case 7: message = "LOAD"; break;
+        case 8: message = "SETUP"; break;
+        }
+        if (message) std::snprintf(view.text, sizeof(view.text), "  %s", message);
+    }
+    if (state == 5) view.symbol = SamsungFrontPanelView::Symbol::Pause;
+    else if (state == 4) view.symbol = speed & 0x80 ? SamsungFrontPanelView::Symbol::Reverse : SamsungFrontPanelView::Symbol::Play;
+    return view;
 }
 
 static bool PlayerReportedOpen()
@@ -193,6 +247,18 @@ void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed)
     }
 }
 
+void PollPlayerRemoteKeys(const int *vkeys, unsigned count)
+{
+    constexpr int numpad0 = 0x60; // VK_NUMPAD0
+    std::bitset<PLAYER_REMOTE_KEYS> held;
+    for (unsigned i = 0; i < count; ++i) {
+        const int vkey = vkeys[i] >= '0' && vkeys[i] <= '9' ? numpad0 + (vkeys[i] - '0') : vkeys[i];
+        const int key = RemoteKeyForVKey(vkey);
+        if (key >= 0 && unsigned(key) < held.size()) held.set(key);
+    }
+    PollPlayerRemote(held);
+}
+
 AriesControllerBus::Input &AriesControllerInput(unsigned port)
 {
     return playerControllers.inputs[port];
@@ -274,19 +340,37 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
     return handled;
 }
 
-void LoadSamsungSettings(const char *system)
+void LoadSamsungEeprom(const std::string &path)
 {
     samsungSpb = {};
-    if (system && *system) {
-        const auto path = std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic5";
-        if (FILE *file = fopen(path.c_str(), "rb")) {
-            samsungSpb.eeprom.present = fread(samsungSpb.eeprom.bytes.data(), 1, samsungSpb.eeprom.bytes.size(), file) == samsungSpb.eeprom.bytes.size() &&
-                                    fgetc(file) == EOF && !ferror(file);
-            fclose(file);
-        }
-        // The chip's copy; the file is never written
-        if (samsungSpb.eeprom.present) N501ApplyEepromSettings(samsungSpb.eeprom.bytes.data());
+    if (path.empty()) return;
+    if (FILE *file = fopen(path.c_str(), "rb")) {
+        samsungSpb.eeprom.present = fread(samsungSpb.eeprom.bytes.data(), 1, samsungSpb.eeprom.bytes.size(), file) == samsungSpb.eeprom.bytes.size() &&
+                                fgetc(file) == EOF && !ferror(file);
+        fclose(file);
     }
+    // The chip's copy; the file is never written
+    if (samsungSpb.eeprom.present) N501ApplyEepromSettings(samsungSpb.eeprom.bytes.data());
+}
+
+void LoadSamsungSettings(const char *system)
+{
+    LoadSamsungEeprom(system && *system ? std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic5" : std::string());
+}
+
+SamsungFlashRead ReadSamsungFlash(const std::string &path, std::vector<uint8> &image)
+{
+    FILE *file = path.empty() ? nullptr : fopen(path.c_str(), "rb");
+    if (!file) return SamsungFlashRead::Missing;
+    image.resize(DEFAULT_EEPROM_SIZE);
+    const bool valid = fread(image.data(), 1, image.size(), file) == image.size() &&
+                       fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    if (!valid || mz_crc32(MZ_CRC32_INIT, image.data(), image.size()) != 0x0285411eu) {
+        image.clear();
+        return SamsungFlashRead::Invalid;
+    }
+    return SamsungFlashRead::Ok;
 }
 
 uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContentPath, const std::vector<uint8> &n501Flash)
