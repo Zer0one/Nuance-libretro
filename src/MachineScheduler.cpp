@@ -364,8 +364,6 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
                         nuonEnv.TriggerVideoInterrupt();
                     nuonEnv.trigger_render_video = true;
                     const uint32 fieldCounter = SwapBytes(*((uint32*)&nuonEnv.systemBusDRAM[VIDEO_FIELD_COUNTER_ADDRESS & SYSTEM_BUS_VALID_MEMORY_MASK]));
-                    if (nuonEnv.MPE3wait_fieldCounter)
-                        MediaAdvanceVideoWait(vidRate);
                     if (fieldCounter >= nuonEnv.MPE3wait_fieldCounter)
                         nuonEnv.MPE3wait_fieldCounter = 0;
                     // Keep the field phase across ordinary polling lateness. A

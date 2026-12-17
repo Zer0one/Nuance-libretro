@@ -66,6 +66,7 @@
 #include "coff.h"
 #include "NativeCodeCache.h"
 #include "miniz.h"
+#include "DiscSpeed.h"
 #include "LibretroSaveFile.h"
 
 extern TimingHud::BufferedPicture BufferedGamePicture();
@@ -696,6 +697,12 @@ static void CaptureConfigFrameRate()
     configMaxFps = nuonEnv.maxGameFps;
 }
 
+// Every drive model reads it at once; nuance.cfg's [DiscDriveSpeed] is the app's
+static void ApplyDiscDriveSpeed()
+{
+    discSpeed = DiscSpeedFromName(CoreOption("nuance_disc_drive_speed", "native"));
+}
+
 static void ApplyVideoOptions()
 {
 #ifdef NUANCE_DVD_PLAYBACK
@@ -753,6 +760,7 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
     if (optionsChanged) {
         ApplyInputOptions();
         ApplyVideoOptions();
+        ApplyDiscDriveSpeed();
     }
     if (PlayerFirmwareRunning())
         PollRemoteKeys();
@@ -815,6 +823,10 @@ static void RegisterCoreOptions(retro_environment_t cb)
           nullptr, "system",
           {{ "auto", "Automatic" }, { "interpreter", "Interpreter" }, { "jit", "JIT" }}, "auto" },
 #endif
+        { "nuance_disc_drive_speed", "Disc Drive Speed", nullptr,
+          "How fast the disc drive reads data. Native is the medium's own speed: DVD 1x, CD data 2x; 2x, 4x and 8x multiply it. Immediate delivers data as soon as the game takes it, without seek time. CD audio always plays at 1x.",
+          nullptr, "system",
+          {{ "native", "Native" }, { "2x", "2x" }, { "4x", "4x" }, { "8x", "8x" }, { "immediate", "Immediate" }}, "native" },
         { "nuance_t3k_high_scores", "Tempest 3000: High Score Save Hack", nullptr,
           "Keeps Tempest 3000 (USA, Europe) high scores between sessions. Takes effect when content is loaded.",
           nullptr, "system",
@@ -888,6 +900,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
 #endif
+        { "nuance_disc_drive_speed", "Disc Drive Speed; native|2x|4x|8x|immediate" },
         { "nuance_renderer", "Renderer (Reload Content); auto|opengl|software" },
         { "nuance_scanlines", "CRT Filter; config file|enabled|disabled" },
         { "nuance_controller", "Controller Profile Type; d-pad only|analog stick|NUON analog stick (not for Tempest 3000)" },
@@ -1169,6 +1182,7 @@ static void ResetGuest(bool bootMiniBios = true, bool preserveExternalRam = fals
     configScanlines = nuonEnv.bUseCRTshader;
     CaptureConfigFrameRate();
     ApplyFrameRateLimit();
+    ApplyDiscDriveSpeed();
 }
 
 static bool LoadMountedProgram()
@@ -1702,6 +1716,7 @@ static bool LoadContent(std::string path, bool restarting)
     configScanlines = nuonEnv.bUseCRTshader;
     CaptureConfigFrameRate();
     SetVideoFrameRateLimit(0);
+    ApplyDiscDriveSpeed(); // after Init, which reads nuance.cfg's [DiscDriveSpeed]
     log_printf("libretro: nuonEnv.Init() done\n"); fflush(stderr);
 
 

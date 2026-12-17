@@ -121,6 +121,8 @@ asked for.
 
 **CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. The selection also applies to the Samsung firmware in LLE. The ARM64 JIT runs its startup check: if it fails, **JIT** refuses the content with a notice, and **Automatic** uses the interpreter and says so. Outside Apple silicon, **Automatic** runs the Samsung firmware with the interpreter, the only engine validated for it there.
 
+**Disc Drive Speed** is under **System** and applies at once, to every disc reader: the Samsung player's drive, the Nuance BIOS `MediaRead` and the CD drive that programs such as Doom read without the player. **Native**, the default, is each medium's own speed: DVD 1x and CD data 2x. **2x**, **4x** and **8x** multiply it. **Immediate** delivers data as soon as the program takes it, without seek time. CD audio always plays at 1x. Not every game takes data faster than its drive gave it, as with the faster CD loading of other cores: Doom (shareware) stays at "loading doom..." at every speed but Native, and Iron Soldier 3 stays black after the NUON logo with Immediate (8x plays). The speeds stay exact for every game: select Native for these. The macOS app reads the same setting from `[DiscDriveSpeed]` in `nuance.cfg`.
+
 **Renderer (Reload Content)** is under **Video**. **Automatic** (the default)
 on macOS tries `gl` first only when that driver is configured in RetroArch.
 If RetroArch rejects it and allows driver switching, the core tries `glcore`.

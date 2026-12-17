@@ -10,11 +10,34 @@
 #include "mpe.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 
 extern NuonEnvironment nuonEnv;
 
 DiscDrive discDrive;
+std::atomic<unsigned> discSpeed{DiscSpeedNative};
+
+unsigned DiscSpeedFromName(const char *name)
+{
+    static const char immediate[] = "immediate";
+    size_t i = 0;
+    while (immediate[i] && tolower((unsigned char)name[i]) == immediate[i]) ++i;
+    if (!immediate[i] && !name[i]) return DiscSpeedImmediate;
+    const int multiple = atoi(name);
+    return multiple == 2 || multiple == 4 || multiple == 8 ? unsigned(multiple) : DiscSpeedNative;
+}
+
+const char *DiscSpeedName(unsigned speed)
+{
+    switch (speed) {
+    case DiscSpeedImmediate: return "Immediate";
+    case 2: return "2x";
+    case 4: return "4x";
+    case 8: return "8x";
+    default: return "Native";
+    }
+}
 CdMedium* SamsungDriveCd() { return discDrive.trayOpen ? nullptr : discDrive.cd.get(); }
 
 bool DiscDriveHasModeledLeadIn()
@@ -170,7 +193,7 @@ void AdvanceDiscInput(uint64_t cycle)
     const unsigned tag = drive.offset ? 0 : 0x20; // First byte of a new pack
     SignalCdiReceive(receiver, tag);
     drive.offset += 16;
-    drive.nextPacket = cycle + DiscDrive::CyclesPerSector / (drive.frame.bytes.size() / 16);
+    drive.nextPacket = cycle + DiscDataCycles(DiscDrive::CyclesPerSector) / (drive.frame.bytes.size() / 16);
     if (drive.offset == drive.frame.bytes.size()) {
         static const bool trace = getenv("NUANCE_PERF_EVENTS") != nullptr;
         static const bool traceSectors = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;

@@ -11,6 +11,7 @@
 #include "archive.h"
 #include "AriesBoard.h"
 #include "DiscDrive.h"
+#include "DiscSpeed.h"
 #include "DvdPhysicalFrame.h"
 #include "AriesDisplayDma.h"
 #include "Bios.h"
@@ -386,7 +387,7 @@ uint32 ain2Special;
 constexpr uint32 SECTOR_SIZE = 2048;
 constexpr uint32 SECTOR_HEADER_SIZE = 12;
 constexpr uint32 RAW_SECTOR_SIZE = SECTOR_HEADER_SIZE + SECTOR_SIZE + 4;
-constexpr uint64 DRIVE_BYTES_PER_SECOND = 2 * 1385000; // twice DVD speed
+constexpr uint64 DRIVE_BYTES_PER_SECOND = 2 * 1385000; // twice DVD speed, times the Disc Drive Speed (DiscSpeed.h)
 std::string discFile;
 uint32 discFirstSector = PE_DISC_FILE_SECTOR; // disc sector of the file's first sector
 uint32 discSectors;   // sectors in the file, for the physical format information
@@ -405,7 +406,8 @@ uint64 readStart;      // PE time at which reading started
 // channel 2. The program finds the sync and the headers in the stream.
 constexpr uint32 CD_RAW_SECTOR_SIZE = 2352;
 constexpr uint32 CD_ADDRESS_OFFSET = 150;          // address of sector 0
-// One 16 byte packet per CD_PACKET_CLOCKS of the machine clock
+// One 16 byte packet per CD_PACKET_CLOCKS of the machine clock, or the Disc Drive Speed's share of it
+// (DiscSpeed.h), with no seek time if it is Immediate
 constexpr uint64 CD_SPEED = 2;                     // 2x CD speed
 constexpr uint64 CD_PACKET_CLOCKS = MACHINE_CLOCK_HZ / (CD_SPEED * 75 * CD_RAW_SECTOR_SIZE / 16);
 constexpr uint64 CD_SEEK_CLOCKS = MACHINE_CLOCK_HZ / 30;   // from the play command to the first data
@@ -501,7 +503,7 @@ void StartReadingCD(const uint32 address)
            bReading ? "" : " - no disc image", (ain2Data >> 16) & 0x7FU, (ain2Special & AIN2_CDI_ENABLE) ? COMM_ID_CDI : COMM_ID_AUDIO);
   readSector = address;
   readOffset = 0;
-  cdNextClock = MachineCycle() + CD_SEEK_CLOCKS;
+  cdNextClock = MachineCycle() + DiscSeekCycles(CD_SEEK_CLOCKS);
   readDue = 0;
   readSent = 0;
 }
@@ -587,7 +589,7 @@ void PumpDisc(const bool bRefresh)
   if(bRefresh)
   {
     if(!bCD)
-      readDue = ((PETime() - readStart) * DRIVE_BYTES_PER_SECOND) / (1000000 * 16) * RAW_SECTOR_SIZE / SECTOR_SIZE;
+      readDue = ((PETime() - readStart) * DRIVE_BYTES_PER_SECOND * discSpeed) / (1000000 * 16) * RAW_SECTOR_SIZE / SECTOR_SIZE;
   }
 
   if(bCD)
@@ -613,7 +615,7 @@ void PumpDisc(const bool bRefresh)
     dst.commctl &= ~(COMM_SOURCE_ID_BITS);
     dst.commctl |= (COMM_RECV_BUFFER_FULL_BIT | (((ain2Special & AIN2_CDI_ENABLE) ? COMM_ID_CDI : COMM_ID_AUDIO) << 16));
     dst.TriggerInterrupt(INT_COMMRECV);
-    cdNextClock += CD_PACKET_CLOCKS;
+    cdNextClock += DiscDataCycles(CD_PACKET_CLOCKS);
     if(cdNextClock + 64 * CD_PACKET_CLOCKS < cycle)
       cdNextClock = cycle; // no burst after a stall
     readSent++;
@@ -626,7 +628,7 @@ void PumpDisc(const bool bRefresh)
     return;
   }
 
-  if(readSent >= readDue)
+  if(readSent >= readDue && !DiscSpeedImmediateSelected())
     return;
   const uint32 target = CDIDestination();
   if(target > 3)

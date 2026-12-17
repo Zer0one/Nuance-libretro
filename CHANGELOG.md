@@ -52,6 +52,16 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- Disc Drive Speed (System; `[DiscDriveSpeed]` in the macOS app): one setting
+  for every disc reader, the Samsung player's drive, the Nuance BIOS
+  `MediaRead` and the CD drive used without the player. Native (default) is the
+  medium's own speed, DVD 1x and CD data 2x; 2x, 4x and 8x multiply it;
+  Immediate delivers data as soon as the program takes it, without seek time.
+  CD audio always plays at 1x.
+- `MediaRead` delivers its blocks by emulated time, one every 79861 cycles of
+  54 MHz (1.48 ms) at DVD 1x, in place of 1000 turns of the calling MPE: the
+  pace no longer depends on the host or the CPU engine, and the drive keeps
+  reading while the program waits.
 - Doom's CD reads with the Nuance BIOS go to the official CD drive model
   (`StartReadingCD` in `src/pe_loader.cpp`), at 2x; its state is in save
   states. Slots saved before this change are refused.

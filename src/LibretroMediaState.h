@@ -21,7 +21,6 @@ struct LibretroMediaState {
     };
     std::array<Handle, 17> handles;
     std::array<std::deque<PendingMediaCB>, 4> requests;
-    std::array<uint64, 4> ticks;
     std::array<uint32, 48> interruptedRegs;
     uint32 interruptedPc, interruptedSp, savedRz, returnR0, returnR1, processor;
     bool allocated, calling, returnPending, asyncActive, shimInstalled;

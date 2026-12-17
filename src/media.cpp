@@ -2,7 +2,10 @@
 #include <algorithm>
 #include <chrono>
 #include "basetypes.h"
+#include "DiscSpeed.h"
 #include "EngineLog.h"
+#include "MachineScheduler.h"
+#include "timer.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <string>
@@ -35,7 +38,7 @@ static void PerfLog(const char* text)
 // block at a time and (optionally) fire user callbacks on the same schedule
 // (every-block and/or end, dependent on the mode bits the caller set).
 // Each block-delivery / callback is queued in a per-MPE FIFO that MPE::FetchDecodeExecute
-// drains via TickMediaCallbacks(), once s_tickCounter passes the entry's fire time
+// drains via TickMediaCallbacks(), once emulated time passes the entry's fire time
 //
 // If not defined, fall back to the previous tail-call shim: the callback fires
 // synchronously inside the BIOS handler, and the shim restores the caller's
@@ -43,19 +46,24 @@ static void PerfLog(const char* text)
 // so it ignores MCB_EVERY. This would make (at least) T3K's audio act up again, incl. hangs
 #define MEDIA_ASYNC_CALLBACKS // stay with the more precise behavior
 
-// Ticks (= MPE::FetchDecodeExecute steps for the calling MPE) between
-// successive per-block deliveries / callback notifications. "Real" DVD at
-// 1.5 MiB/s may load a 2 KiB block in ~1.3 ms, but the matching tick count
-// also depends on how fast the host runs the emulator's main loop through this
-// MPE. Empirically, 5000 worked across various tests and setups - small enough that
-// streaming-audio titles' refill callbacks could fire well within one audio
-// frame (the mixer seems to underrun silently if the next chunk is late, which
-// at the previous (estimated) 20000 caused T3K music to play only briefly before stalling
-// and some other games hanging completely).
-// Cranking this higher may lead to "more accurate" pacing/load times, but may starve
-// any consumer that doesn't double-buffer; cranking it lower, flattens the per-block
-// granularity toward just "all at once"
-#define MEDIA_CYCLES_PER_BLOCK (1000ULL)// ~5000 barely works with T3K, so use something much smaller than that for now to be safe (btw: 1 also works)
+// 54 MHz cycles (MachineScheduler.h) between successive per-block deliveries / callback
+// notifications: a DVD drive at 1x reads a 2 KiB block in 1.48 ms, faster or at once with the Disc
+// Drive Speed (DiscSpeed.h). The drive keeps reading while the program waits, in VidSync or anywhere
+// else, so the deadlines follow emulated time: the guest clock of the timers and video fields. The
+// scheduler's cycle count stands still while no MPE runs, as when MPE3 waits in VidSync with the
+// others halted (Iron Soldier 3 then waited for its first read forever). (Counting turns of the
+// calling MPE instead, 1000 a block, made the pace depend on the host and the CPU engine and stop
+// while the MPE waited outside VidSync: at about 20000 a block, T3K music played only briefly before
+// stalling and some other games hung.)
+static uint64 MediaBlockCycles()
+{
+  return DiscDataCycles(DvdCyclesPerSector);
+}
+
+static uint64 MediaClock()
+{
+  return CyclesFromUs(GuestTimeUs(useconds_since_start()));
+}
 
 extern NuonEnvironment nuonEnv;
 extern uint32 mpeFlags[];
@@ -91,14 +99,6 @@ static bool   s_cbReturnPending = false;
 #ifdef MEDIA_ASYNC_CALLBACKS
 // Asynchronous (delayed-FIFO) state
 static std::deque<PendingMediaCB> s_cbFifo[4]; // queue per MPE
-
-// Per-MPE step counter for callback scheduling. Using mpe.cycleCounter
-// is not feasible at the moment, as FetchDecodeExecute resets
-// it to 0 at the start of every call. s_tickCounter is bumped
-// once per TickMediaCallbacks for the MPE in question and is the
-// reference clock both MediaRead/MediaWrite (when scheduling) and
-// the tick (when checking due times) read
-static uint64 s_tickCounter[4] = {0, 0, 0, 0};
 
 // User context is saved while an async-fired callback is in flight (so the shim
 // can resume the interrupted code exactly where it left off). There is
@@ -157,13 +157,13 @@ static void InvokeMediaCallback(MPE &mpe, const uint32 callback, const uint32 cb
 
 #ifdef MEDIA_ASYNC_CALLBACKS
 // Called by MPE::FetchDecodeExecute once per emulator step. If the head of
-// this MPE's FIFO is due, copy the pending block data into NUON RAM and
+// this MPE's FIFO is due by emulated time, copy the pending block data into NUON RAM and
 // (if the entry had a user callback assigned) interrupt user code to run it.
 // Multiple data-only deliveries can be processed in a single tick; only one callback
 // fires per tick (the rest stays queued until that callback's shim returns)
 void TickMediaCallbacks(MPE &mpe)
 {  
-  const uint64 nowTick = ++s_tickCounter[mpe.mpeIndex]; // Advance the per-MPE tick counter
+  const uint64 nowTick = MediaClock();
 
   if(s_asyncCbActive || s_cbReturnPending) return; // Re-entry guard: if either kind of callback is mid-flight we mustn't destroy the saved context.
 
@@ -231,19 +231,9 @@ void TickMediaCallbacks(MPE &mpe)
   }
 }
 
-// A program waiting in VidSync sleeps for whole fields and runs no code, so the tick counter
-// above doesn't advance although the drive keeps reading. Credit the MPE with the blocks a DVD
-// delivers in that time, so reads that the program waits for in a VidSync loop still complete
-void MediaAdvanceFields(MPE &mpe, const uint32 fields)
-{
-  constexpr uint64 blocksPerField = (DATA_RATE_DVD / BLOCK_SIZE_DVD) / 60 + 1;
-  s_tickCounter[mpe.mpeIndex] += (uint64)fields * blocksPerField * MEDIA_CYCLES_PER_BLOCK;
-}
-
 #else // !MEDIA_ASYNC_CALLBACKS
 
 void TickMediaCallbacks(MPE& /*mpe*/) {} // provide, so mpe.cpp links
-void MediaAdvanceFields(MPE& /*mpe*/, const uint32 /*fields*/) {}
 
 #endif // MEDIA_ASYNC_CALLBACKS
 
@@ -272,7 +262,6 @@ void MediaShutdownMPE(MPE &mpe)
   s_cbFifo[media_mpe].clear();
   s_asyncCbActive = false;
   s_cbReturnPending = false;
-  s_tickCounter[media_mpe] = 0; // Reset monotonic clock so fresh MediaInitMPE starts from 0
 #endif
 
   media_mpe_allocated = 0;
@@ -593,18 +582,6 @@ struct ReadAhead
 } g_readAhead;
 }
 
-void MediaAdvanceVideoWait(const uint64 fieldUs)
-{
-#ifdef MEDIA_ASYNC_CALLBACKS
-  // MPE3 executes no packets while VidSync waits. The disc still transfers
-  // data at its advertised rate. Leave callback dispatch to the next safe
-  // instruction boundary, just as for a read issued by a running MPE.
-  if(!s_cbFifo[3].empty())
-    s_tickCounter[3] += fieldUs * DATA_RATE_DVD * MEDIA_CYCLES_PER_BLOCK /
-                        (1000000ULL * BLOCK_SIZE_DVD);
-#endif
-}
-
 // Rebuild DVD handles under the currently mounted image's extraction directory.
 static bool RelativeMediaName(const std::string &name)
 {
@@ -644,7 +621,6 @@ bool CaptureMediaState(LibretroMediaState &s)
   s.shimInstalled = BiosJumpTable[MEDIA_CB_SHIM_INDEX] == MediaCallbackReturnShim;
 #ifdef MEDIA_ASYNC_CALLBACKS
   std::copy_n(s_cbFifo, 4, s.requests.begin());
-  std::copy_n(s_tickCounter, 4, s.ticks.begin());
   std::copy_n(s_asyncSavedRegUnion, s.interruptedRegs.size(), s.interruptedRegs.begin());
   s.interruptedPc = s_asyncSavedPc;
   s.interruptedSp = s_asyncSavedSp;
@@ -701,7 +677,6 @@ void InstallPreparedMediaState(LibretroMediaState &&s)
     s_cbFifo[i].swap(s.requests[i]);
 
   }
-  std::copy(s.ticks.begin(), s.ticks.end(), s_tickCounter);
   std::copy(s.interruptedRegs.begin(), s.interruptedRegs.end(), s_asyncSavedRegUnion);
   s_asyncSavedPc = s.interruptedPc;
   s_asyncSavedSp = s.interruptedSp;
@@ -735,7 +710,6 @@ void MediaResetForReload()
   for(unsigned mpe = 0; mpe < 4; ++mpe)
   {
     s_cbFifo[mpe].clear();
-    s_tickCounter[mpe] = 0;
 
   }
 #endif
@@ -805,7 +779,7 @@ void MediaRead(MPE &mpe)
 
   // Disc data is loaded into a host-side intermediate buffer directly here, then either:
   // - async path: schedule into the FIFO, so block 'i' of NUON memory is
-  //   written at s_tickCounter + '(i+1)*MEDIA_CYCLES_PER_BLOCK', with optional
+  //   written at the emulated time + '(i+1)*MediaBlockCycles()', with optional
   //   MCB_EVERY/MCB_END callbacks per the mode bits
   // - sync path (legacy): copied directly to NUON memory and the (always single :/)
   //   callback is fired immediately via the tail-call shim
@@ -878,7 +852,7 @@ void MediaRead(MPE &mpe)
 #ifdef MEDIA_ASYNC_CALLBACKS
       // Schedule an MCB_ERROR notification, due immediately: No data; the tick just interrupts user code to run the callback
       PendingMediaCB e;
-      e.fireAtCycle = s_tickCounter[mpe.mpeIndex];
+      e.fireAtCycle = MediaClock();
       e.callback    = callback;
       e.cbR0        = (uint32)eMedia::MCB_ERROR;
       e.cbR1        = 0u;
@@ -917,11 +891,12 @@ void MediaRead(MPE &mpe)
       // destination buffer still holds whatever was there before the read.
       // This may be helpful for apps/games that expect that their buffers are intact until
       // they get the notice
-      const uint64 now = s_tickCounter[mpe.mpeIndex];
+      const uint64 now = MediaClock();
+      const uint64 blockCycles = MediaBlockCycles();
       for(uint32 i = 0; i < blockcount; i++)
       {
         PendingMediaCB e;
-        e.fireAtCycle = now + (uint64)(i + 1) * MEDIA_CYCLES_PER_BLOCK;
+        e.fireAtCycle = now + (uint64)(i + 1) * blockCycles;
         e.destAddr    = buffer + i * BLOCK_SIZE_DVD;
         e.data.assign(intermediate.begin() + (size_t)i * BLOCK_SIZE_DVD,
                       intermediate.begin() + (size_t)(i + 1) * BLOCK_SIZE_DVD);
@@ -940,7 +915,7 @@ void MediaRead(MPE &mpe)
       if(wantsEnd)
       {
         PendingMediaCB e;
-        e.fireAtCycle = now + (uint64)blockcount * MEDIA_CYCLES_PER_BLOCK;
+        e.fireAtCycle = now + (uint64)blockcount * blockCycles;
         e.destAddr    = 0; // no data; just a notification
         e.callback    = callback;
         e.cbR0        = (uint32)eMedia::MCB_END;
@@ -989,7 +964,7 @@ void MediaRead(MPE &mpe)
 #ifdef MEDIA_ASYNC_CALLBACKS
       // Schedule MCB_ERROR, due immediately, carrying the partial count in r1 so the callback knows how much actually loaded
       PendingMediaCB e;
-      e.fireAtCycle = s_tickCounter[mpe.mpeIndex];
+      e.fireAtCycle = MediaClock();
       e.callback    = callback;
       e.cbR0        = (uint32)eMedia::MCB_ERROR;
       e.cbR1        = readCount;

@@ -8,6 +8,7 @@
 #include <vector>
 #include "libchdr/chd.h"
 #include "CdSector.h"
+#include "DiscSpeed.h"
 
 // Absolute MSF 00:02:00 corresponds to logical sector zero. Track alignment in a
 // CHD is storage padding and must never enter the TOC or the PCM stream.
@@ -60,7 +61,8 @@ public:
         const Track* track = At(position);
         if (!track) return false;
         const unsigned pairs = throughCdi ? 4 : 1;
-        const unsigned sectorCycles = track->audio ? 720000 : 360000;
+        // Audio plays at 1x, data comes at 2x or the Disc Drive Speed (DiscSpeed.h)
+        const unsigned sectorCycles = track->audio ? 720000 : unsigned(DiscDataCycles(360000));
         tag = 0;
         for (unsigned i = 0; i < pairs; ++i) {
             if (offset == 0) {

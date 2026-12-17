@@ -102,7 +102,7 @@ void transfer(StateIO &io, Devices &d)
             io.blob(r.data,BLOCK_SIZE_DVD);
         }
     }
-    io.values(m.ticks); io.values(m.interruptedRegs);
+    io.values(m.interruptedRegs);
     io.fields(m.interruptedPc,m.interruptedSp,m.savedRz,m.returnR0,m.returnR1,m.processor,
               m.allocated,m.calling,m.returnPending,m.asyncActive,m.shimInstalled);
     auto &f=d.flash;

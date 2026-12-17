@@ -21,6 +21,7 @@
 #include "NuonMemoryMap.h"
 #include "pe_loader.h"
 #include "hal_n501.h"
+#include "DiscSpeed.h"
 #include "byteswap.h"
 #include <cctype>
 #include <cstdlib>
@@ -1333,6 +1334,9 @@ bool NuonEnvironment::SaveConfigFile(const char* const fileName)
   else
     fprintf_s(configFile, "Disabled\n\n");
 
+  fprintf_s(configFile, "[DiscDriveSpeed]\n");
+  fprintf_s(configFile, "%s\n\n", DiscSpeedName(discSpeed));
+
 
   fprintf_s(configFile, "[MPE3PacketHack]\n");
   fprintf_s(configFile, "%s\n\n", compilerOptions.bMPE3PacketHack ? (compilerOptions.bMPE3PacketHack == 2 ? "T3K" : "Enabled") : "Disabled");
@@ -1569,6 +1573,11 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           tokenType = ReadConfigLine(configFile,line);
           const int fps = atoi(line); // "Disabled" reads as 0
           maxGameFps = (fps > 0 && fps < 60) ? (uint32)fps : 0;
+        }
+        else if(_strnicmp(&line[1],"DiscDriveSpeed]",sizeof("DiscDriveSpeed]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          discSpeed = DiscSpeedFromName(line);
         }
         else if(_strnicmp(&line[1],"MPE3PacketHack]",sizeof("MPE3PacketHack]")) == 0)
         {

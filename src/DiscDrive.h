@@ -2,12 +2,14 @@
 
 #include "DvdPhysicalFrame.h"
 #include "CdMedium.h"
+#include "DiscSpeed.h"
 #include <limits>
 #include <array>
 #include <optional>
 
 // The disc drive of the Samsung DVD-N501: the medium, the tray, the pickup's position and the
-// stream of sectors it passes to the CDI at 1x on the machine clock. The drive does not know who
+// stream of sectors it passes to the CDI at 1x on the machine clock, or at the Disc Drive Speed
+// (DiscSpeed.h). The drive does not know who
 // commands it: the MIC2 drive controller in LLE firmware emulation, the HAL model in HLE.
 struct DiscDrive
 {
@@ -22,7 +24,8 @@ struct DiscDrive
   std::optional<uint32_t> requestedSector;
 
   static constexpr uint64_t Never = std::numeric_limits<uint64_t>::max();
-  static constexpr uint64_t CyclesPerSector = 79861;
+  // DVD at 1x; reading the medium's lead-in is not data and stays at 1x
+  static constexpr uint64_t CyclesPerSector = DvdCyclesPerSector;
   uint64_t nextPacket = Never;
   uint64_t mediumSize = 0;
   DvdPhysicalFrame frame;
@@ -37,7 +40,7 @@ struct DiscDrive
     Advance();
     continuing = false;
     offset = 0;
-    nextPacket = DvdPhysicalFrame::Layout(mediumSize).Contains(sector) ? cycle + CyclesPerSector : Never;
+    nextPacket = DvdPhysicalFrame::Layout(mediumSize).Contains(sector) ? cycle + DiscDataCycles(CyclesPerSector) : Never;
   }
   void Advance()
   {
@@ -77,18 +80,18 @@ struct DiscDrive
     sector = *requestedSector;
     offset = 0;
     continuing = false;
-    nextPacket = cycle + CyclesPerSector;
+    nextPacket = cycle + DiscDataCycles(CyclesPerSector);
   }
 
   // CD: play from an absolute sector address (MSF, sector number + 150); the first data comes
-  // 1/30 s later. Stop or pause ends the stream.
+  // 1/30 s later (at once with Immediate). Stop or pause ends the stream.
   void PlayCd(uint32_t address, uint64_t cycle)
   {
     if (trayOpen || !cd) return;
     sector = address;
     cd->Seek(sector);
     offset = 0;
-    nextPacket = cycle + 54000000 / 30;
+    nextPacket = cycle + DiscSeekCycles(CdSeekCycles);
   }
   void StopCd()
   {

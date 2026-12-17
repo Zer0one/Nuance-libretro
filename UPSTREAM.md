@@ -52,6 +52,10 @@ Deliberate differences from the official behaviour, in this fork's frontends
   made on the first start from the `.nic5` EEPROM dump, or from the HAL's
   factory settings with their CRC, and both start modes read and write it
   (`n501BoardSettings`, `src/hal_n501.cpp`); the dump is never written.
+- **Disc reading speed.** The official `MediaRead` delivers a block every
+  1000 turns of the calling MPE; here it delivers one every 79861 cycles of
+  54 MHz (1.48 ms of emulated time, DVD 1x), and the **Disc Drive Speed** option
+  (`[DiscDriveSpeed]`) sets the pace of every disc reader (`src/DiscSpeed.h`).
 
 ## libretro: libretro mirror
 
@@ -82,6 +86,16 @@ git log --oneline upstream/master..jake74/macos-arm64
 ```
 
 ## To propose to the official project
+
+- **`MediaRead` paced by emulated time** (`src/media.cpp`). Blocks are due by
+  the guest clock of the timers and video fields rather than by turns of the
+  calling MPE, so the pace no longer depends on the host or the CPU engine and
+  the drive keeps reading while the program waits, in `VidSync` or elsewhere;
+  `MediaAdvanceFields` is no longer needed. Tempest 3000's music, which stalled
+  at about 20000 turns a block, plays throughout at DVD 1x. The official
+  project's `useconds_since_start()` can serve as that clock; this fork's
+  guest clock (`GuestTimeUs`) also stops with the emulation and is saved in
+  save states.
 
 - **`PageMap::InvalidateRegion` page by page** (`src/PageMap.h`). The same
   result as invalidating every address, with pages and 8 MB ranges that hold
