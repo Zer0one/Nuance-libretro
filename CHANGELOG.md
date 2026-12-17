@@ -54,6 +54,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- The MPEs run 22-43% more packets a second on an Apple M4 (saturated, JIT):
+  the `MediaRead` delivery check that every turn of every MPE makes reads the
+  host clock only when that MPE has a block queued, and the scheduler asks
+  whether the disc drive's CDI is modelled only when a CDI result or a disc
+  packet is due. Since the `MediaRead` pace by emulated time, the clock read
+  had taken 20-31% of the emulation thread. The Riddick film (System N501,
+  PAL) runs at 76% of real time in LLE and 72% in HLE, from 62% and 58%.
 - One disc drive for every program that reads its disc through the HAL:
   andkrau's CD drive (Doom) and his DVD reader for a presentation engine's
   clips now run on the machine's shared disc drive and CDI model

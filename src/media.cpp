@@ -163,6 +163,11 @@ static void InvokeMediaCallback(MPE &mpe, const uint32 callback, const uint32 cb
 // fires per tick (the rest stays queued until that callback's shim returns)
 void TickMediaCallbacks(MPE &mpe)
 {  
+  // Called on every turn of every MPE: with nothing queued for this MPE there
+  // is nothing to do, and the clock below is a host clock read
+  std::deque<PendingMediaCB>& q = s_cbFifo[mpe.mpeIndex];
+  if(q.empty()) return;
+
   const uint64 nowTick = MediaClock();
 
   if(s_asyncCbActive || s_cbReturnPending) return; // Re-entry guard: if either kind of callback is mid-flight we mustn't destroy the saved context.
@@ -172,8 +177,6 @@ void TickMediaCallbacks(MPE &mpe)
   // dispatcher's pcexec = pcfetchnext when the counter expires, or replace the delay-slot
   // instruction with the callback's first packet - both break the interrupted user code
   if(mpe.ecuSkipCounter != 0) return;
-
-  std::deque<PendingMediaCB>& q = s_cbFifo[mpe.mpeIndex];
 
   while(!q.empty())
   {

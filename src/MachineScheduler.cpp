@@ -270,9 +270,10 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
             return MachineFieldEnd::SystemReset; // The next field starts a fresh scheduler epoch.
         }
 
-        if (DiscDriveCdiModelled() && nuonEnv.busConfig.pendingCdiReceiver != AriesBusConfig::NoCdiReceiver)
+        // The cheap test first: DiscDriveCdiModelled() is calls into other units
+        if (nuonEnv.busConfig.pendingCdiReceiver != AriesBusConfig::NoCdiReceiver && DiscDriveCdiModelled())
             DeliverCdiMasterResult();
-        if (DiscDriveCdiModelled() && schedulerCycle >= discDrive.nextPacket)
+        if (schedulerCycle >= discDrive.nextPacket && DiscDriveCdiModelled())
             AdvanceDiscInput(schedulerCycle);
 
         if (player ? ahead || schedulerCycle >= nextPoll || (cycles % 5000) == 0 :
