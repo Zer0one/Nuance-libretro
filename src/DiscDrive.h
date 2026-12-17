@@ -7,14 +7,21 @@
 #include <array>
 #include <optional>
 
-// The disc drive of the Samsung DVD-N501: the medium, the tray, the pickup's position and the
-// stream of sectors it passes to the CDI at 1x on the machine clock, or at the Disc Drive Speed
-// (DiscSpeed.h). The drive does not know who
-// commands it: the MIC2 drive controller in LLE firmware emulation, the HAL model in HLE.
+// The disc drive: the medium, the tray, the pickup's position and the stream of sectors it passes
+// to the CDI or to audio input 2 at 1x on the machine clock, or at the Disc Drive Speed
+// (DiscSpeed.h). The drive does not know who commands it: the Samsung DVD-N501's MIC2 drive
+// controller in LLE firmware emulation, the HAL model in HLE, or the HAL model under a program on
+// the Nuance BIOS (Doom's CD, a presentation engine's clips).
 struct DiscDrive
 {
-  // HLE firmware emulation with a disc image: the HAL model commands the drive and the CDI
+  // The HAL model commands the drive and the CDI: HLE firmware emulation with a disc image, or a
+  // program on the Nuance BIOS
   bool halModel = false;
+  // The medium is a program's (the Nuance BIOS, no player): its CD, or the clips its presentation
+  // engine plays
+  bool programDisc = false;
+  // The HAL's DRIVECONFIGURECDI mode: 1 audio CD, 2 data CD, anything else DVD
+  uint32_t halCdiMode = 0;
   std::shared_ptr<DiscSource> disc;
   std::shared_ptr<CdMedium> cd;
   bool trayOpen = false;
@@ -138,13 +145,41 @@ void DeliverCdiMasterResult();
 void AdvanceDiscInput(uint64_t cycle);
 // The drive has reported a position on a DVD's lead-in or data zone.
 bool DiscDriveHasModeledLeadIn();
-// The CDI model takes the guest's packets: the player firmware runs (Full) or the HAL model
-// commands the drive (Fast).
+// The CDI model takes the guest's packets and the drive delivers: the player firmware runs (LLE or
+// HLE), or a program on the Nuance BIOS has put its disc in the drive.
 bool DiscDriveCdiModelled();
 
-// For the HAL model of HLE firmware emulation: the drive and CDI calls of the XAA v1.2 HAL, with the
-// writes the HAL makes. DRIVESEEKPHYSICAL ($6318, at $8076D7A0): unless flags bit 12 is set it
-// resets the CDI and, with flags bit 0, sets it to pass the sectors from `sector` on to MPE
-// `receiver` (flags bit 1: CSS descrambling, else DescrOff); then it asks the drive for the
-// sector on `layer` (MIC2 command 05).
+// For the HAL model of HLE firmware emulation and of the Nuance BIOS: the drive and CDI calls of the
+// XAA v1.2 HAL, with the writes the HAL makes. DRIVESEEKPHYSICAL ($6318, at $8076D7A0): unless flags
+// bit 12 is set it resets the CDI and, with flags bit 0, sets it to pass the sectors from `sector`
+// on to MPE `receiver` (flags bit 1: CSS descrambling, else DescrOff); then it asks the drive for
+// the sector on `layer` (MIC2 command 05).
 void HalDriveSeekPhysical(uint32_t layer, uint32_t sector, uint32_t flags, uint32_t receiver);
+// DRIVECONFIGURECDI ($6340, at $8076DC7E): the mode (1 audio CD, 2 data CD, else DVD) and with it
+// audio input 2 ($8076D2C0, $8076D338, $8076D3B4): an audio CD's samples go to MPE1, a data CD's
+// sectors through the CDI, a DVD takes no samples.
+void HalDriveConfigureCdi(uint32_t mode);
+// The CDI soft reset of the HAL ($807708AE), with the configuration of the DRIVECONFIGURECDI mode
+// ($6388 at $8076E036 is this alone)
+void HalDriveResetCdi();
+// DRIVESEEKABSOLUTE ($6320, at $8076D94E): a CD plays from an absolute address (sector number +
+// 150). The HAL resets the CDI ($807708AE) and with flags bit 0 sets it to pass the data to MPE
+// `receiver` ($8077095C). -3 unless DRIVECONFIGURECDI chose a CD mode.
+int32_t HalDriveSeekAbsolute(uint32_t address, uint32_t flags, uint32_t receiver);
+
+// A program's CD in the drive (the Nuance BIOS, no player), as a saved state keeps it
+struct ProgramCdState
+{
+  bool playing = false;
+  CdMedium::Cursor cursor{};
+  uint64_t nextPacket = 0;
+};
+// The drive takes a program's CD (an image of 2048 byte sectors)
+void MountProgramCd(std::shared_ptr<CdMedium> cd);
+bool ProgramCdMounted();
+// A program's disc (CD or clips) leaves the drive, with the HAL's CDI mode; the player's stays
+void EjectProgramDisc();
+ProgramCdState CaptureProgramCd();
+// The drive with the program's CD `cd` (already at state.cursor), or without the program's CD if
+// `cd` is null; the HAL's DRIVECONFIGURECDI mode with it
+void RestoreProgramCd(std::shared_ptr<CdMedium> cd, const ProgramCdState &state, uint32_t halCdiMode);

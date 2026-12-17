@@ -1,5 +1,5 @@
-// The disc drive and its delivery of sectors to the CDI (see DiscDrive.h), for both start modes
-// of the Samsung DVD-N501.
+// The disc drive and its delivery of sectors to the CDI and audio input 2 (see DiscDrive.h), for
+// both firmware emulations of the Samsung DVD-N501 and for programs on the Nuance BIOS.
 
 #include "DiscDrive.h"
 #include "AriesBoard.h"
@@ -8,6 +8,7 @@
 #include "NuonEnvironment.h"
 #include "comm.h"
 #include "mpe.h"
+#include "pe_loader.h"
 
 #include <algorithm>
 #include <cctype>
@@ -47,8 +48,10 @@ bool DiscDriveHasModeledLeadIn()
 
 bool DiscDriveCdiModelled()
 {
-    // The CDI is the board's: on whenever the player's firmware runs, LLE or HLE, with or without a disc
-    return PlayerFirmwareRunning();
+    // The CDI is the board's: on whenever the player's firmware runs, LLE or HLE, with or without a
+    // disc; on the Nuance BIOS, when a program's CD is in the drive or a presentation engine reads
+    // its clips
+    return PlayerFirmwareRunning() || (discDrive.programDisc && (discDrive.cd || PE_IsLoaded()));
 }
 
 // The effects of the CDI writes as comm.cpp applies them to the guest's packets.
@@ -71,6 +74,103 @@ static void WriteCssControl(uint32_t value)
         bus.cdiCommand = AriesBusConfig::CdiHalt;
         bus.pendingCdiReceiver = AriesBusConfig::NoCdiReceiver;
     }
+}
+
+// Audio input 2's format ($204) and route ($208) as comm.cpp applies the audio unit's writes
+static void WriteAudioInput2(uint32_t format, uint32_t route)
+{
+    auto &bus = nuonEnv.busConfig;
+    bus.audioInput2Format = format & AriesBusConfig::ExternalInputFormatMask;
+    if (!(route & 4u) || AriesBusConfig::CdiDisabled(bus.cdiConfig))
+        bus.audioInput2Route = route & 0xffu;
+}
+
+void HalDriveConfigureCdi(uint32_t mode)
+{
+    discDrive.halCdiMode = mode;
+    if (mode == 1)
+        WriteAudioInput2(0x00010000u, 0);
+    else if (mode == 2)
+        WriteAudioInput2(0x00010000u, 0x7cu);
+    else
+        WriteAudioInput2(0x3f000000u, 0);
+}
+
+// The CDI configuration and CSS control DRIVECONFIGURECDI sets for the mode
+static bool HalCdMode() { return discDrive.halCdiMode == 1 || discDrive.halCdiMode == 2; }
+static uint32_t HalCdiConfig() { return HalCdMode() ? 0x23bdf004u : 0x03bbc004u; }
+
+void HalDriveResetCdi()
+{
+    // $807708AE: CSS control, then the configuration with the soft reset
+    WriteCssControl(HalCdMode() ? 3u : 1u);
+    WriteCdiConfig(HalCdiConfig() | 0x61u);
+}
+
+int32_t HalDriveSeekAbsolute(uint32_t address, uint32_t flags, uint32_t receiver)
+{
+    if (!HalCdMode()) return -3;
+    HalDriveResetCdi();
+    discDrive.PlayCd(address, MachineCycle());
+    if (flags & 1u) {
+        // $8077095C: the receiver, then the sector input enabled
+        WriteCdiConfig(HalCdiConfig() | ((receiver & 0x7fu) << 5));
+        WriteCdiConfig(nuonEnv.busConfig.cdiConfig | 2u);
+    }
+    static const bool traceSeeks = getenv("NUANCE_TRACE_DVD_SEEKS") != nullptr;
+    if (traceSeeks)
+        EngineLogf("libretro: HAL model DRIVESEEKABSOLUTE address %u flags %x receiver %u\n", address, flags, receiver);
+    return 0;
+}
+
+void MountProgramCd(std::shared_ptr<CdMedium> cd)
+{
+    discDrive.cd = std::move(cd);
+    discDrive.disc.reset();
+    discDrive.halModel = discDrive.programDisc = discDrive.cd != nullptr;
+}
+
+bool ProgramCdMounted()
+{
+    return discDrive.programDisc && discDrive.cd;
+}
+
+void EjectProgramDisc()
+{
+    if (discDrive.programDisc) discDrive = DiscDrive{};
+}
+
+static bool DriveLogOn()
+{
+    static const bool on = getenv("NUANCE_DRIVELOG") != nullptr;
+    return on;
+}
+
+ProgramCdState CaptureProgramCd()
+{
+    ProgramCdState state;
+    if (!ProgramCdMounted()) return state;
+    state.playing = discDrive.nextPacket != DiscDrive::Never;
+    state.cursor = discDrive.cd->Where();
+    state.nextPacket = state.playing ? discDrive.nextPacket : 0;
+    if (DriveLogOn())
+        EngineLogf("libretro: program CD saved at address %u, byte %u%s\n", state.cursor.position, state.cursor.offset,
+                   state.playing ? "" : ", stopped");
+    return state;
+}
+
+void RestoreProgramCd(std::shared_ptr<CdMedium> cd, const ProgramCdState &state, uint32_t halCdiMode)
+{
+    // Another disc in the drive (a presentation engine's clips) stays
+    if (cd || ProgramCdMounted()) {
+        discDrive = DiscDrive{};
+        MountProgramCd(std::move(cd));
+        discDrive.nextPacket = discDrive.cd && state.playing ? state.nextPacket : DiscDrive::Never;
+        if (DriveLogOn() && discDrive.cd)
+            EngineLogf("libretro: program CD restored at address %u, byte %u%s\n", state.cursor.position,
+                       state.cursor.offset, state.playing ? "" : ", stopped");
+    }
+    discDrive.halCdiMode = halCdiMode;
 }
 
 void HalDriveSeekPhysical(uint32_t layer, uint32_t sector, uint32_t flags, uint32_t receiver)

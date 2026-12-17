@@ -4,7 +4,8 @@
 #include <array>
 #include <cstdint>
 
-// Construct an ECMA-130 Mode 1 sector around 2048 bytes from a cooked image.
+// ECMA-130 sectors: the scrambling of a data sector as it leaves the disc, and a Mode 1 sector built
+// around the 2048 bytes of a cooked image.
 namespace CdSector {
 using Frame = std::array<uint8_t, 2352>;
 constexpr unsigned LeadIn = 150;
@@ -27,7 +28,9 @@ inline void Scramble(Frame& sector)
     for (unsigned i = 0; i < scramble.size(); ++i) sector[12 + i] ^= scramble[i];
 }
 
-inline void Encode(Frame &sector, unsigned absoluteFrame)
+// Sync, header, EDC and ECC around the data in bytes 16-2063, at an absolute address (sector number
+// + 150), unscrambled
+inline void Build(Frame &sector, unsigned absoluteFrame)
 {
     sector[0] = sector[11] = 0;
     std::fill_n(sector.begin() + 1, 10, 0xff);
@@ -73,10 +76,5 @@ inline void Encode(Frame &sector, unsigned absoluteFrame)
     };
     parity(86, 24, 2, 86, 2076);
     parity(52, 43, 86, 88, 2248);
-
-    Scramble(sector);
-
-    // The CDI sends pairs of bytes in audio sample order on the comm bus.
-    for (unsigned i = 0; i < sector.size(); i += 2) std::swap(sector[i], sector[i+1]);
 }
 }

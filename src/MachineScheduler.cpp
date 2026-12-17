@@ -418,9 +418,10 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
 {
     MpegFfmpeg::Enable(nuonEnv.ffmpegVideo && PlayerFirmwareRunning());
     // NUANCE_MPE_HZ does not change the player's pace, and an unlimited fast
-    // forward has none.
+    // forward has none. The player's firmware, a presentation engine and a
+    // program's CD in the drive keep the clock going while the MPEs wait.
     const bool unlimited = options.fastForward && options.fastClockRate == 0.0;
-    if (!unlimited && (nuonEnv.bPEPump || PlayerFirmwareRunning()))
+    if (!unlimited && (nuonEnv.bPEPump || DiscDriveCdiModelled()))
         return RunField<true>(options);
     pace.active = false;
     return RunField<false>(options);

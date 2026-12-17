@@ -1140,7 +1140,7 @@ void MediaIoctl(MPE &mpe)
             uint32* const ptr = (uint32 *)nuonEnv.GetPointerToBiosParam(mpe, value, sizeof(uint32));
             //in: a block of the file, out: its disc sector (libmovie passes a clip's first block and
             //presents from the sector returned)
-            *ptr = SwapBytes(PE_DISC_FILE_SECTOR + SwapBytes(*ptr));
+            *ptr = SwapBytes(PE_DiscFileSector() + SwapBytes(*ptr));
           }
           mpe.regs[0] = 0; // single-layer image
           break;

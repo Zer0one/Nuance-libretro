@@ -3,9 +3,11 @@
 
 #include "basetypes.h"
 #include "AriesDisplayDma.h"
+#include <memory>
 #include <string>
 
 class MPE;
+class CdMedium;
 
 // Presentation engine (PE) from a player firmware image.
 //
@@ -14,7 +16,7 @@ class MPE;
 // If [PresentationEngine] in nuance.cfg names an unpacked PE COFF image, LoadPE loads it and the
 // API calls go to the PE itself; otherwise LoadPE does nothing and the built-in PE stubs answer.
 // The PE reaches the player hardware through the HAL jump table at $80006000, which is routed to
-// handlers here.
+// handlers here, and the disc through the shared drive (DiscDrive.h).
 
 // BIOS LoadPE
 void PE_Load(MPE &mpe);
@@ -58,38 +60,26 @@ void PE_ShowOverlay();
 // System timer 0: the PE programs it for a 90 kHz clock (its system time clock). This raises one
 // timer 0 interrupt per elapsed timer period (machine clock) instead of the main loop's timer 0, each
 // as soon as the previous one has been taken.
-// Disc data: while the PE has the drive reading, sectors go to the Coded Data Interface (CDI)
-// destination MPE as communication bus packets, at a limited rate, whenever its receive buffer
-// is free.
 void PE_Pump();
-// The CD drive used without the PE (HAL $6320) and audio input channel 2, which names the MPE its
-// data goes to: what a saved state needs beside the machine's memory
-struct PE_CdState
-{
-  uint32 ain2Data, ain2Special;
-  bool bPump;      // the drive turned the PE pump on
-  bool bReading;
-  uint32 sector;   // absolute address of the sector being sent
-  uint32 offset;   // bytes of it already sent
-  uint64 nextClock; // machine clock cycle at which the next packet is due
-};
-PE_CdState PE_CaptureCdState();
-// Before PE_RestoreCdState: false if the state is not valid, or the drive was reading and the
-// disc image cannot be opened
-bool PE_PrepareCdState(const PE_CdState& state);
-void PE_RestoreCdState(const PE_CdState& state);
+// The CD of a program on the Nuance BIOS, which plays it with HAL $6320 (Doom): the disc image it was
+// loaded from, or an image of its folder, as a data CD. Null if there is none.
+std::shared_ptr<CdMedium> PE_ProgramCd();
 // Before a frame is drawn (the MPEs stopped): the main channel shows the frame the PE displays now.
 // Once per field is not enough: MPE2 decodes into the frame displayed before, so a frame drawn
 // after the PE moved on but before the next field's update would show a picture being decoded.
 void PE_RefreshDisplay();
 
-// MediaIoctl(GET_PHYSICAL), which returns sector 0: the drive reads this file from sector 0 on
+// MediaIoctl(GET_PHYSICAL), with a presentation engine ([PresentationEngine]): the shared drive takes
+// the disc the PE reads this clip from. The program's disc image, where the file is where its file
+// system puts it, or without one the file itself, from PE_DISC_FILE_SECTOR on.
 void PE_SetDiscFile(const std::string& file);
-// Disc sector (DVD physical sector number) of a clip file's first sector, as MEDIA_IOCTL_GET_PHYSICAL
-// reports it. DVD data starts at $30000, files follow the file system. The PE works in these
-// numbers, and at the end of a clip it may seek to $30000 plus a sector number of the next clip's
-// own navigation data (relative to that clip): on a disc that lands before the file, where there
-// is no video, and the presentation ends. With the file at sector 0 it would land in another clip.
+// The disc sector (DVD physical sector number) of the first block of that file; PE_DISC_FILE_SECTOR
+// for the built-in PE stubs and while the player runs
+uint32 PE_DiscFileSector();
+// A clip's file without a disc image. DVD data starts at $30000. The PE works in these numbers, and
+// at the end of a clip it may seek to $30000 plus a sector number of the next clip's own navigation
+// data (relative to that clip): on a disc that lands before the file, where there is no video, and
+// the presentation ends. With the file at sector 0 it would land in another clip.
 constexpr uint32 PE_DISC_FILE_SECTOR = 0x30400;
 // A whole DVD image: its sector 0 is disc sector $30000, the start of the data area, and the
 // drive reads the control data zone of the lead-in as a pressed DVD-ROM has it

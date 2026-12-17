@@ -23,6 +23,7 @@
 #include "pe_loader.h"
 #include "hal_n501.h"
 #include "DiscSpeed.h"
+#include "DiscDrive.h"
 #include "byteswap.h"
 #include <cctype>
 #include <cstdlib>
@@ -869,6 +870,8 @@ void NuonEnvironment::Init(bool bootMiniBios, bool preserveExternalRam)
   romCtrl = RomCtrlReset;
   debugCtrl = DebugCtrlReset;
   busConfig = {};
+  //a program's disc leaves the drive; the player's board keeps its own
+  EjectProgramDisc();
 
   memset(&structMainDisplay,0,sizeof(VidDisplay));
   structMainDisplay.dispwidth = VIDEO_WIDTH;

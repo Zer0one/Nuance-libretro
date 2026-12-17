@@ -8,6 +8,7 @@
 #include <vector>
 #include "libchdr/chd.h"
 #include "CdSector.h"
+#include "DiscSource.h"
 #include "DiscSpeed.h"
 
 // Absolute MSF 00:02:00 corresponds to logical sector zero. Track alignment in a
@@ -27,8 +28,19 @@ public:
         if (!medium->Load()) return {};
         return medium;
     }
+    // A data CD from an image of 2048 byte sectors (a CHD, an ISO, a folder's image): one Mode 1
+    // track from absolute address 150, each sector built around its 2048 bytes as on the disc.
+    static std::shared_ptr<CdMedium> FromDataImage(std::shared_ptr<DiscSource> image) {
+        const uint64_t sectors = image ? image->byteSize() / 2048 : 0;
+        if (!sectors || sectors > UINT32_MAX - 150) return {};
+        auto medium = std::shared_ptr<CdMedium>(new CdMedium(nullptr));
+        medium->cooked = std::move(image);
+        const uint32_t end = uint32_t(150 + sectors);
+        medium->tracks.push_back({150, 150, end, 0, 150, end, false});
+        return medium;
+    }
 
-    ~CdMedium() { chd_close(file); }
+    ~CdMedium() { if (file) chd_close(file); }
     const std::vector<Track>& Tracks() const { return tracks; }
     bool IsVideo() const { return video; }
     unsigned codedWidth = 0, codedHeight = 0;
@@ -69,7 +81,7 @@ public:
                 track = At(position);
                 if (!track || !Read(position, current)) return false;
                 if (!track->audio) {
-                    ObserveVideo(current);
+                    if (!cooked) ObserveVideo(current);
                     CdSector::Scramble(current);
                 }
                 if (throughCdi) tag = 0x20 | (4 * i);
@@ -106,6 +118,21 @@ public:
           Bcd(position/4500),Bcd(position/75%60),Bcd(position%75)};
     }
     void RewindToc() { tocEntry = 0; }
+    // Where the stream is: the sector, the bytes of it already sent, the cycles carried over
+    struct Cursor { uint32_t position; unsigned offset, remainder; };
+    Cursor Where() const { return {position, offset, cycleRemainder}; }
+    bool Resume(const Cursor& cursor) {
+        const Track* track = At(cursor.position);
+        if (cursor.offset >= current.size() || cursor.offset % 4 || cursor.remainder >= 588) return false;
+        if (cursor.offset) {
+            if (!track || !Read(cursor.position, current)) return false;
+            if (!track->audio) CdSector::Scramble(current);
+        }
+        position = cursor.position;
+        offset = cursor.offset;
+        cycleRemainder = cursor.remainder;
+        return true;
+    }
     std::array<uint8_t,5> ReadToc() {
         // MIC2 command 42 returns a five-byte lead-in Q descriptor. Command
         // 41 rewinds to A0. The remaining entries follow in track order.
@@ -130,6 +157,14 @@ public:
             frame.fill(0);
             return true;
         }
+        if (cooked) {
+            bool eof = false;
+            frame.fill(0);
+            if (cooked->readAt(uint64_t(address - t->dataStart) * 2048, frame.data() + 16, 2048, eof) != 2048)
+                return false;
+            CdSector::Build(frame, address);
+            return true;
+        }
         const uint64_t offset = uint64_t(t->stored + address - t->dataStart) * 2448;
         const uint32_t index = uint32_t(offset / hunk.size());
         if (index != cached) {
@@ -144,6 +179,7 @@ private:
     static uint8_t Bcd(unsigned n) { return uint8_t((n/10<<4) | n%10); }
     explicit CdMedium(chd_file* chd) : file(chd) {}
     chd_file* file;
+    std::shared_ptr<DiscSource> cooked;
     std::vector<uint8_t> hunk;
     std::vector<Track> tracks;
     uint32_t cached = UINT32_MAX;

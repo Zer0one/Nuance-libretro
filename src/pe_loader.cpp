@@ -23,6 +23,7 @@
 #include "NuonMemoryMap.h"
 #include "player_rom.h"
 #include "hal_n501.h"
+#include "iso9660.h"
 
 // Disc images can be larger than 2 GB
 #if defined(_MSC_VER)
@@ -48,6 +49,7 @@ extern NuonEnvironment nuonEnv;
 // the firmware programs
 bool n501PalRaster;
 extern std::string g_ISOPath; // disc image (2048 byte sectors) the program was loaded from
+extern std::string g_ISOPrefix; // its NUON folder
 
 namespace {
 
@@ -350,118 +352,8 @@ struct SavedAudio
   uint8* buffer;
 } savedAudio;
 
-// Coded Data Interface. Commands from an MPE carry a code in the transmit status (comminfo):
-// $80 query the configuration, $90 write the configuration (long word 0), $A0 write register
-// (long word 0 bit 31 set, register in bits 0-15, value in long word 1).
-static_assert(COMM_ID_CDI == 0x4A);
-constexpr uint32 CDI_QUERY = 0x80;
-constexpr uint32 CDI_CONFIG = 0x90;
-constexpr uint32 CDI_REGISTER = 0xA0;
-constexpr uint32 CDI_COMMAND = 3;               // register
-constexpr uint32 CDI_COMMAND_READ_CPR_MAI = 6;  // command
-constexpr uint32 CDI_STATUS_TOP_BYTE = 0x20; // first long word of a sector
-uint32 cdiConfig;
-uint32 cdiRegister[16];
-uint32 lastSeek[4]; // the last DRIVESEEKPHYSICAL arguments, r0-r3
-
-uint32 CDIDestination()
-{
-  return (cdiConfig >> 5) & 0x7FU;
-}
-
-// Audio input channel 2 (audio interface registers $204 and $208) as the interface to a CD drive:
-// ain2Data bits 16-22 name the MPE the data goes to; with cdiEnable (ain2Special bit 2) it reaches
-// that MPE through the CDI, so it arrives from the CDI's comm bus ID
-constexpr uint32 AIN2_DATA = 0x204;
-constexpr uint32 AIN2_SPECIAL = 0x208;
-constexpr uint32 AIN2_CDI_ENABLE = 4;
-uint32 ain2Data;
-uint32 ain2Special;
-
-// Drive for a disc file (a program's own files, not a disc image): reads 2048 byte sectors of the
-// file into the CDI as DVD data sectors of 2064 bytes: ID (sector information byte, 24 bit sector
-// number), IED (2), CPR_MAI (6), the 2048 data bytes, EDC (4). The receiver checks the sector
-// numbers against the ones it was asked to present, which count from the sector GET_PHYSICAL
-// returned. A disc image (the Samsung player in HLE firmware emulation) is read by the shared drive and
-// CDI model (DiscDrive.h), as in Full.
-constexpr uint32 SECTOR_SIZE = 2048;
-constexpr uint32 SECTOR_HEADER_SIZE = 12;
-constexpr uint32 RAW_SECTOR_SIZE = SECTOR_HEADER_SIZE + SECTOR_SIZE + 4;
-constexpr uint64 DRIVE_BYTES_PER_SECOND = 2 * 1385000; // twice DVD speed, times the Disc Drive Speed (DiscSpeed.h)
-std::string discFile;
-uint32 discFirstSector = PE_DISC_FILE_SECTOR; // disc sector of the file's first sector
-uint32 discSectors;   // sectors in the file, for the physical format information
-bool bDiscImage;      // the file is a whole disc, read by the shared drive model
-std::shared_ptr<DiscSource> disc;
-bool bReading;
-uint32 readSector;     // sector being sent
-uint32 readFirst;      // sector the read started at
-uint32 readOffset;     // bytes of it already sent
-uint64 readStart;      // PE time at which reading started
-// CD drive (HAL $6320, used without the PE by programs that decode CD data on an MPE themselves):
-// the drive plays from an absolute sector address (sector number + 150) and its decoder sends the
-// raw 2352 byte sectors as they come off the disc - sync, header (address in BCD minutes, seconds,
-// frames; mode 1), the 2048 data bytes from the disc image, EDC, ECC - scrambled as on the disc and
-// in the byte order of 16-bit audio samples (each pair of bytes swapped), through audio input
-// channel 2. The program finds the sync and the headers in the stream.
-constexpr uint32 CD_RAW_SECTOR_SIZE = 2352;
-constexpr uint32 CD_ADDRESS_OFFSET = 150;          // address of sector 0
-// One 16 byte packet per CD_PACKET_CLOCKS of the machine clock, or the Disc Drive Speed's share of it
-// (DiscSpeed.h), with no seek time if it is Immediate
-constexpr uint64 CD_SPEED = 2;                     // 2x CD speed
-constexpr uint64 CD_PACKET_CLOCKS = MACHINE_CLOCK_HZ / (CD_SPEED * 75 * CD_RAW_SECTOR_SIZE / 16);
-constexpr uint64 CD_SEEK_CLOCKS = MACHINE_CLOCK_HZ / 30;   // from the play command to the first data
-uint64 cdNextClock;    // machine clock cycle at which the next packet is due
-bool bCD;              // reading is from the CD drive
-bool bCDPump;          // the CD drive turned the PE pump on
-std::shared_ptr<DiscSource> cdImage;         // the disc image (2048 byte sectors) the CD data comes from
-uint8 sector[CD_RAW_SECTOR_SIZE];
-uint64 readDue;        // packets due by the last PE time update
-uint64 readSent;       // packets sent since reading started
-uint32 readRemaining;  // sectors the CDI still takes, or 0 for no limit
-bool bReadLimited;     // the CDI stops after a number of sectors
-
-void StopReading()
-{
-  bReading = false;
-  bCD = false;
-}
-
-// ECMA-130 scrambler sequence for bytes 12-2351 of a sector, and the EDC table
-uint8 cdScramble[CD_RAW_SECTOR_SIZE - 12];
-uint32 cdEDCTable[256];
-
-void InitCDTables()
-{
-  static bool bInit = false;
-  if(bInit)
-    return;
-  bInit = true;
-  uint32 lfsr = 1;
-  for(uint32 i = 0; i < sizeof(cdScramble); i++)
-  {
-    uint8 b = 0;
-    for(uint32 bit = 0; bit < 8; bit++)
-    {
-      b |= (uint8)((lfsr & 1U) << bit);
-      const uint32 feedback = (lfsr ^ (lfsr >> 1)) & 1U;
-      lfsr = (lfsr >> 1) | (feedback << 14);
-    }
-    cdScramble[i] = b;
-  }
-  for(uint32 i = 0; i < 256; i++)
-  {
-    uint32 edc = i;
-    for(uint32 bit = 0; bit < 8; bit++)
-      edc = (edc >> 1) ^ ((edc & 1U) ? 0xD8018001U : 0U);
-    cdEDCTable[i] = edc;
-  }
-}
-
-uint8 ToBCD(const uint32 v)
-{
-  return (uint8)(((v / 10) << 4) | (v % 10));
-}
+// The last DRIVESEEKPHYSICAL arguments, r0-r3
+uint32 lastSeek[4];
 
 // Started from a folder, the disc is that folder (the one above it, if the program is in NUON):
 // an image of it is made the first time the drive plays
@@ -486,182 +378,37 @@ std::shared_ptr<DiscSource> OpenFolderImage()
   return image.empty() ? nullptr : DiscSource::open(image.c_str());
 }
 
-void StartReadingCD(const uint32 address)
+// A clip's file as a disc without a disc image: the file's sectors from disc sector
+// PE_DISC_FILE_SECTOR on, empty sectors before them
+class FileDisc : public DiscSource
 {
-  InitCDTables();
-  if(!cdImage)
-    cdImage = g_ISOPath.empty() ? OpenFolderImage() : DiscSource::open(g_ISOPath.c_str());
-  //the pump runs while the drive does (the PE, if loaded, keeps it running anyway)
-  if(!nuonEnv.bPEPump)
+public:
+  explicit FileDisc(std::shared_ptr<DiscSource> file) : file(std::move(file)) {}
+  uint64_t byteSize() const override
   {
-    nuonEnv.bPEPump = true;
-    bCDPump = true;
+    return (uint64_t(PE_DISC_FILE_SECTOR - DvdPhysicalFrame::DataStart) + (file->byteSize() + 2047) / 2048) * 2048;
   }
-  bCD = true;
-  bReading = (cdImage != nullptr);
-  DriveLog("CD play from address %u (sector %d)%s, to MPE%u from $%02X\n", address, (int)address - (int)CD_ADDRESS_OFFSET,
-           bReading ? "" : " - no disc image", (ain2Data >> 16) & 0x7FU, (ain2Special & AIN2_CDI_ENABLE) ? COMM_ID_CDI : COMM_ID_AUDIO);
-  readSector = address;
-  readOffset = 0;
-  cdNextClock = MachineCycle() + DiscSeekCycles(CD_SEEK_CLOCKS);
-  readDue = 0;
-  readSent = 0;
-}
-
-// the next raw CD sector into 'sector'; false past the end of the disc image
-bool ReadCDSector()
-{
-  uint8 raw[CD_RAW_SECTOR_SIZE];
-  memset(raw, 0, sizeof(raw));
-  memset(&raw[1], 0xFF, 10);
-  raw[12] = ToBCD(readSector / (75 * 60));
-  raw[13] = ToBCD((readSector / 75) % 60);
-  raw[14] = ToBCD(readSector % 75);
-  raw[15] = 1;
-  if(readSector >= CD_ADDRESS_OFFSET)
+  size_t readAt(uint64_t offset, void* dest, size_t count, bool& eof) override
   {
-    bool eof = false;
-    if(cdImage->readAt(uint64(readSector - CD_ADDRESS_OFFSET) * SECTOR_SIZE, &raw[16], SECTOR_SIZE, eof) != SECTOR_SIZE)
-      return false;
-  }
-  uint32 edc = 0;
-  for(uint32 i = 0; i < 16 + SECTOR_SIZE; i++)
-    edc = (edc >> 8) ^ cdEDCTable[(edc ^ raw[i]) & 0xFFU];
-  for(uint32 i = 0; i < 4; i++)
-    raw[16 + SECTOR_SIZE + i] = (uint8)(edc >> (i * 8));
-  for(uint32 i = 12; i < CD_RAW_SECTOR_SIZE; i++)
-    raw[i] ^= cdScramble[i - 12];
-  for(uint32 i = 0; i < CD_RAW_SECTOR_SIZE; i += 2)
-  {
-    sector[i] = raw[i + 1];
-    sector[i + 1] = raw[i];
-  }
-  return true;
-}
-
-void StartReading(const uint32 lba, const uint32 sectors = 0)
-{
-  if(!disc && !discFile.empty())
-    disc = DiscSource::open(discFile.c_str());
-  bReading = (disc != nullptr);
-  bReadLimited = (sectors != 0);
-  readRemaining = sectors;
-  readSector = lba;
-  readFirst = lba;
-  readOffset = 0;
-  readStart = PETime();
-  readDue = 0;
-  readSent = 0;
-}
-
-// DVD lead-in: the control data zone, 192 ECC blocks of 16 sectors from sector $2F200. The first
-// sector of each block holds the physical format information (ECMA-267): DVD-ROM version 1,
-// 120 mm, one embossed layer, and the data area from $30000 to the end of the disc image.
-constexpr uint32 DVD_DATA_AREA = DvdPhysicalFrame::DataStart;
-
-bool ReadSector()
-{
-  uint8 sectorInfo = 0;
-  if(readSector < discFirstSector)
-  {
-    memset(&sector[SECTOR_HEADER_SIZE], 0, SECTOR_SIZE);
-    sectorInfo = 0;
-  }
-  else
-  {
-    bool eof = false;
-    if(disc->readAt(uint64(readSector - discFirstSector) * SECTOR_SIZE, &sector[SECTOR_HEADER_SIZE], SECTOR_SIZE, eof) != SECTOR_SIZE)
-      return false;
-  }
-  const uint32 id = readSector & 0xFFFFFFU;
-  memset(sector, 0, SECTOR_HEADER_SIZE);
-  sector[0] = sectorInfo;
-  sector[1] = (uint8)(id >> 16);
-  sector[2] = (uint8)(id >> 8);
-  sector[3] = (uint8)id;
-  memset(&sector[SECTOR_HEADER_SIZE + SECTOR_SIZE], 0, 4);
-  return true;
-}
-
-// one packet of disc data to the CDI destination MPE when its receive buffer is free
-void PumpDisc(const bool bRefresh)
-{
-  if(bRefresh)
-  {
-    if(!bCD)
-      readDue = ((PETime() - readStart) * DRIVE_BYTES_PER_SECOND * discSpeed) / (1000000 * 16) * RAW_SECTOR_SIZE / SECTOR_SIZE;
-  }
-
-  if(bCD)
-  {
-    const uint32 cdTarget = (ain2Data >> 16) & 0x7FU;
-    if(cdTarget > 3)
-      return;
-    MPE& dst = nuonEnv.mpe[cdTarget];
-    const uint64 cycle = MachineCycle();
-    if(cycle < cdNextClock)
-      return;
-    if(dst.commctl & (COMM_DISABLED_BITS | COMM_RECV_BUFFER_FULL_BIT))
-      return;
-    if(readOffset == 0 && !ReadCDSector())
+    constexpr uint64_t start = uint64_t(PE_DISC_FILE_SECTOR - DvdPhysicalFrame::DataStart) * 2048;
+    const uint64_t size = byteSize();
+    const size_t n = (offset < size) ? size_t(std::min<uint64_t>(count, size - offset)) : 0;
+    uint8* const out = static_cast<uint8*>(dest);
+    memset(out, 0, n);
+    if(offset + n > start)
     {
-      StopReading();
-      return;
+      const uint64_t from = std::max(offset, start);
+      bool fileEof = false;
+      file->readAt(from - start, out + (from - offset), size_t(offset + n - from), fileEof);
     }
-    const uint8* const p = &sector[readOffset];
-    for(uint32 i = 0; i < 4; i++)
-      dst.commrecv[i] = ((uint32)p[i * 4] << 24) | ((uint32)p[i * 4 + 1] << 16) | ((uint32)p[i * 4 + 2] << 8) | (uint32)p[i * 4 + 3];
-    dst.comminfo &= 0xFFU;
-    dst.commctl &= ~(COMM_SOURCE_ID_BITS);
-    dst.commctl |= (COMM_RECV_BUFFER_FULL_BIT | (((ain2Special & AIN2_CDI_ENABLE) ? COMM_ID_CDI : COMM_ID_AUDIO) << 16));
-    dst.TriggerInterrupt(INT_COMMRECV);
-    cdNextClock += DiscDataCycles(CD_PACKET_CLOCKS);
-    if(cdNextClock + 64 * CD_PACKET_CLOCKS < cycle)
-      cdNextClock = cycle; // no burst after a stall
-    readSent++;
-    readOffset += 16;
-    if(readOffset == CD_RAW_SECTOR_SIZE)
-    {
-      readOffset = 0;
-      readSector++;
-    }
-    return;
+    eof = (offset + n >= size);
+    return n;
   }
-
-  if(readSent >= readDue && !DiscSpeedImmediateSelected())
-    return;
-  const uint32 target = CDIDestination();
-  if(target > 3)
-    return;
-  MPE& mpe = nuonEnv.mpe[target];
-  if(mpe.commctl & (COMM_DISABLED_BITS | COMM_RECV_BUFFER_FULL_BIT))
-    return;
-
-  if(readOffset == 0 && !ReadSector())
-  {
-    //end of the disc file
-    StopReading();
-    return;
-  }
-
-  const uint8* const p = &sector[readOffset];
-  for(uint32 i = 0; i < 4; i++)
-    mpe.commrecv[i] = ((uint32)p[i * 4] << 24) | ((uint32)p[i * 4 + 1] << 16) | ((uint32)p[i * 4 + 2] << 8) | (uint32)p[i * 4 + 3];
-  mpe.comminfo = (mpe.comminfo & 0xFFU) | ((readOffset == 0 ? CDI_STATUS_TOP_BYTE : 0) << 16);
-  mpe.commctl &= ~(COMM_SOURCE_ID_BITS);
-  mpe.commctl |= (COMM_RECV_BUFFER_FULL_BIT | (COMM_ID_CDI << 16));
-  mpe.TriggerInterrupt(INT_COMMRECV);
-
-  readSent++;
-  readOffset += 16;
-  if(readOffset == RAW_SECTOR_SIZE)
-  {
-    readOffset = 0;
-    readSector++;
-    if(bReadLimited && (--readRemaining == 0))
-      StopReading();
-  }
-}
+private:
+  std::shared_ptr<DiscSource> file;
+};
+std::string driveDiscFile; // the disc image or the clip's file the drive's disc comes from
+uint32 discFileSector = PE_DISC_FILE_SECTOR; // the clip file's first sector on that disc
 
 uint8* SystemRAM(const uint32 address)
 {
@@ -1507,9 +1254,6 @@ void PE_Load(MPE &mpe)
   PE_ResetDisplay();
   bDisplayTaken = false;
   displayField = ~0ull;
-  cdiConfig = 0;
-  memset(cdiRegister, 0, sizeof(cdiRegister));
-  StopReading();
 
   //The image's placeholder sections for the firmware's own tables (BIOS, HAL) are not loaded;
   //its PE API jump table replaces the stub table. The image is an unpacked COFF file or the pe
@@ -1585,8 +1329,14 @@ void PE_Unload()
   timer[0].bRunning = false;
   timer[1].bRunning = false;
   nuonEnv.bPEPump = false;
-  StopReading();
-  disc.reset();
+  //the clips' disc leaves the drive with the PE
+  if(discDrive.programDisc && discDrive.disc)
+  {
+    const uint32 mode = discDrive.halCdiMode;
+    discDrive = DiscDrive{};
+    discDrive.halCdiMode = mode;
+    driveDiscFile.clear();
+  }
   nuonEnv.timer_rate[0] = savedTimerRate[0];
   nuonEnv.timer_rate[1] = savedTimerRate[1];
 
@@ -1613,17 +1363,9 @@ void PE_Unload()
 
 void PE_Reset()
 {
-  //the CD drive, used without the PE
-  if(bCDPump)
-  {
-    nuonEnv.bPEPump = false;
-    bCDPump = false;
-  }
-  if(bCD)
-    StopReading();
-  cdImage.reset();
-  ain2Data = 0;
-  ain2Special = 0;
+  //a program's disc leaves the drive (the player's keeps its own)
+  EjectProgramDisc();
+  driveDiscFile.clear();
 
   if(!bLoaded)
     return;
@@ -1639,78 +1381,74 @@ void PE_Reset()
   StopPlayerRaster();
   StopPlayerAudio();
   StopPlayerTimer();
-  StopReading();
-  disc.reset();
   bAudio = false;
   VidEndPresentation();
   InvalidateCode();
   bLoaded = false;
 }
 
-PE_CdState PE_CaptureCdState()
+// The CD of a program on the Nuance BIOS (Doom), for the shared drive: the disc image the program was
+// loaded from, or an image of its folder
+std::shared_ptr<CdMedium> PE_ProgramCd()
 {
-  const bool bCDReading = bCD && bReading;
-  if(bCDReading)
-    DriveLog("CD state saved while reading address %u, byte %u\n", readSector, readOffset);
-  return { ain2Data, ain2Special, bCDPump, bCDReading, bCDReading ? readSector : 0, bCDReading ? readOffset : 0,
-           bCDReading ? cdNextClock : 0 };
-}
-
-bool PE_PrepareCdState(const PE_CdState& state)
-{
-  if(bLoaded || (state.bReading && !state.bPump) || (state.offset % 16) || (state.offset >= CD_RAW_SECTOR_SIZE))
-    return false;
-  if(state.bReading && !cdImage)
-    cdImage = g_ISOPath.empty() ? OpenFolderImage() : DiscSource::open(g_ISOPath.c_str());
-  return !state.bReading || cdImage;
-}
-
-void PE_RestoreCdState(const PE_CdState& state)
-{
-  ain2Data = state.ain2Data;
-  ain2Special = state.ain2Special;
-  bCDPump = state.bPump;
-  nuonEnv.bPEPump = state.bPump;
-  StopReading();
-  if(!state.bReading)
-    return;
-  InitCDTables();
-  DriveLog("CD state restored while reading address %u, byte %u\n", state.sector, state.offset);
-  bCD = true;
-  bReading = true;
-  readSector = state.sector;
-  readOffset = state.offset;
-  cdNextClock = state.nextClock;
-  if(readOffset && !ReadCDSector())
-    StopReading();
+  return CdMedium::FromDataImage(g_ISOPath.empty() ? OpenFolderImage() : DiscSource::open(g_ISOPath.c_str()));
 }
 
 void PE_SetDiscImage(const std::string& file)
 {
-  PE_SetDiscFile(file);
-  discFirstSector = DVD_DATA_AREA;
-  bDiscImage = true;
-  disc = DiscSource::open(file.c_str());
-  discSectors = disc ? uint32(disc->byteSize() / SECTOR_SIZE) : 0;
   memset(lastSeek, 0xFF, sizeof(lastSeek));
   discDrive = DiscDrive{};
   discDrive.cd = PlayerROM_CdMedium();
   if(!discDrive.cd)
-    discDrive.disc = disc;
+    discDrive.disc = DiscSource::open(file.c_str());
   discDrive.halModel = discDrive.disc || discDrive.cd;
+  driveDiscFile = file;
   SamsungDriveMediaLoaded();
+}
+
+// The drive takes a disc for a presentation engine's clips: a program's disc image, or a clip's file
+static void MountClipDisc(std::shared_ptr<DiscSource> disc, const std::string& file)
+{
+  const uint32 mode = discDrive.halCdiMode;
+  discDrive = DiscDrive{};
+  discDrive.halCdiMode = mode;
+  discDrive.disc = std::move(disc);
+  discDrive.halModel = discDrive.programDisc = (discDrive.disc != nullptr);
+  memset(lastSeek, 0xFF, sizeof(lastSeek));
+  driveDiscFile = file;
 }
 
 void PE_SetDiscFile(const std::string& file)
 {
-  if(file == discFile && !bDiscImage)
+  //the built-in PE stubs present nothing, and the player keeps its own disc in the drive
+  discFileSector = PE_DISC_FILE_SECTOR;
+  if(nuonEnv.presentationEngineFile.empty() || PlayerFirmwareRunning())
     return;
-  discFile = file;
-  discFirstSector = PE_DISC_FILE_SECTOR;
-  if(bDiscImage)
-    discDrive = DiscDrive{};
-  bDiscImage = false;
-  disc.reset();
+  if(!g_ISOPath.empty())
+  {
+    //the disc image: the file where its file system puts it
+    const std::string name = file.substr(file.find_last_of("/\\") + 1);
+    const std::string path = g_ISOPrefix.empty() ? name : g_ISOPrefix + '/' + name;
+    ISO9660Reader reader;
+    uint32_t first, bytes;
+    if(!discDrive.disc || driveDiscFile != g_ISOPath)
+      MountClipDisc(DiscSource::open(g_ISOPath.c_str()), g_ISOPath);
+    if(discDrive.disc && reader.open(g_ISOPath.c_str()) && reader.findFile(path.c_str(), first, bytes))
+      discFileSector = DvdPhysicalFrame::DataStart + first;
+    else
+      DriveLog("%s is not on the disc\n", path.c_str());
+    return;
+  }
+  if(!discDrive.disc || driveDiscFile != file)
+  {
+    auto source = DiscSource::open(file.c_str());
+    MountClipDisc(source ? std::make_shared<FileDisc>(std::move(source)) : nullptr, file);
+  }
+}
+
+uint32 PE_DiscFileSector()
+{
+  return discFileSector;
 }
 
 void PE_Pump()
@@ -1718,9 +1456,6 @@ void PE_Pump()
   const bool bRefresh = (PETime() - peTimeCounted >= PE_TIME_STEP);
   if(bRefresh)
     peTimeCounted = PETime();
-
-  if(bReading)
-    PumpDisc(bRefresh);
 
   if(bAudio)
     PumpAudio(bRefresh);
@@ -1767,9 +1502,8 @@ void PE_CallHal(MPE &mpe, const uint32 address)
       //The command completes at once ($6350 returns 0).
       //While it waits for the first sector, the PE gives the same command again every 100 us or so:
       //the drive is there already and goes on reading (starting over, the sector would never come).
-      //A disc image: the shared drive and CDI model, with the HAL's own reading of the arguments
-      //(r0 layer, r1 sector, r2 flags, r3 the receiving MPE).
-      if(bDiscImage)
+      //The shared drive and CDI model, with the HAL's own reading of the arguments (r0 layer, r1
+      //sector, r2 flags, r3 the receiving MPE).
       {
         const bool bRepeat = (mpe.regs[2] == lastSeek[2]) && (mpe.regs[1] == lastSeek[1]) &&
           (mpe.regs[0] == lastSeek[0]) && (mpe.regs[3] == lastSeek[3]) && !(mpe.regs[2] & 0x1000U) &&
@@ -1779,40 +1513,34 @@ void PE_CallHal(MPE &mpe, const uint32 address)
           HalDriveSeekPhysical(mpe.regs[0], mpe.regs[1], mpe.regs[2], mpe.regs[3]);
         memcpy(lastSeek, mpe.regs, sizeof(lastSeek));
       }
-      else if((mpe.regs[2] & 0x1000U) == 0)
-      {
-        if((mpe.regs[2] & 3U) == 1U && bReading && !bReadLimited && !bCD && (mpe.regs[1] == readFirst) && (readSector == readFirst))
-          ;
-        else if(mpe.regs[2] & 1U)
-          StartReading(mpe.regs[1], (mpe.regs[2] & 2U) ? (mpe.regs[3] << 4) + 1 : 0);
-        else
-          StopReading();
-      }
-      else
-        readSector = mpe.regs[1];
       mpe.regs[0] = 0;
       return;
     case 0x320:
-      //CD: play from the absolute sector address in r1 (sector number + 150); a CD the player
-      //plays is read by the shared drive model
-      if(discDrive.halModel && discDrive.cd)
-        discDrive.PlayCd(mpe.regs[1], MachineCycle());
-      else if(!bLoaded)
-        StartReadingCD(mpe.regs[1]);
-      mpe.regs[0] = 0;
+      //DRIVESEEKABSOLUTE: a CD plays from the absolute address in r1 (sector number + 150), r2 flags
+      //(bit 0: to MPE r3 through the CDI). A program on the Nuance BIOS (Doom) plays its own disc:
+      //the shared drive takes it the first time, from the disc image or an image of the program's
+      //folder.
+      if(!PlayerFirmwareRunning() && !ProgramCdMounted())
+        MountProgramCd(PE_ProgramCd());
+      mpe.regs[0] = (uint32)HalDriveSeekAbsolute(mpe.regs[1], mpe.regs[2], mpe.regs[3]);
+      DriveLog("CD play from address %u, flags %X, to MPE%u: %d%s\n", mpe.regs[1], mpe.regs[2], mpe.regs[3], (int32)mpe.regs[0],
+               discDrive.cd ? "" : " - no CD");
       return;
     case 0x328:
     case 0x330:
       //drive stop / pause
       discDrive.StopCd();
-      StopReading();
       mpe.regs[0] = 0;
       return;
     case 0x388:
-      //CD: pause
+      //CDI soft reset ($8076E036); the CD's data stops with it, as it did with andkrau's reader
+      HalDriveResetCdi();
       discDrive.StopCd();
-      if(bCD)
-        StopReading();
+      mpe.regs[0] = 0;
+      return;
+    case 0x340:
+      //DRIVECONFIGURECDI: r0 the mode
+      HalDriveConfigureCdi(mpe.regs[0]);
       mpe.regs[0] = 0;
       return;
     case 0x378:
@@ -1830,26 +1558,9 @@ void PE_CallHal(MPE &mpe, const uint32 address)
 
 bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet[4])
 {
-  //audio input channel 2 set-up, with or without the PE; with the shared drive model, the bus
-  //model of comm.cpp takes it
-  if((target == COMM_ID_AUDIO) && (packet[0] >> 31))
-  {
-    const uint32 reg = packet[0] & 0xFFFFU;
-    if(discDrive.halModel && (reg == AIN2_DATA || reg == AIN2_SPECIAL))
-      return false;
-    if(reg == AIN2_DATA)
-    {
-      DriveLog("ain2Data %08X from MPE%u\n", packet[1], source);
-      ain2Data = packet[1];
-      return true;
-    }
-    if(reg == AIN2_SPECIAL)
-    {
-      DriveLog("ain2Special %08X from MPE%u\n", packet[1], source);
-      ain2Special = packet[1];
-      return true;
-    }
-  }
+  //audio input channel 2 and the CDI, with or without the PE: the bus model of comm.cpp takes them
+  if((target == COMM_ID_AUDIO) && (packet[0] >> 31) && ((packet[0] & 0xFFFFU) == 0x204 || (packet[0] & 0xFFFFU) == 0x208))
+    DriveLog("audio input 2 $%03X %08X from MPE%u\n", packet[0] & 0xFFFFU, packet[1], source);
 
   if(!bLoaded)
     return false;
@@ -1894,30 +1605,6 @@ bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet
       audioDMABase = packet[1];
     else if(reg == AUDIO_DMA_CTRL)
       SetAudioDMA(packet[1]);
-    return true;
-  }
-
-  //a disc image: the CDI model of comm.cpp takes the packets
-  if(target == COMM_ID_CDI && !bDiscImage)
-  {
-    const uint32 code = nuonEnv.mpe[source].comminfo & 0xF0U;
-    if(code == CDI_QUERY)
-      Reply(source, COMM_ID_CDI, cdiConfig, 0, CDI_QUERY);
-    else if(code == CDI_CONFIG)
-    {
-      cdiConfig = packet[0];
-      //soft reset drops the data in flight
-      if(cdiConfig & 1U)
-        readOffset = 0;
-    }
-    else if(code == CDI_REGISTER && (packet[0] >> 31))
-    {
-      cdiRegister[packet[0] & 0xFU] = packet[1];
-      //register 3 = 6: report the copyright management information (CPR_MAI) of the last sector
-      //header. Long words 2 and 3 of the reply hold it; a disc without CSS has none.
-      if((packet[0] & 0xFU) == CDI_COMMAND && packet[1] == CDI_COMMAND_READ_CPR_MAI)
-        Reply(source, COMM_ID_CDI, packet[0], 0, CDI_REGISTER);
-    }
     return true;
   }
 

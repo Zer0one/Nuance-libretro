@@ -52,12 +52,20 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- One disc drive for every program that reads its disc through the HAL:
+  andkrau's CD drive (Doom) and his DVD reader for a presentation engine's
+  clips now run on the machine's shared disc drive and CDI model
+  (`src/DiscDrive.cpp`), the ones the Samsung player uses, with the HAL's
+  `DRIVECONFIGURECDI` and `DRIVESEEKABSOLUTE` and one model of audio input 2.
+  A program's CD comes from its disc image (CHD or ISO) or an image of its
+  folder. Save states keep one drive record (slot revision 4); older slots are
+  refused.
 - Disc Drive Speed (System; `[DiscDriveSpeed]` in the macOS app): one setting
-  for every disc reader, the Samsung player's drive, the Nuance BIOS
-  `MediaRead` and the CD drive used without the player. Native (default) is the
-  medium's own speed, DVD 1x and CD data 2x; 2x, 4x and 8x multiply it;
-  Immediate delivers data as soon as the program takes it, without seek time.
-  CD audio always plays at 1x.
+  for every disc reader, the shared disc drive (the Samsung player, Doom's CD,
+  a presentation engine's clips) and the Nuance BIOS `MediaRead`. Native
+  (default) is the medium's own speed, DVD 1x and CD data 2x; 2x, 4x and 8x
+  multiply it; Immediate delivers data as soon as the program takes it,
+  without seek time. CD audio always plays at 1x.
 - `MediaRead` delivers its blocks by emulated time, one every 79861 cycles of
   54 MHz (1.48 ms) at DVD 1x, in place of 1000 turns of the calling MPE: the
   pace no longer depends on the host or the CPU engine, and the drive keeps
@@ -273,6 +281,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Nuance BIOS: a presentation engine (`[PresentationEngine]`) plays a
+  program's clips from its disc image. Freefall 3050 A.D.'s intro clips play
+  from the CHD; they stayed black with andkrau's reader, which opened the clip
+  as a file on the host, where a disc image has none.
 - The comm bus now takes 4 cycles to carry a packet. Before, a packet waiting for
   a full receive buffer arrived in the same cycle the receiver read `commrecv`,
   before it read `comminfo`. The Samsung firmware then dropped a Video CD packet

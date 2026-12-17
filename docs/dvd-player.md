@@ -304,7 +304,9 @@ Modelled:
 | `DRIVEDETECTDISKTYPE`, `DRIVEGETSTATUS` | done, ready (0; >0 is busy) |
 | `DRIVECONTROL` | CD commands 3–5 rewind the TOC, read its next entry and report the current Q position. DVDs return `$FF` for command 4 |
 | `DRIVESEEKPHYSICAL` | the HAL's own CDI writes, then the shared drive seeks (below) |
-| `$6320` (CD play), `$6328`/`$6330`/`$6388` (stop, pause) | the shared drive plays a CD from an absolute address and stops |
+| `DRIVECONFIGURECDI` (`$6340`) | the mode (1 audio CD, 2 data CD, else DVD) and the HAL's audio input 2 writes for it |
+| `DRIVESEEKABSOLUTE` (`$6320`) | -3 without a CD mode; else the HAL's CDI reset, the shared drive plays a CD from an absolute address, and flags bit 0 sends the data through the CDI to MPE r3 |
+| `$6328`/`$6330` (stop, pause), `$6388` (the HAL's CDI soft reset) | the shared drive stops |
 | `IRGETEXTCONTROLEVENT`, `IRGENERATEEXTCONTROLEVENT` | the ROM HAL's own code (*NUON enhanced movies*) |
 | `HALGETTIMER`, `HALSETUP` | the PE's clock (from #124) |
 
@@ -416,8 +418,14 @@ as 2064 bytes (ID, IED, CPR_MAI, 2048 data bytes, EDC) to the MPE the CDI config
   the CDI as it is. The PE's own CDI packets reach the same model.
   While it waits for the first sector, the PE may give the same command again; while the drive
   is still on its way to that sector the HAL model leaves it going.
-- A disc file that is not a disc image (a program's clips with the Nuance BIOS) keeps the
-  original HLE drive of `src/pe_loader.cpp`.
+- With the Nuance BIOS the same drive and HAL model serve the programs that read their disc
+  without the player. Doom plays its CD with `DRIVECONFIGURECDI` and `DRIVESEEKABSOLUTE`: the drive
+  takes the disc image the program was loaded from (or an image of its folder) as a Mode 1 CD,
+  each sector built around its 2048 bytes. A presentation engine loaded with `[PresentationEngine]`
+  presents a program's clips from the disc image, at the sectors its file system gives
+  (`MEDIA_IOCTL_GET_PHYSICAL`); without an image, the clip's file is the disc from sector
+  `$30400` on. These replace andkrau's CD and DVD readers of `src/pe_loader.cpp`, whose HAL-facing
+  names stay.
 - The demultiplexer on MPE 1 (overlay `iram1dB`/`over1dB`, receive handler at `$20300412`)
   compares each sector's number (ID bits 0-23) with the one it expects (MPE 3 sends command
   `$E6`), and finishes a read when the sector after the last one arrives: a counted read gets

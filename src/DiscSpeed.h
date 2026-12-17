@@ -4,8 +4,8 @@
 #include <cstdint>
 
 // Disc Drive Speed: the core option, [DiscDriveSpeed] in nuance.cfg for the app. Every drive
-// model reads it: the Samsung player's drive (DiscDrive.h), the BIOS MediaRead (media.cpp) and
-// the CD drive used without the presentation engine (pe_loader.cpp). Data comes at this multiple
+// model reads it: the shared disc drive (DiscDrive.h: the Samsung player, a program's CD, a
+// presentation engine's clips) and the BIOS MediaRead (media.cpp). Data comes at this multiple
 // of the medium's own speed (DVD 1x, CD data 2x), or with Immediate as soon as its receiver takes
 // it, without seek time. CD audio always plays at 1x.
 constexpr unsigned DiscSpeedImmediate = 0;
