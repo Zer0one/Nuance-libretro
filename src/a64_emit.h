@@ -161,6 +161,15 @@ void A64_NoteInterpretedPacket(unsigned mpeIndex, unsigned address, unsigned pac
 struct A64InterpretedPacket { unsigned mpeIndex, address, packetInfo; unsigned long long count; };
 unsigned A64_TopInterpretedPackets(A64InterpretedPacket *out, unsigned maxEntries);
 
+// Stage 0 of the 2026-12 speed work (NUANCE_PERF_COUNTERS builds, NUANCE_PERF
+// on): packets run per MPE and start address, counted for every native block
+// (at its first address) and every interpreted packet. A64_TopPcs lists an
+// MPE's busiest addresses and empties the table for that MPE; the report
+// (libretro.cpp) looks for a wait loop at each of them.
+void A64_NotePcPackets(unsigned mpeIndex, unsigned address, unsigned packets);
+struct A64PcPackets { unsigned address; unsigned long long packets; };
+unsigned A64_TopPcs(unsigned mpeIndex, A64PcPackets *out, unsigned maxEntries, unsigned long long *total);
+
 // Differential test against the interpreter (a64_difftest.cpp).
 void A64_DiffTest(unsigned trials, unsigned seed);
 

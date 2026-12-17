@@ -110,7 +110,10 @@ Options that matter here:
   `Disabled` by default. In the libretro core the same setting is the
   **Maximum game frame rate** option.
 - `NUANCE_PERF=1` logs emulation speed, stalls and what the compiler could
-  not compile; `NUANCE_LOG_FILE=<path>` writes the core's log to a file.
+  not compile; `NUANCE_LOG_FILE=<path>` writes the core's log to a file. A
+  build with `-DNUANCE_PERF_COUNTERS=ON` also logs each MPE's busiest
+  addresses and which of them are wait loops (a branch back within 24
+  packets, with no store and no call in the loop).
 
 On other Arm64 hosts the compiler is built in but untested and off unless
 asked for.

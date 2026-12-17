@@ -1958,6 +1958,86 @@ static struct EmuThreadAtExit {
     }
 } emuThreadAtExit;
 
+#if defined(USE_A64_JIT) && NUANCE_PERF_COUNTERS
+// NUANCE_PERF in a NUANCE_PERF_COUNTERS build: each MPE's busiest start
+// addresses (native blocks and interpreted packets) and whether each is in a
+// wait loop by the Dolphin/Supermodel rule: a branch back to the loop's head
+// within 24 packets, whose body (the packets from the head to the branch and
+// its delay slots) stores nothing and calls nothing. The loop is found by
+// walking the instruction cache from the address and from the branch target;
+// the disassembly decides what a packet does. Only for measuring.
+static bool A64WaitLoopWalk(MPE &mpe, uint32 from, uint32 to, unsigned delaySlots, unsigned &packets, bool &stores, bool &calls)
+{
+    char text[1024];
+    uint32 a = from;
+    unsigned after = 0;
+    for (unsigned n = 0; n < 32; n++) {
+        bool valid;
+        const InstructionCacheEntry *e = mpe.instructionCache->FindInstructionCacheEntry(a, valid);
+        if (!valid || e->pcexec != a) return false;
+        mpe.PrintInstructionCachePacket(text, sizeof(text), *e);
+        packets++;
+        if (strstr(text, "st_") || strstr(text, "push")) stores = true;
+        if (strstr(text, "jsr") || strstr(text, "BIOS:")) calls = true;
+        if (a == to || after) { if (after++ == delaySlots) return true; }
+        a = e->pcroute; // the next packet in memory
+    }
+    return false;
+}
+
+static void A64ReportWaitLoops(double secs)
+{
+    for (unsigned m = 0; m < 4; m++) {
+        A64PcPackets top[8];
+        unsigned long long total = 0;
+        const unsigned n = A64_TopPcs(m, top, 8, &total);
+        if (!total) continue;
+        MPE &mpe = nuonEnv.mpe[m];
+        unsigned long long pure = 0;
+        std::string list;
+        for (unsigned k = 0; k < n; k++) {
+            // Walk from the address to the first branch back to it or before it.
+            char text[1024], line[160];
+            uint32 a = top[k].address, head = 0, branch = 0;
+            unsigned slots = 0;
+            for (unsigned p = 0; p < 24 && !head; p++) {
+                bool valid;
+                const InstructionCacheEntry *e = mpe.instructionCache->FindInstructionCacheEntry(a, valid);
+                if (!valid || e->pcexec != a) break;
+                mpe.PrintInstructionCachePacket(text, sizeof(text), *e);
+                for (const char *b : {"bra ", "jmp "}) {
+                    const char *at = strstr(text, b);
+                    const char *dollar = at ? strchr(at, '$') : nullptr;
+                    if (!dollar || dollar - at > 16) continue;
+                    const uint32 target = (uint32)strtoul(dollar + 1, nullptr, 16);
+                    if (target <= a && target + 0x100 >= top[k].address && target <= top[k].address + 0x100) {
+                        head = target; branch = a;
+                        slots = strstr(dollar, ", nop") ? 0 : 2;
+                    }
+                }
+                a = e->pcroute; // the next packet in memory
+            }
+            const char *kind = "no loop";
+            unsigned packets = 0;
+            if (head) {
+                bool stores = false, calls = false;
+                if (!A64WaitLoopWalk(mpe, head, branch, slots, packets, stores, calls)) kind = packets < 32 ? "loop, body not all in the cache" : "loop over 32 packets";
+                else if (calls) kind = "loop with calls";
+                else if (stores) kind = "loop with stores";
+                else { kind = "wait loop"; pure += top[k].packets; }
+            }
+            snprintf(line, sizeof(line), "%s%08X %.1f%% %s", k ? "; " : "", top[k].address, 100.0 * top[k].packets / total, kind);
+            list += line;
+            if (head) {
+                snprintf(line, sizeof(line), " %08X-%08X (%u packets)", head, branch, packets);
+                list += line;
+            }
+        }
+        log_printf("libretro: perf: MPE%u %.0f packets/s; in wait loops (top 8 addresses) %.1f%%: %s\n", m, total / secs, 100.0 * pure / total, list.c_str());
+    }
+}
+#endif
+
 void retro_run(void)
 {
     if (!game_loaded) return;
@@ -2092,6 +2172,9 @@ void retro_run(void)
                 a64PerfWhy[i][0] = a64PerfWhy[i][1] = a64PerfWhy[i][2] = a64PerfWhy[i][3] = 0;
                 a64PerfNativeBlocks[i] = a64PerfInterpreted[i] = a64PerfNeverCompile[i] = 0;
             }
+#if NUANCE_PERF_COUNTERS
+            A64ReportWaitLoops(secs);
+#endif
         }
 #endif
         perf_packets[0] = perf_packets[1] = perf_packets[2] = perf_packets[3] = 0;

@@ -2327,6 +2327,7 @@ bool MPE::FetchDecodeExecute()
           a64DebugBlockRunning = 1;
           a64PerfNativeBlocks[mpeIndex & 3]++;
           a64EndReason = A64END_BUDGET; // unless the chain loop below says otherwise
+          if(A64_COUNTING) A64_NotePcPackets(mpeIndex, pcexec, pNativeCodeCacheEntry->numPackets);
 #endif
           nativeCodeCacheEntryPoint();
 #ifdef USE_A64_JIT
@@ -2424,6 +2425,7 @@ bool MPE::FetchDecodeExecute()
               if (A64_COUNTING) {
                 a64DebugBlockPc = pcexec;
                 a64DebugBlockRunning = 1;
+                A64_NotePcPackets(mpeIndex, pcexec, pNext->numPackets);
               }
               if (a64PerfSampleInterpreted)
                 a64PerfNativeBlocks[mpeIndex & 3]++;
@@ -2469,6 +2471,7 @@ bool MPE::FetchDecodeExecute()
         // One in sixteen, so that looking does not slow down what is being looked at.
         if(a64PerfSampleInterpreted && ((a64PerfInterpreted[mpeIndex & 3] & 15) == 0))
           A64_NoteInterpretedPacket(mpeIndex, pcexec, pInstructionCacheEntry->packetInfo);
+        if(A64_COUNTING) A64_NotePcPackets(mpeIndex, pcexec, 1);
 #endif
 
         //prevPcexec = pcexec;

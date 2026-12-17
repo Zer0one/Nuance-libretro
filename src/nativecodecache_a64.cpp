@@ -1856,6 +1856,55 @@ unsigned A64_TopInterpretedPackets(A64InterpretedPacket * const out, const unsig
   return found;
 }
 
+// --- Packets run per start address (A64_NotePcPackets) ---
+
+namespace {
+
+constexpr unsigned kPcTableSize = 8192; // per MPE, open addressing, power of two
+struct PcSlot { unsigned address; unsigned long long packets; };
+PcSlot g_pcTable[4][kPcTableSize];
+unsigned long long g_pcTotal[4];
+
+} // namespace
+
+void A64_NotePcPackets(const unsigned mpeIndex, const unsigned address, const unsigned packets)
+{
+  PcSlot * const table = g_pcTable[mpeIndex & 3];
+  g_pcTotal[mpeIndex & 3] += packets;
+  unsigned slot = ((address >> 1) * 2654435761u) & (kPcTableSize - 1);
+  for(unsigned probe = 0; probe < 16; probe++, slot = (slot + 1) & (kPcTableSize - 1))
+  {
+    PcSlot &entry = table[slot];
+    if(entry.packets && entry.address != address)
+      continue;
+    entry.address = address;
+    entry.packets += packets;
+    return;
+  }
+  // Crowded: left out of the list, but in the total.
+}
+
+unsigned A64_TopPcs(const unsigned mpeIndex, A64PcPackets * const out, const unsigned maxEntries, unsigned long long * const total)
+{
+  PcSlot * const table = g_pcTable[mpeIndex & 3];
+  unsigned found = 0;
+  for(; found < maxEntries; found++)
+  {
+    unsigned best = kPcTableSize;
+    for(unsigned i = 0; i < kPcTableSize; i++)
+      if(table[i].packets && (best == kPcTableSize || table[i].packets > table[best].packets))
+        best = i;
+    if(best == kPcTableSize)
+      break;
+    out[found] = {table[best].address, table[best].packets};
+    table[best].packets = 0;
+  }
+  memset(table, 0, sizeof(g_pcTable[0]));
+  *total = g_pcTotal[mpeIndex & 3];
+  g_pcTotal[mpeIndex & 3] = 0;
+  return found;
+}
+
 // --- Statistics ---
 
 namespace {

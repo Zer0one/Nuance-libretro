@@ -7,6 +7,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- `NUANCE_PERF` in a `NUANCE_PERF_COUNTERS` build: each MPE's eight busiest
+  addresses, with the packets run there and whether each is in a wait loop.
 - macOS app: the Samsung DVD-N501 firmware. With `[PlayerROM]`, DVD-Video
   discs, Video CDs and audio CDs go to the player, and `[PlayerStartMode] Full`
   boots its board from reset as the core's Full start mode does (default
