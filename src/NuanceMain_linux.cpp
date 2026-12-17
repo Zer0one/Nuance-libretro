@@ -243,6 +243,11 @@ bool Load(const char* file)
   static bool s_loadedOnce = false;
 #ifdef NUANCE_MAC_STANDALONE
   const bool playerDisc = player && actualFile == playerROM;
+  if (playerDisc) {
+    uint8 eeprom[N501_EEPROM_SIZE];
+    if (!N501ReadEeprom(nuonEnv.playerEEPROMFile.c_str(), eeprom))
+      fprintf(stderr, "Samsung DVD-N501: no valid [PlayerEEPROM] image, factory settings in use (not saved).\n");
+  }
   if (playerDisc && nuonEnv.playerFullStart) {
     // The board reads the disc through its own drive; the HAL model's disc stays empty.
     PlayerROM_SetDisc(std::string());
@@ -293,6 +298,8 @@ bool Load(const char* file)
 int main(int argc, char* argv[])
 {
 #ifdef NUANCE_MAC_STANDALONE
+  // As in the core: the player's settings start from [PlayerEEPROM], or the factory's, and are never written
+  n501SettingsInMemory = true;
   // Resolve caller-relative paths before entering the per-user data directory.
   std::string gamePath;
   if (argc > 1) {

@@ -22,16 +22,19 @@ was learned about the firmware and the hardware it drives.
    program (see *NUON enhanced movies*). Loading the ROM file itself starts the player without a
    disc.
 
-The player keeps its settings (menu language, parental level and password, TV type and so on) in a
-file next to the ROM, `<rom>.nv`, the 256 byte EEPROM of the board. Without one it starts with the
-HAL's factory defaults. With `[PlayerEEPROM]` naming a dump of the board's EEPROM (`.nic5`), the
-player starts with that instead and keeps changes only until it quits: the dump is never written.
-The libretro core reads `nuance/dvd-n501_xaa_ver1.2.nic5` this way in both start modes, as the
-board does in Full. Without it, Fast starts from `<rom>.nv` or, without one, from the factory
-defaults, with the selected DVD region and TV system; when the player saves its settings (its
-Setup menu) the HAL model writes `<rom>.nv`, in the libretro core
-`nuance/dvd-n501_xaa_ver1.2.nic11.nv` in the system directory. Game saves in `FlashEEPROM.bin` are not touched: while the player runs,
-the flash shows the ROM and the save contents stay aside.
+The player keeps its settings (menu language, parental level and password, TV type and so on) in the
+board's 256 byte EEPROM. The official project keeps them in a file next to the ROM, `<rom>.nv`, and
+starts with the HAL's factory defaults without one. The libretro core and the macOS app use no `.nv`
+file: they read a dump of the board's EEPROM (`.nic5`; in the core
+`nuance/dvd-n501_xaa_ver1.2.nic5`, in the app `[PlayerEEPROM]`) in both start modes, as the board
+does in Full, and keep the player's changes in memory only until it quits: the dump is never written.
+Without a valid dump both start modes begin from the HAL's factory settings (menu language English,
+country US, parental password 9999) with the CRC the firmware checks and the settings version a
+used XAA v1.2 player stores, `$8C` at byte `$15` (with the HAL's `$88` the firmware replaces the
+settings with its own, NTSC whatever is selected), and the core shows a notice
+(the app writes it to its log). The selected DVD region and TV system apply either way. Game saves
+in `FlashEEPROM.bin` are not touched: while the player runs, the flash shows the ROM and the save
+contents stay aside.
 
 The standard build accepts unencrypted discs. The Libretro build can also read protected DVD-Video packs with `NUANCE_DVD_CSS`, libdvdread and libdvdcss. The player software still handles disc navigation and video presentation.
 

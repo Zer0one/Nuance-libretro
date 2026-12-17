@@ -227,6 +227,10 @@ uint8 settings[SETTINGS_SIZE];
 uint8 nv[NV_SIZE];
 bool bNVLoaded;
 bool bNVReadOnly; // read from the player's EEPROM image, which the emulator never writes
+} // namespace
+bool n501SettingsInMemory;
+namespace
+{
 static_assert(NV_SIZE == N501_EEPROM_SIZE);
 
 std::string NVFileName()
@@ -257,6 +261,14 @@ void LoadNV()
   if(bNVLoaded)
     return;
   bNVLoaded = true;
+  if(n501SettingsInMemory)
+  {
+    N501ReadEeprom(nuonEnv.playerEEPROMFile.c_str(), nv);
+    bNVReadOnly = true;
+    // The model's HAL reads the settings without checking their CRC
+    N501ApplyEepromSettings(nv, false);
+    return;
+  }
   memset(nv, 0xFF, sizeof(nv));
   bNVReadOnly = ReadPlayerEEPROM();
   if(!bNVReadOnly)
@@ -670,6 +682,31 @@ void N501ApplyEepromSettings(uint8* const eeprom, const bool crcChecked)
   const uint32 crc = SettingsCrc(eeprom + CRC_START, CRC_LENGTH);
   eeprom[CRC] = uint8(crc >> 8);
   eeprom[CRC + 1] = uint8(crc);
+}
+
+bool N501ReadEeprom(const char* const path, uint8* const eeprom)
+{
+  if(FILE* const f = path && *path ? fopen(path, "rb") : nullptr)
+  {
+    const bool valid = fread(eeprom, 1, N501_EEPROM_SIZE, f) == N501_EEPROM_SIZE && fgetc(f) == EOF && !ferror(f);
+    fclose(f);
+    if(valid)
+      return true;
+  }
+  // A new player's EEPROM: blank but for the HAL's default settings (image bytes 4-143 at 16-155),
+  // with the CRC SISTORESETTINGS gives them at bytes $10-$11 and 0 at $12-$13, as in a used player's
+  constexpr uint32 CRC = NV_SETTINGS_OFFSET, CRC_START = NV_SETTINGS_OFFSET + 4, CRC_LENGTH = 0x88;
+  PutDefaultSettings();
+  memset(eeprom, 0xFF, N501_EEPROM_SIZE);
+  memcpy(&eeprom[NV_SETTINGS_OFFSET], &settings[SETTINGS_NV_START], SETTINGS_NV_LENGTH);
+  // The settings version a used XAA v1.2 player stores ($8C). With the HAL's $88 the firmware (LLE)
+  // replaces the settings with its own, NTSC whatever the video system selected
+  eeprom[NV_SETTINGS_OFFSET + 5] = 0x8C;
+  const uint32 crc = SettingsCrc(eeprom + CRC_START, CRC_LENGTH);
+  eeprom[CRC] = uint8(crc >> 8);
+  eeprom[CRC + 1] = uint8(crc);
+  eeprom[CRC + 2] = eeprom[CRC + 3] = 0;
+  return false;
 }
 
 namespace

@@ -39,6 +39,13 @@ constexpr uint32 N501_EEPROM_SIZE = 256;
 // The settings in an image of the player's EEPROM, as it is read at the player's start
 // (crcChecked: the reader checks the settings' CRC, as the firmware's HAL does)
 void N501ApplyEepromSettings(uint8* eeprom, bool crcChecked = true);
+// The player's EEPROM at its start in the core and the macOS app: the 256-byte image at path, read
+// only, or without a valid one the HAL's factory settings with their CRC, as a new player has them.
+// True if the file was read.
+bool N501ReadEeprom(const char* path, uint8* eeprom);
+// Set by the core and the macOS app: the HAL model starts from N501ReadEeprom and keeps changes in
+// memory only. Otherwise (the official project) it reads and writes <rom>.nv.
+extern bool n501SettingsInMemory;
 // The settings in the HAL of a copy of the XAA v1.2 flash (2 MB, at $F0000000), as a region free
 // firmware has them. False, and the copy unchanged, if the HAL isn't the one the patch is for.
 bool N501PatchFirmware(uint8* flash, uint32 size);

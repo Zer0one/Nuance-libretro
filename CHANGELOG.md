@@ -52,6 +52,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- Samsung DVD-N501: the `.nic5` EEPROM dump is optional in both start modes.
+  Without it the player starts from the HAL's factory settings, with the CRC
+  the firmware checks and the settings version of a used player ($8C; with the
+  HAL's $88 the firmware in Full replaces them with its NTSC defaults), kept in
+  memory only; a notice says so. Full no longer
+  stops at the first EEPROM transfer, and PAL applies without a dump. The core
+  and the macOS app no longer read or write `<firmware>.nv`.
 - Samsung DVD-N501: the audio rate and the Video CD frame height follow the
   disc in the shared drive in both start modes, no longer the Fast model's own.
 - The NIC11 image check, the player EEPROM, the remote's keyboard keys and the

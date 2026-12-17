@@ -1052,6 +1052,8 @@ void retro_init(void)
     SetEngineLogHandlers(libretro_log_info, EngineLogLine);
 
     SetSamsungBoardNotice(FirmwareNotice);
+    // The player's settings start from the .nic5, or the factory's, and are never written
+    n501SettingsInMemory = true;
     fflush(stderr);
     // Defer heavy init to retro_load_game
     log_printf("libretro: retro_init done\n");
@@ -1317,6 +1319,14 @@ static void LoadSamsungSettings()
     LoadSamsungSettings(system);
 }
 
+// Without a valid .nic5 both start modes begin from the HAL's factory settings
+static void NoticeFactorySettings()
+{
+    uint8 eeprom[N501_EEPROM_SIZE];
+    if (!N501ReadEeprom(SamsungEepromPath().c_str(), eeprom))
+        FirmwareNotice("Samsung DVD-N501: no valid nuance/dvd-n501_xaa_ver1.2.nic5, factory settings in use (not saved).");
+}
+
 // Init reads the BIOS files and nuance.cfg from the working directory.
 static void EnterSystemDirectory()
 {
@@ -1493,6 +1503,7 @@ static bool LoadContent(std::string path, bool restarting)
         return false;
     }
 
+    if (SamsungBiosSelected()) NoticeFactorySettings();
     if (restarting) UnloadContent(false);
     frontendContentPath = path;
     samsungFastSelectedAtLoad = fastStart;

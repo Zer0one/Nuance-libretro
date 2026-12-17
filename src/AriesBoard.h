@@ -35,9 +35,10 @@ void AdvancePlayerRaster(uint64 cycle);
 void SetSamsungBoardNotice(void (*notice)(const char *text));
 
 // Reads nuance/dvd-n501_xaa_ver1.2.nic5 from the system directory, if any.
-void LoadSamsungSettings(const char *systemDir);
-// Reads a player EEPROM image (.nic5), if the file exists. The file is never written.
-void LoadSamsungEeprom(const std::string &path);
+bool LoadSamsungSettings(const char *systemDir);
+// The board's EEPROM: the player EEPROM image (.nic5) at path, or without a valid one the HAL's
+// factory settings (N501ReadEeprom). True if the file was read. The file is never written.
+bool LoadSamsungEeprom(const std::string &path);
 
 // Reads the 2 MB NIC11 flash image the board boots, which must be XAA v1.2.
 enum class SamsungFlashRead { Ok, Missing, Invalid };

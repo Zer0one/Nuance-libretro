@@ -64,10 +64,7 @@ static void PauseAtMissingDevice(uint32 sender, uint32 target)
     EngineLogf("libretro: N501 MPE%u PC=%08x, unimplemented bus target %02x, packet %08x %08x %08x %08x, romCtrl=%08x, debugCtrl=%08x\n",
                sender, mpe.pcexec, target, mpe.commxmit[0], mpe.commxmit[1], mpe.commxmit[2], mpe.commxmit[3], nuonEnv.romCtrl, nuonEnv.debugCtrl);
     bRun = false;
-    if (target == COMM_ID_SPB && !(mpe.comminfo & 0xffu) && (mpe.commxmit[0] >> 16) == 0x03a0 && !samsungSpb.eeprom.present)
-        FirmwareNotice("Samsung DVD-N501 needs the 256-byte nuance/dvd-n501_xaa_ver1.2.nic5 EEPROM image for this transfer.");
-    else
-        FirmwareNotice("Samsung DVD-N501: firmware paused at an unemulated board device.");
+    FirmwareNotice("Samsung DVD-N501: firmware paused at an unemulated board device.");
 }
 
 static unsigned samsungCs0TraceCount;
@@ -340,22 +337,20 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
     return handled;
 }
 
-void LoadSamsungEeprom(const std::string &path)
+bool LoadSamsungEeprom(const std::string &path)
 {
     samsungSpb = {};
-    if (path.empty()) return;
-    if (FILE *file = fopen(path.c_str(), "rb")) {
-        samsungSpb.eeprom.present = fread(samsungSpb.eeprom.bytes.data(), 1, samsungSpb.eeprom.bytes.size(), file) == samsungSpb.eeprom.bytes.size() &&
-                                fgetc(file) == EOF && !ferror(file);
-        fclose(file);
-    }
+    static_assert(sizeof(samsungSpb.eeprom.bytes) == N501_EEPROM_SIZE);
+    const bool read = N501ReadEeprom(path.c_str(), samsungSpb.eeprom.bytes.data());
+    samsungSpb.eeprom.present = true;
     // The chip's copy; the file is never written
-    if (samsungSpb.eeprom.present) N501ApplyEepromSettings(samsungSpb.eeprom.bytes.data());
+    N501ApplyEepromSettings(samsungSpb.eeprom.bytes.data());
+    return read;
 }
 
-void LoadSamsungSettings(const char *system)
+bool LoadSamsungSettings(const char *system)
 {
-    LoadSamsungEeprom(system && *system ? std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic5" : std::string());
+    return LoadSamsungEeprom(system && *system ? std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic5" : std::string());
 }
 
 SamsungFlashRead ReadSamsungFlash(const std::string &path, std::vector<uint8> &image)
