@@ -1645,6 +1645,44 @@ void PE_Reset()
   bLoaded = false;
 }
 
+PE_CdState PE_CaptureCdState()
+{
+  const bool bCDReading = bCD && bReading;
+  if(bCDReading)
+    DriveLog("CD state saved while reading address %u, byte %u\n", readSector, readOffset);
+  return { ain2Data, ain2Special, bCDPump, bCDReading, bCDReading ? readSector : 0, bCDReading ? readOffset : 0,
+           bCDReading ? cdNextClock : 0 };
+}
+
+bool PE_PrepareCdState(const PE_CdState& state)
+{
+  if(bLoaded || (state.bReading && !state.bPump) || (state.offset % 16) || (state.offset >= CD_RAW_SECTOR_SIZE))
+    return false;
+  if(state.bReading && !cdImage)
+    cdImage = g_ISOPath.empty() ? OpenFolderImage() : DiscSource::open(g_ISOPath.c_str());
+  return !state.bReading || cdImage;
+}
+
+void PE_RestoreCdState(const PE_CdState& state)
+{
+  ain2Data = state.ain2Data;
+  ain2Special = state.ain2Special;
+  bCDPump = state.bPump;
+  nuonEnv.bPEPump = state.bPump;
+  StopReading();
+  if(!state.bReading)
+    return;
+  InitCDTables();
+  DriveLog("CD state restored while reading address %u, byte %u\n", state.sector, state.offset);
+  bCD = true;
+  bReading = true;
+  readSector = state.sector;
+  readOffset = state.offset;
+  cdNextClock = state.nextClock;
+  if(readOffset && !ReadCDSector())
+    StopReading();
+}
+
 void PE_SetDiscImage(const std::string& file)
 {
   PE_SetDiscFile(file);

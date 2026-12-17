@@ -60,7 +60,6 @@
 #include "Bios.h"
 #include "archive.h"
 #include "iso9660.h"
-#include "DiscBios.h"
 #include "player_rom.h"
 #include "hal_n501.h"
 #include "pe_loader.h"
@@ -492,9 +491,6 @@ static bool IdentifySlotContent(const std::string &path)
         if (!disc.open(g_ISOPath.c_str()) || !disc.readAt(16, buffer.data(), 2048)) return false;
         slotContent.disc = true;
         slotContent.volume = uint32_t(mz_crc32(MZ_CRC32_INIT, buffer.data(), 2048));
-#ifdef NUANCE_DVD_PLAYBACK
-        slotContent.dvd = DiscBios::DvdSlotIdentity();
-#endif
     }
     return true;
 }
@@ -758,15 +754,6 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
         ApplyInputOptions();
         ApplyVideoOptions();
     }
-#ifdef NUANCE_DVD_PLAYBACK
-    const bool dvdDisplay = nuonGamepadConnected[0] &&
-        input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3);
-    const bool dvdSetup = nuonGamepadConnected[0] &&
-        input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3);
-    DiscBios::SetButtons(buttons[0], dvdDisplay, dvdSetup);
-#else
-    DiscBios::SetButtons(buttons[0]);
-#endif
     if (PlayerFirmwareRunning())
         PollRemoteKeys();
     if (nuonEnv.executePlayerFlash) {
@@ -952,13 +939,7 @@ void retro_set_environment(retro_environment_t cb)
         { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2, "C-Right" },
     };
     constexpr size_t padDescriptorCount = NUON_GAMEPAD_PORTS * std::size(padButtons);
-#ifdef NUANCE_DVD_PLAYBACK
-    static std::array<retro_input_descriptor, padDescriptorCount + 3> desc{};
-    desc[padDescriptorCount] = {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "DVD Display"};
-    desc[padDescriptorCount + 1] = {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3, "DVD Setup"};
-#else
     static std::array<retro_input_descriptor, padDescriptorCount + 1> desc{};
-#endif
     static const char *const gameLabels[] = {
         "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "A", "B", "Start", "NUON"
     };
@@ -969,12 +950,6 @@ void retro_set_environment(retro_environment_t cb)
             button.port = port;
             if (port != 0 && i < std::size(gameLabels))
                 button.description = gameLabels[i];
-#ifdef NUANCE_DVD_PLAYBACK
-            if (port == 0 && button.id == RETRO_DEVICE_ID_JOYPAD_L)
-                button.description = "L Shoulder (DVD Display with NUON)";
-            else if (port == 0 && button.id == RETRO_DEVICE_ID_JOYPAD_R)
-                button.description = "R Shoulder (DVD Setup with NUON)";
-#endif
         }
     }
     cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, desc.data());
@@ -1195,28 +1170,6 @@ static void ResetGuest(bool bootMiniBios = true, bool preserveExternalRam = fals
     CaptureConfigFrameRate();
     ApplyFrameRateLimit();
 }
-
-#ifdef NUANCE_DVD_PLAYBACK
-// The player and its launched program share a 1 KiB warm-restart cookie in
-// system RAM. Its guest representation is already part of every Save State.
-static bool ResetDiscProgram(bool keepCookie)
-{
-    std::array<uint8, 1024> cookie;
-    uint8 *ram = nuonEnv.systemBusDRAM + (0x8000f800u & SYSTEM_BUS_VALID_MEMORY_MASK);
-    const unsigned size = (unsigned(ram[4]) << 8) | ram[5];
-    bool valid = keepCookie && !memcmp(ram, "Cook", 4) && size <= cookie.size() - 8;
-    if (valid) {
-        uint16 checksum = 0xffff;
-        for (unsigned i = 0; i < size; ++i)
-            checksum -= ram[8 + i];
-        valid = checksum == ((unsigned(ram[6]) << 8) | ram[7]);
-    }
-    if (valid) memcpy(cookie.data(), ram, size + 8);
-    ResetGuest();
-    if (valid) memcpy(ram, cookie.data(), size + 8);
-    return valid;
-}
-#endif
 
 static bool LoadMountedProgram()
 {
@@ -2209,64 +2162,12 @@ void retro_run(void)
             submissions = freshFields = 0;
         }
     }
-    auto program = DiscBios::TakeProgram();
-#ifdef NUANCE_DVD_PLAYBACK
-    const bool returnToDvdMenu = DiscBios::TakeDvdReturn();
-#else
-    const bool returnToDvdMenu = false;
-#endif
-    if (!program.image.empty() || returnToDvdMenu) {
-        // Switch at a frame boundary, after the guest's BIOS call has returned.
-        // The disc remains mounted and retains its original save namespace.
-        const std::string dvdBase = nuonEnv.GetDVDBase();
-        t3kScores::Close();
-#ifdef NUANCE_DVD_PLAYBACK
-        const bool returningWithCookie = ResetDiscProgram(returnToDvdMenu || program.fromDvdMenu);
-#else
-        ResetGuest();
-#endif
-        uint32 entry = 0;
-#ifdef NUANCE_DVD_PLAYBACK
-        if (returnToDvdMenu) {
-            if (LoadMountedProgram()) {
-                entry = nuonEnv.mpe[3].pcexec;
-                DiscBios::OpenDvdMenu(buttons[0], returningWithCookie);
-            }
-        } else
-#endif
-        {
-            entry = LoadCoffImage(3, program.image.data() + program.offset,
-                                  uint32(program.image.size()) - program.offset, true, false);
-            const size_t slash = program.path.rfind('/');
-            g_ISOPrefix = slash == std::string::npos ? "" : program.path.substr(0, slash);
-            nuonEnv.SetDVDBaseFromFileName((dvdBase + program.path.substr(slash == std::string::npos ? 0 : slash + 1)).c_str());
-#ifdef NUANCE_DVD_PLAYBACK
-            if (entry && program.fromDvdMenu)
-                DiscBios::DvdGameStarted(program);
-#endif
-        }
-        tempest3000Loaded = false;
-        ApplyVideoOptions();
-        ApplyInputOptions();
-        if (entry) {
-            nuonEnv.mpe[3].pcexec = entry;
-            nuonEnv.mpe[3].Go();
-            while (nuonEnv.pendingCommRequests) DoCommBusController();
-            if (returnToDvdMenu)
-                log_printf("libretro: restarted DVD player after game exit\n");
-            else
-                log_printf("libretro: disc launcher started %s at %08x\n", program.path.c_str(), entry);
-        } else {
-            log_printf("libretro: could not start the disc program\n");
-        }
-    }
     t3kScores::ScoreFile highScores;
     const bool saveHighScores = t3kScores::Capture(highScores, false);
 #ifdef NUANCE_DVD_PLAYBACK
     const auto dvdStart = stamp();
     if (!presentSavedPicture) DvdPresentation::Advance();
     const bool playingDvd = DvdPresentation::IsPlaying();
-    const bool displayDvd = playingDvd && DiscBios::ShowDecodedVideo();
     const uint8_t* dvdVideo = DvdPresentation::Video();
     const auto dvdAudioStart = stamp();
     times.video = dvdAudioStart - dvdStart;
@@ -2299,8 +2200,8 @@ void retro_run(void)
         video_cb(nullptr, FB_WIDTH, FB_HEIGHT, 0);
     } else if (useSoftwareVideo) {
 #ifdef NUANCE_DVD_PLAYBACK
-        if (displayDvd)
-            RenderSoftwareDvdVideo(framebuffer, dvdVideo, DiscBios::UsesPlayerOSD());
+        if (playingDvd)
+            RenderSoftwareDvdVideo(framebuffer, dvdVideo);
         else
 #endif
             RenderSoftwareVideo(framebuffer);
@@ -2321,8 +2222,8 @@ void retro_run(void)
         static bool reported = false;
         const GLenum fbStatus = reported ? GL_FRAMEBUFFER_COMPLETE : glCheckFramebufferStatus(GL_FRAMEBUFFER);
 #ifdef NUANCE_DVD_PLAYBACK
-        if (displayDvd)
-            RenderDvdVideo(FB_WIDTH, FB_HEIGHT, dvdVideo, DiscBios::UsesPlayerOSD());
+        if (playingDvd)
+            RenderDvdVideo(FB_WIDTH, FB_HEIGHT, dvdVideo);
         else
 #endif
             RenderVideo(FB_WIDTH, FB_HEIGHT);
@@ -2389,7 +2290,7 @@ void retro_run(void)
     if (measure && TimingHud::Enabled()) {
         auto image = BufferedGamePicture();
 #ifdef NUANCE_DVD_PLAYBACK
-        if (displayDvd) image = {};
+        if (playingDvd) image = {};
 #endif
         const auto now = stamp();
         times.run = now - runStart;
@@ -2400,11 +2301,7 @@ void retro_run(void)
 
 static bool canTransferSlot()
 {
-    if (!slotContentIdentified || PlayerROM_IsPlayerRunning() || PE_IsLoaded()) return false;
-#ifdef NUANCE_DVD_PLAYBACK
-    if (slotContent.dvd) return DiscBios::CanTransferDvdState();
-#endif
-    return DiscBios::CanSaveGameplay();
+    return slotContentIdentified && !PlayerROM_IsPlayerRunning() && !PE_IsLoaded();
 }
 
 size_t retro_serialize_size(void)

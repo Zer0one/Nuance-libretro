@@ -188,7 +188,6 @@ set(NUANCE_SOURCES
     src/DecodeMEM.cpp
     src/DecodeMUL.cpp
     src/DecodeRCU.cpp
-    src/DiscBios.cpp
     src/dma.cpp
     src/EmitALU.cpp
     src/EmitECU.cpp

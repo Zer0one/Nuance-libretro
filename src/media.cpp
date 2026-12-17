@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <chrono>
 #include "basetypes.h"
-#include "DiscBios.h"
 #include "EngineLog.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -719,7 +718,6 @@ bool RestoreMediaState(LibretroMediaState s)
 
 void MediaResetForReload()
 {
-  DiscBios::Reset();
   // The read-ahead task can still be using the previous game's disc image.
   if(g_readAhead.task.valid())
     g_readAhead.task.wait();

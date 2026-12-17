@@ -1403,7 +1403,7 @@ render_main_buffer:
 }
 
 #ifdef NUANCE_DVD_PLAYBACK
-static void RenderComposedVideo(int width, int height, const uint8 *pixels, bool playerOSD)
+static void RenderComposedVideo(int width, int height, const uint8 *pixels)
 {
   if (!pixels)
   {
@@ -1423,7 +1423,7 @@ static void RenderComposedVideo(int width, int height, const uint8 *pixels, bool
   structMainChannel.src_width = structMainChannel.dest_width = VIDEO_WIDTH;
   structMainChannel.src_height = structMainChannel.dest_height = VIDEO_HEIGHT;
   bMainChannelActive = bCanDisplayVideo = true;
-  bOverlayChannelActive = playerOSD && previousOverlay;
+  bOverlayChannelActive = false;
   videoTexInfo.bUpdateTextureStates = true;
   videoTexInfo.bUpdateDisplayList = true;
   RenderFrame(width, height, pixels);
@@ -1444,12 +1444,12 @@ void RenderVideo(int width, int height)
 }
 
 #ifdef NUANCE_DVD_PLAYBACK
-void RenderDvdVideo(int width, int height, const uint8 *pixels, bool playerOSD)
+void RenderDvdVideo(int width, int height, const uint8 *pixels)
 {
-  RenderComposedVideo(width, height, pixels, playerOSD);
+  RenderComposedVideo(width, height, pixels);
 }
 
-void RenderSoftwareDvdVideo(uint32 *framebuffer, const uint8 *pixels, bool playerOSD)
+void RenderSoftwareDvdVideo(uint32 *framebuffer, const uint8 *pixels)
 {
   if (!pixels)
   {
@@ -1458,8 +1458,6 @@ void RenderSoftwareDvdVideo(uint32 *framebuffer, const uint8 *pixels, bool playe
   }
   for (unsigned i = 0; i < VIDEO_WIDTH * VIDEO_HEIGHT; ++i, pixels += 4)
     framebuffer[i] = SoftwareRgb(uint32(pixels[0]) | (uint32(pixels[1]) << 8) | (uint32(pixels[2]) << 16));
-  if (playerOSD && bOverlayChannelActive)
-    DrawSoftwareChannel<true>(framebuffer, structOverlayChannel);
 }
 #endif
 
@@ -2405,11 +2403,6 @@ void VidSetCLUTRange(MPE &mpe)
   mpe.regs[0] = (count == numColors) ? 1 : 0;
 }
 
-void SetPresentationPalette(const void *colors, uint32 count)
-{
-  memcpy(vdgCLUT, colors, count * sizeof(vdgCLUT[0]));
-}
-
 void ShowPresentationOverlay(bool visible)
 {
   bOverlayChannelActive = visible && (structOverlayChannel.base || presentationOverlayPixels);
@@ -2425,25 +2418,6 @@ void ShowPresentationMain(bool visible)
   ShowPresentationOverlay(bOverlayChannelActive);
 }
 
-void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height)
-{
-  if (overlay) presentationOverlayPixels = nullptr;
-  if (!bCanDisplayVideo)
-    structMainDisplay.bordcolor = 0x10808000; // studio-range YCrCb black
-  VidChannel &channel = overlay ? structOverlayChannel : structMainChannel;
-  channel = {};
-  channel.dmaflags = flags;
-  channel.base = base;
-  channel.src_width = width;
-  channel.src_height = height;
-  channel.dest_width = VIDEO_WIDTH;
-  channel.dest_height = VIDEO_HEIGHT;
-  (overlay ? overlayChannelScaleX : mainChannelScaleX) = float(VIDEO_WIDTH) / width;
-  (overlay ? overlayChannelScaleY : mainChannelScaleY) = float(VIDEO_HEIGHT) / height;
-  if (!overlay) bMainChannelActive = true;
-  bCanDisplayVideo = true;
-  ShowPresentationOverlay(overlay || bOverlayChannelActive);
-}
 // For a frontend that loads one game after another in the same process: the
 // display goes back to how it is before a game has set anything up. Without
 // this the new game's first frames were drawn with the last game's video

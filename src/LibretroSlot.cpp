@@ -11,7 +11,7 @@
 #include "mpeg_hw.h"
 #include "media.h"
 #include <cmath>
-#include "DiscBios.h"
+#include "pe_loader.h"
 #ifdef NUANCE_DVD_PLAYBACK
 #include "DvdPresentation.h"
 #endif
@@ -38,7 +38,7 @@ constexpr uint8 iecStatusMagic[8] = {'N','U','O','N','S','T','1','3'};
 constexpr uint8 cdiInputMagic[8] = {'N','U','O','N','S','T','1','2'};
 constexpr uint8 cdiControlMagic[8] = {'N','U','O','N','S','T','1','1'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 2; // 2: the MPEG decoder of mpeg_hw.cpp
+constexpr uint32 slotRevision = 3; // 2: the MPEG decoder of mpeg_hw.cpp; 3: the official CD drive model
 constexpr size_t headerSize = sizeof(magic) + 4 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
@@ -52,6 +52,11 @@ struct Devices {
     SlotInput input{};
 };
 
+void cdDrive(StateIO &io, PE_CdState &cd)
+{
+    io.fields(cd.ain2Data, cd.ain2Special, cd.bPump, cd.bReading);
+    if (cd.bReading) io.fields(cd.sector, cd.offset, cd.nextClock);
+}
 void channel(StateIO &io, VidChannel &c)
 {
     io.fields(c.dmaflags,c.base,c.dest_xoff,c.dest_yoff,c.dest_width,c.dest_height,
@@ -134,9 +139,10 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
     transfer(fields,d);
     MpegHW_TransferState(fields,false);
     auto identity = content;
-    fields.fields(identity.disc, identity.volume, identity.dvd);
+    fields.fields(identity.disc, identity.volume);
     fields.blob(g_ISOPrefix, 4096);
-    const bool hasCd = !content.dvd && DiscBios::HasCdDriveState();
+    PE_CdState cd = PE_CaptureCdState();
+    const bool hasCd = cd.bPump || cd.ain2Data || cd.ain2Special;
     bool hasFiles = HasOpenGuestFiles();
     auto &bus = nuonEnv.busConfig;
     const AriesBusConfig defaults{};
@@ -176,11 +182,9 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
         fields.scalar(cd);
     }
     if (hasFiles && !WriteGuestFiles(fields)) return false;
-    if (hasCd) DiscBios::WriteCdDrive(fields);
+    if (hasCd) cdDrive(fields, cd);
 #ifdef NUANCE_DVD_PLAYBACK
-    if (content.dvd && (!DiscBios::WriteNavigation(fields) || !DvdPresentation::WriteState(fields) ||
-                  !DiscBios::WriteLaunchedProgram(fields))) return false;
-    if (!content.dvd && DvdPresentation::HasState() && !DvdPresentation::WriteState(fields)) return false;
+    if (DvdPresentation::HasState() && !DvdPresentation::WriteState(fields)) return false;
 #endif
     if (!fields.good() || !SaveProcessorMemory(nuonEnv,buf.data()+headerSize,cpuSize)) return false;
     memcpy(buf.data()+headerSize+cpuSize,nuonEnv.flashEEPROM.GetBasePointer(),DEFAULT_EEPROM_SIZE);
@@ -222,7 +226,6 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     const bool hasRomCtrl = hasDebugCtrl || memcmp(data,romCtrlMagic,sizeof(romCtrlMagic)) == 0;
     bool hasFiles = memcmp(data,fileMagic,sizeof(fileMagic)) == 0;
     bool hasCd = memcmp(data,cdMagic,sizeof(cdMagic)) == 0;
-    if (hasCd && content.dvd) return false;
     if (!hasRomCtrl && !hasFiles && !hasCd && memcmp(data,magic,sizeof(magic))) return false;
     auto buf=std::span(static_cast<const uint8 *>(data),size);
     StateIO header(buf.subspan(sizeof(magic),headerSize-sizeof(magic)));
@@ -240,10 +243,10 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     MpegHW_TransferState(fields,false);
     std::string prefix = bootPrefix;
     SlotContent saved{};
-    fields.fields(saved.disc, saved.volume, saved.dvd);
+    fields.fields(saved.disc, saved.volume);
     fields.blob(prefix, 4096);
     if (!fields.good() || saved.disc != content.disc || saved.volume != content.volume ||
-        saved.dvd != content.dvd || prefix.find('\0') != std::string::npos ||
+        prefix.find('\0') != std::string::npos ||
         (!content.disc && prefix != bootPrefix)) return false;
     AriesBusConfig bus{};
     if (hasCdiSector) {
@@ -313,26 +316,18 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     GuestFiles files;
     if (hasFiles || hasRomCtrl) {
         fields.scalar(hasCd);
-        if (!fields.good() || (hasCd && content.dvd)) return false;
+        if (!fields.good()) return false;
     }
     if (hasFiles) {
         files = PrepareGuestFiles(fields);
         if (!files) return false;
     }
-    DiscBios::CdDrive cd;
-    if (hasCd) {
-        cd = DiscBios::PrepareCdDrive(fields);
-        if (!cd) return false;
-    }
+    PE_CdState cd{};
+    if (hasCd) cdDrive(fields, cd);
+    if (!fields.good() || !PE_PrepareCdState(cd)) return false;
 #ifdef NUANCE_DVD_PLAYBACK
-    DiscBios::Navigation nav;
     DvdPresentation::Prepared presentation;
-    if (content.dvd) {
-        nav = DiscBios::PrepareNavigation(fields, prefix);
-        if (!nav) return false;
-        presentation = DvdPresentation::PrepareState(fields);
-        if (!presentation || !DiscBios::PrepareLaunchedProgram(fields, nav)) return false;
-    } else if (fields.remaining()) {
+    if (fields.remaining()) {
         presentation = DvdPresentation::PrepareState(fields);
         if (!presentation) return false;
     }
@@ -344,7 +339,7 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     nuonEnv.debugCtrl = debugCtrl;
     nuonEnv.romCtrl = romCtrl;
     InstallGuestFiles(std::move(files));
-    DiscBios::InstallCdDrive(std::move(cd));
+    PE_RestoreCdState(cd);
     g_ISOPrefix.swap(prefix);
     InstallPreparedMediaState(std::move(d.media));
     LoadProcessorMemory(nuonEnv,buf.data()+headerSize,cpuSize);
@@ -353,7 +348,6 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     StateIO bitstream(buf.subspan(mpeg,used-mpeg));
     MpegHW_TransferState(bitstream,true);
 #ifdef NUANCE_DVD_PLAYBACK
-    if (nav) DiscBios::InstallNavigation(std::move(nav));
     if (presentation) {
         DvdPresentation::InstallState(std::move(presentation));
     } else {

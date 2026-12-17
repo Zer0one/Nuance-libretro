@@ -62,6 +62,22 @@ void PE_ShowOverlay();
 // destination MPE as communication bus packets, at a limited rate, whenever its receive buffer
 // is free.
 void PE_Pump();
+// The CD drive used without the PE (HAL $6320) and audio input channel 2, which names the MPE its
+// data goes to: what a saved state needs beside the machine's memory
+struct PE_CdState
+{
+  uint32 ain2Data, ain2Special;
+  bool bPump;      // the drive turned the PE pump on
+  bool bReading;
+  uint32 sector;   // absolute address of the sector being sent
+  uint32 offset;   // bytes of it already sent
+  uint64 nextClock; // machine clock cycle at which the next packet is due
+};
+PE_CdState PE_CaptureCdState();
+// Before PE_RestoreCdState: false if the state is not valid, or the drive was reading and the
+// disc image cannot be opened
+bool PE_PrepareCdState(const PE_CdState& state);
+void PE_RestoreCdState(const PE_CdState& state);
 // Before a frame is drawn (the MPEs stopped): the main channel shows the frame the PE displays now.
 // Once per field is not enough: MPE2 decodes into the frame displayed before, so a frame drawn
 // after the PE moved on but before the next field's update would show a picture being decoded.

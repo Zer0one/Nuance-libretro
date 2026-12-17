@@ -52,6 +52,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- Doom's CD reads with the Nuance BIOS go to the official CD drive model
+  (`StartReadingCD` in `src/pe_loader.cpp`), at 2x; its state is in save
+  states. Slots saved before this change are refused.
 - Samsung DVD-N501: one writable player settings file,
   `nuance/dvd-n501_xaa_ver1.2.nic11.nv` in the save directory (beside the
   firmware without one; `<[PlayerROM]>.nv` in the macOS app's data folder),
@@ -240,6 +243,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   refused.
 
 ### Removed
+- `src/DiscBios.cpp`, this fork's disc layer for the Nuance BIOS (HAL CD reads,
+  DVD-Video navigation, disc launcher and return to the DVD menu). With System
+  NUON refusing video discs and NUON enhanced DVDs, only Doom's CD reads still
+  reached it. The RetroPad's L3/R3 DVD Display/Setup entries and the shoulder
+  labels for them go with it.
 - A second copy of the `NUANCE_ARM64_JIT`, `NUANCE_MPE3_HACK` and
   `NUANCE_MAX_FPS` overrides in `NuonEnvironment::Init()`, left by a merge. No
   change in behaviour.

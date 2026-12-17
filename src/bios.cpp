@@ -1,5 +1,4 @@
 #include "basetypes.h"
-#include "DiscBios.h"
 #include "EngineLog.h"
 #ifdef ENABLE_EMULATION_MESSAGEBOXES
 #define WIN32_LEAN_AND_MEAN
@@ -235,11 +234,6 @@ void AssemblyBiosHandler(MPE &mpe)
 //application and no comm receive handler is installed: restore the state the BIOS starts with.
 //(_PlayClip in libmovie calls this, then allocates its MPEs and installs its handlers again;
 //installing a handler that is still listed would remove it instead.)
-static void DispatchLoadGame(MPE &mpe)
-{
-  if (PlayerROM_IsPlayerRunning()) PlayerROM_LoadGame(mpe);
-  else DiscBios::LoadGame(mpe);
-}
 #ifdef NUANCE_DVD_PLAYBACK
 static void ResumeDvdPresentation(MPE &mpe);
 #endif
@@ -431,9 +425,7 @@ static void ResumeDvdPresentation(MPE &mpe)
 
 void BiosExit(MPE &mpe)
 {
-#if defined(NUANCE_DVD_PLAYBACK)
-  DiscBios::ExitDvdGame(mpe);
-#endif
+  //const uint32 return_value = mpe.regs[0];
   mpe.Halt();
 }
 
@@ -578,7 +570,7 @@ MediaWrite, //_MediaWrite (94)
 MediaIoctl, //_MediaIoctl (95)
 SpinWait, //_spinwait (96)
 UnimplementedCacheHandler, //_CacheConfigX (97)
-DispatchLoadGame,
+PlayerROM_LoadGame, //_LoadGame (98)
 PE_Load,
 DMAWait, //_Dma_wait (100)
 DMADo, //_Dma_do (101)

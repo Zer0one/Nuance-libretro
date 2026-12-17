@@ -156,18 +156,16 @@ void RenderVideo(int width, int height);
 extern bool bVideoKeep4x3;
 void RenderSoftwareVideo(uint32 *framebuffer);
 #ifdef NUANCE_DVD_PLAYBACK
-void RenderDvdVideo(int width, int height, const uint8 *pixels, bool playerOSD);
-void RenderSoftwareDvdVideo(uint32 *framebuffer, const uint8 *pixels, bool playerOSD);
+void RenderDvdVideo(int width, int height, const uint8 *pixels);
+void RenderSoftwareDvdVideo(uint32 *framebuffer, const uint8 *pixels);
 #endif
 #if !defined(NUANCE_GLES)
 void VideoSetCoreProfile(bool enabled);
 #endif
 void VideoDebugState(char *out, size_t size);
 void VideoReinstallShaders();
-void SetPresentationPixmap(bool overlay, uint32 flags, uint32 base, uint32 width, uint32 height);
 void ShowPresentationMain(bool visible);
 void ShowPresentationOverlay(bool visible);
-void SetPresentationPalette(const void *colors, uint32 count);
 void VideoReset();
 void VideoCleanup();
 void IncrementVideoFieldCounter();

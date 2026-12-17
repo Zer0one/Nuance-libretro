@@ -16,7 +16,7 @@ struct SlotInput {
 };
 
 struct SlotContent {
-    uint32_t boot, volume, dvd;
+    uint32_t boot, volume;
     bool disc;
 };
 

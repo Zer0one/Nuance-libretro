@@ -144,9 +144,9 @@ The title shows the nominal NUON field rate. **Output** counts completed fields 
 
 The Input options select a D-pad, a native NUON analog stick, or a spinner driven by the left stick or mouse. In spinner mode, movement temporarily advertises a quadrature spinner to the game. D-pad input takes priority immediately. Sensitivity, inertia and direction apply to spinner mode. Changing the profile updates the emulated controller, which a game may report as a controller change.
 
-Use **Quick Menu → Save State / Load State** to save and resume the NUON machine. Slots work by capturing the active devices, including MPEG playback when the core is built with DVD support. The core compares the mounted program and disc with the slot before restoring it. Renaming a file does not change its identity. Slots saved before the single MPEG decoder (16 December 2026) are refused. On Tempest 3000, a slot saved with the CHD has been reopened from its equivalent ISO in a fresh RetroArch session. The first frame after loading shows the captured picture.
+Use **Quick Menu → Save State / Load State** to save and resume the NUON machine. Slots work by capturing the active devices, including MPEG playback when the core is built with DVD support. The core compares the mounted program and disc with the slot before restoring it. Renaming a file does not change its identity. Slots saved before the single MPEG decoder (16 December 2026) or before the official CD drive model (17 December 2026) are refused. On Tempest 3000, a slot saved with the CHD has been reopened from its equivalent ISO in a fresh RetroArch session. The first frame after loading shows the captured picture.
 
-Low-level CD transfers resume at the saved packet and emulated cycle, including during lead-out. Open BIOS files keep their NUON descriptor, access mode and byte position. Loading reopens regular files relative to the mounted program and checks their contents. Missing, changed or unreadable files prevent restoration. Loading a slot never recreates or truncates a backing file. The core can still decline a slot during a disc program switch. When restoring MPEG playback, the decoder replays the saved cell up to the captured position. Later positions in long cells can take longer to load.
+Low-level CD transfers (the HAL CD drive used by Doom) resume at the saved packet and machine cycle. Open BIOS files keep their NUON descriptor, access mode and byte position. Loading reopens regular files relative to the mounted program and checks their contents. Missing, changed or unreadable files prevent restoration. Loading a slot never recreates or truncates a backing file. When restoring MPEG playback, the decoder replays the saved cell up to the captured position. Later positions in long cells can take longer to load.
 
 The core keeps the emulated flash in a `.nuonsave` file per game in the frontend’s save directory. It reads a legacy `FlashEEPROM.bin` from the BIOS directory when starting a game without its own save and keeps that file as the migration source. The core writes changes when content closes. With no save directory, it uses `FlashEEPROM.bin` in the BIOS directory.
 
@@ -171,16 +171,6 @@ The optional build flag `-DNUANCE_DVD_CSS=ON` adds libdvdread (6.1 or later). Pr
 This path plays contiguous DVD cells from the mounted disc. The Libretro core reads DVD CHDs and single-track cooked MODE1 CD CHDs on demand with libchdr. Only the boot executable is extracted. Other CHD layouts retain the existing ISO extraction path.
 
 With Nuance BIOS, bootable content needs a program in the root or NUON directory. Select Samsung DVD-N501 for ordinary DVD-Video navigation.
-
-On the US *The Next Tetris* compilation, the Toshiba main menu opens when the
-DVD presentation ends. Press Start to open it early. Use the D-pad to highlight *The Next Tetris*
-and press A. The menu loads the game from the mounted disc.
-
-On port 1, L3 sends DVD Display and R3 sends DVD Setup. The Samsung controller
-chords also work. Hold L and press NUON for Display, or hold R and press NUON
-for Setup. On the Interactive Sampler, Display switches a clip to full screen,
-and Setup opens the prompt to leave Enhanced Mode.
-
 
 With the Samsung DVD-N501 firmware, the keyboard works the player's remote in
 LLE and HLE, with the standalone app's keys: the number row or numeric

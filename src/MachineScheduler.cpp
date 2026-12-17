@@ -4,7 +4,6 @@
 #include "MachineScheduler.h"
 #include "AriesBoard.h"
 #include "Bios.h"
-#include "DiscBios.h"
 #include "EngineLog.h"
 #include "MpegFfmpeg.h"
 #include "NuonEnvironment.h"
@@ -275,7 +274,6 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
             DeliverCdiMasterResult();
         if (DiscDriveCdiModelled() && schedulerCycle >= discDrive.nextPacket)
             AdvanceDiscInput(schedulerCycle);
-        if (DiscBios::cdStreaming) DiscBios::AdvanceCd(schedulerCycle);
 
         if (player ? ahead || schedulerCycle >= nextPoll || (cycles % 5000) == 0 :
             (cycles % 5000) == 0 || bIdleRound ||

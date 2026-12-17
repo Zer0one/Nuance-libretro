@@ -1,5 +1,4 @@
 #include "basetypes.h"
-#include "DiscBios.h"
 #include "byteswap.h"
 #include "memory.h"
 #include "mpe.h"
@@ -53,6 +52,5 @@ void MemFree(MPE &mpe)
 
 void MemInit(MPE &mpe)
 {
-  DiscBios::Reset();
   nuonEnv.nuonMemoryManager.Init();
 }

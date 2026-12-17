@@ -1,6 +1,4 @@
 #include "basetypes.h"
-#include "DiscBios.h"
-#include "player_rom.h"
 #include "byteswap.h"
 #include "Bios.h"
 #include "mpe.h"
@@ -368,8 +366,6 @@ void CallPEHandler(MPE &mpe, const uint32 address)
 {
   if(PE_IsHalAddress(address))
   {
-    if (!PlayerROM_IsPlayerRunning() && !PE_IsLoaded() && !nuonEnv.executePlayerFlash &&
-        DiscBios::HandleHalOffset(mpe, address - ROM_HAL_BASE)) return;
     PE_CallHal(mpe, address);
     return;
   }
@@ -380,7 +376,6 @@ void CallPEHandler(MPE &mpe, const uint32 address)
   }
   else
   {
-    if (!PlayerROM_IsPlayerRunning() && !PE_IsLoaded() && DiscBios::HandlePresentation(mpe, address)) return;
     const uint32 offset = (address >> 3) & 0x7FU;
     NuonBiosHandler* table;
     switch((address >> 10) & 0x7U)
