@@ -15,6 +15,7 @@
 #include "video.h"
 #include "joystick.h"
 #include "NuonEnvironment.h"
+#include "AriesBoard.h"
 #ifdef NUANCE_MAC_STANDALONE
 #include "NuanceMac.h"
 #endif
@@ -443,9 +444,17 @@ bool NuonEnvironment::WriteAudioRing(const uint8* pData, const uint32 numBytes)
   // Periods and DMA fetches may both have been written, so the data may cross the end of the ring
   const uint32 ringStart = w % ringSize;
   const uint32 firstChunk = (ringStart + numBytes <= ringSize) ? numBytes : (ringSize - ringStart);
-  ConvertNuonAudioData(pData, audioRing + ringStart, firstChunk);
-  if(firstChunk < numBytes)
-    ConvertNuonAudioData(pData + firstChunk, audioRing, numBytes - firstChunk);
+  if(PlayerSwitchedOff()) // the Samsung player in standby (AriesBoard.h): no sound from a program it started
+  {
+    memset(audioRing + ringStart, 0, firstChunk);
+    memset(audioRing, 0, numBytes - firstChunk);
+  }
+  else
+  {
+    ConvertNuonAudioData(pData, audioRing + ringStart, firstChunk);
+    if(firstChunk < numBytes)
+      ConvertNuonAudioData(pData + firstChunk, audioRing, numBytes - firstChunk);
+  }
   audioRingWritePos.store(w + numBytes, std::memory_order_release);
   return true;
 }

@@ -73,6 +73,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   HLE's settings store (`SISTORESETTINGS`) writes the CRC the firmware's store
   routine computes, so LLE keeps settings HLE stored instead of replacing them
   with its defaults. The player stores its settings when switched off (POWER).
+- Samsung DVD-N501: the remote's POWER, O on the keyboard and R3 on the
+  RetroPad. Off stores the player's settings and leaves it in standby (black
+  picture, no sound, front display dark); pressed again, the player starts as
+  at power on. The core and the macOS app switch the player off before its
+  content closes, so Setup changes are kept (about half a second; a NUON game
+  the player started does not answer POWER and closes in under a second).
 - No implicit fallbacks: a selected mode is used as selected, and what it
   lacks gives a short notice. DVD Video Decoder FFmpeg takes every picture (the
   MPEG hardware model no longer decodes the ones FFmpeg could not: pictures

@@ -87,6 +87,26 @@ void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed);
 // The same from the host keys held, as Windows virtual-key codes (the standalone app's remote keys,
 // hal_n501.cpp). The number row and the keypad give the digits.
 void PollPlayerRemoteKeys(const int *vkeys, unsigned count);
+
+// The player's POWER, remote key number 12 (the front panel's code 0x0b): 'O' on the keyboard, R3 on
+// the RetroPad. Pressed with the player on, the firmware stops, stores its settings and waits for the
+// front panel to cut its power. Once the settings are stored (no further write for half a second of
+// machine time, ten seconds at most), or half a second after POWER without a store (a program that
+// does not answer POWER, such as a NUON game), the player is off, in standby: black picture, silence, the front
+// display dark, no other key. POWER in standby switches it on: the host starts the player again,
+// as at power on (TakePlayerPowerOn).
+constexpr unsigned PLAYER_POWER_KEY = 12;
+enum class PlayerPower { On, SwitchingOff, Off };
+PlayerPower PlayerPowerState();
+bool PlayerSwitchedOff();
+// At each start of the player (load, restart, power on)
+void PlayerPowerOn();
+// True once after POWER in standby: the host restarts the player.
+bool TakePlayerPowerOn();
+// Before the host closes the content while the player's firmware runs: POWER, then the player's fields
+// (runField, false to stop) until the player is off, for at most maxSeconds of machine time and of
+// host time. True if the firmware stored its settings.
+bool SwitchPlayerOffBeforeClose(bool (*runField)(), double maxSeconds);
 AriesControllerBus::Input &AriesControllerInput(unsigned port);
 
 unsigned AriesAudioRate();

@@ -449,6 +449,7 @@ const struct { int vkey; uint8 key; } remoteKeys[] =
   { 'Z', IR_KEY_ZOOM },
   { 'P', IR_KEY_SETUP },
   { 'C', IR_KEY_CLEAR },
+  { 'O', 12 },                  // POWER: key number 12 switches the player off (11 does not)
 };
 std::mutex irLock;            // keys come from the frontend's thread
 uint8 irQueue[IR_QUEUE_SIZE];
@@ -776,8 +777,11 @@ bool N501ReadSettings(const std::string& image, uint8* const eeprom)
   return N501ReadEeprom((n501SettingsFile.empty() ? image : n501SettingsFile).c_str(), eeprom);
 }
 
+uint32 n501SettingsWrites;
+
 bool N501WriteSettingsFile(const uint8* const eeprom)
 {
+  ++n501SettingsWrites;
   if(n501SettingsFile.empty())
     return true;
   // The PAL option applies at every start: the file keeps the TV system it had, unless the player's

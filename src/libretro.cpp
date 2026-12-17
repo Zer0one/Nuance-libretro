@@ -743,11 +743,15 @@ static void PollRemoteKeys()
         { RETROK_PAGEUP, 0x21 }, { RETROK_PAGEDOWN, 0x22 }, { RETROK_LEFTBRACKET, 0xDB },
         { RETROK_RIGHTBRACKET, 0xDD }, { RETROK_u, 'U' }, { RETROK_l, 'L' }, { RETROK_g, 'G' },
         { RETROK_i, 'I' }, { RETROK_z, 'Z' }, { RETROK_p, 'P' }, { RETROK_c, 'C' },
+        { RETROK_o, 'O' },
     };
-    int held[std::size(keys) + 10];
+    int held[std::size(keys) + 11];
     unsigned count = 0;
     for (const auto &k : keys)
         if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, k.id)) held[count++] = k.vkey;
+    // R3 is the player's POWER (AriesBoard.h), as the keyboard's O
+    if (nuonGamepadConnected[0] && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3))
+        held[count++] = 'O';
     for (unsigned digit = 0; digit < 10; ++digit)
         if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
             input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_KP0 + digit))
@@ -952,7 +956,8 @@ void retro_set_environment(retro_environment_t cb)
         { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2, "C-Right" },
     };
     constexpr size_t padDescriptorCount = NUON_GAMEPAD_PORTS * std::size(padButtons);
-    static std::array<retro_input_descriptor, padDescriptorCount + 1> desc{};
+    static std::array<retro_input_descriptor, padDescriptorCount + 2> desc{};
+    desc[padDescriptorCount] = {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3, "R3 (DVD Power)"};
     static const char *const gameLabels[] = {
         "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "A", "B", "Start", "NUON"
     };
@@ -1566,6 +1571,7 @@ static bool LoadContent(std::string path, bool restarting)
 
     if (SamsungSystemSelected()) PrepareSamsungSettings();
     else n501SettingsFile.clear();
+    PlayerPowerOn();
     samsungSystemAtLoad = SamsungSystemSelected();
     playerStateNoticeShown = false;
     CaptureSamsungOnlyOptions();
@@ -1819,8 +1825,26 @@ static void UnloadContent(bool releaseRenderer)
     mountedBootPrefix.clear();
 }
 
+// The Samsung player stores its settings only when switched off: before its content closes, the core
+// presses POWER and runs the player until it is off (AriesBoard.h), at most 10 s of machine time.
+static void SwitchSamsungPlayerOff()
+{
+    if (!game_loaded || !PlayerFirmwareRunning() || PlayerSwitchedOff()) return;
+    StopEmuThread();
+    const uint64 start = useconds_since_start();
+    const bool stored = SwitchPlayerOffBeforeClose([] {
+        MachineFieldOptions options;
+        options.fastForward = true; // as fast as the host runs it
+        options.fastClockRate = 1000.0;
+        return RunMachineField(options) == MachineFieldEnd::Field;
+    }, 10.0);
+    log_printf("libretro: Samsung DVD-N501 switched off at close in %.2f s of host time%s\n",
+               (useconds_since_start() - start) / 1e6, stored ? "" : ", its settings not stored");
+}
+
 void retro_unload_game(void)
 {
+    SwitchSamsungPlayerOff();
     UnloadContent(true);
 }
 
@@ -1987,6 +2011,11 @@ void retro_run(void)
     }
     if (!presentSavedPicture)
         ApplyFrontendInput(buttons, optionsChanged);
+    // POWER in standby: the player starts again, as at power on
+    if (TakePlayerPowerOn()) {
+        retro_reset();
+        if (!game_loaded) return;
+    }
 
     // NUANCE_PERF=1 in the environment: every 300 frames, log how many packets
     // each MPE executed per second of wall time. The one number that says how

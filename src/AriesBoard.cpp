@@ -33,6 +33,18 @@ extern bool bRun;
 AriesAudioDma playerAudio;
 AriesControllerBus playerControllers;
 static std::bitset<PLAYER_REMOTE_KEYS> previousRemoteKeys;
+// The player's POWER (AriesBoard.h)
+static struct {
+    PlayerPower state = PlayerPower::On;
+    bool held = false;       // POWER held at the last poll: a press is its edge
+    bool keyPending = false; // POWER not yet given to the firmware (LLE: the panel latch is busy)
+    bool stored = false;     // the firmware wrote its settings after POWER
+    bool powerOn = false;    // POWER in standby, for the host
+    uint32 writes = 0;       // n501SettingsWrites when last looked at
+    uint64 since = 0;        // machine cycle of POWER
+    uint64 firstWrite = 0;   // machine cycles of the first and the last settings write after it
+    uint64 lastWrite = 0;
+} playerPower;
 AriesRasterTimer playerRaster;
 // RetroArch can request open, select and close while emulation is paused.
 // Keep the first transition until MIC2 acknowledges it, then apply the last.
@@ -94,7 +106,7 @@ void SamsungFrontPanel::Receive(unsigned command, const uint8_t* bytes, unsigned
 SamsungFrontPanelView SamsungFrontPanel::View() const
 {
     SamsungFrontPanelView view;
-    if (!initialized || state == 0 || state == 10 || state == 11) return view;
+    if (!initialized || state == 0 || state == 10 || state == 11 || PlayerSwitchedOff()) return view;
     view.shown = true;
     view.dim = intensity != 0;
     const bool playing = state == 4 || state == 5;
@@ -205,8 +217,115 @@ static uint8 TrayKey()
     return discDrive.trayOpen ? 13 : 14;
 }
 
-void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed)
+PlayerPower PlayerPowerState()
 {
+    return playerPower.state;
+}
+
+bool PlayerSwitchedOff()
+{
+    return playerPower.state == PlayerPower::Off;
+}
+
+void PlayerPowerOn()
+{
+    // POWER still held from switching the player on is not a new press
+    const bool held = playerPower.held;
+    playerPower = {};
+    playerPower.held = held;
+}
+
+bool TakePlayerPowerOn()
+{
+    return std::exchange(playerPower.powerOn, false);
+}
+
+static void PressPlayerPower()
+{
+    if (playerPower.state == PlayerPower::Off) {
+        playerPower.powerOn = true;
+    } else if (playerPower.state == PlayerPower::On) {
+        playerPower.state = PlayerPower::SwitchingOff;
+        playerPower.keyPending = true;
+        playerPower.stored = false;
+        playerPower.writes = n501SettingsWrites;
+        playerPower.since = MachineCycle();
+        EngineLog("Samsung DVD-N501: POWER, the player switches off\n");
+    }
+}
+
+// LLE: the front panel sends the key's code once its latch is free. HLE: the HAL model's queue.
+static void DeliverPlayerPower()
+{
+    if (!playerPower.keyPending) return;
+    if (!nuonEnv.executePlayerFlash) {
+        playerPower.keyPending = !RemotePress(uint8(PLAYER_POWER_KEY));
+    } else if (!(samsungSally.status & 8) && samsungSally.ReceivePanel(0, panelCodes[PLAYER_POWER_KEY])) {
+        playerPower.keyPending = false;
+    }
+}
+
+// The firmware starts storing its settings within a tenth of a second of POWER (0.01 to 0.07 s of
+// machine time in the menus and during CD and DVD playback, LLE and HLE); in LLE the EEPROM's page
+// writes go on for about 0.2 s. A program that does not answer POWER, such as a NUON game the player
+// started, stores nothing: the player goes off half a second after POWER, as when its power is cut.
+static void AdvancePlayerPower(bool notify)
+{
+    if (playerPower.state != PlayerPower::SwitchingOff) return;
+    constexpr uint64 answerCycles = MACHINE_CLOCK_HZ / 2, quietCycles = MACHINE_CLOCK_HZ / 2, limitCycles = MACHINE_CLOCK_HZ * 10;
+    const uint64 now = MachineCycle();
+    if (n501SettingsWrites != playerPower.writes) {
+        playerPower.writes = n501SettingsWrites;
+        if (!playerPower.stored) playerPower.firstWrite = now;
+        playerPower.stored = true;
+        playerPower.lastWrite = now;
+    }
+    if (playerPower.stored ? now - playerPower.lastWrite < quietCycles && now - playerPower.since < limitCycles
+                           : now - playerPower.since < answerCycles)
+        return;
+    playerPower.state = PlayerPower::Off;
+    playerPower.keyPending = false;
+    const double seconds = double(now - playerPower.since) / MACHINE_CLOCK_HZ;
+    if (playerPower.stored)
+        EngineLogf("Samsung DVD-N501: switched off %.2f s after POWER, settings stored from %.2f s\n", seconds,
+                   double(playerPower.firstWrite - playerPower.since) / MACHINE_CLOCK_HZ);
+    else
+        EngineLogf("Samsung DVD-N501: switched off %.2f s after POWER, no settings stored\n", seconds);
+    if (!playerPower.stored && notify)
+        FirmwareNotice("Samsung DVD-N501: switched off without storing its settings.");
+}
+
+bool SwitchPlayerOffBeforeClose(bool (*runField)(), double maxSeconds)
+{
+    if (!PlayerFirmwareRunning() || playerPower.state == PlayerPower::Off) return true;
+    if (playerPower.state == PlayerPower::On) PressPlayerPower();
+    // A firmware that stopped running freely (unemulated device, wrong code) must not hold the host
+    const uint64 limit = MachineCycle() + uint64(maxSeconds * MACHINE_CLOCK_HZ);
+    const uint64 hostLimit = useconds_since_start() + uint64(maxSeconds * 1e6);
+    while (playerPower.state == PlayerPower::SwitchingOff && MachineCycle() < limit && useconds_since_start() < hostLimit) {
+        DeliverPlayerPower();
+        if (!runField()) break;
+        AdvancePlayerPower(false);
+    }
+    if (playerPower.state != PlayerPower::Off)
+        EngineLogf("Samsung DVD-N501: closed %.2f s after POWER, before the player was off%s\n",
+                   double(MachineCycle() - playerPower.since) / MACHINE_CLOCK_HZ, playerPower.stored ? "" : ", the settings not stored");
+    return playerPower.stored;
+}
+
+void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &held)
+{
+    // POWER goes by the player's power state; a player switching off or off takes no other key.
+    if (held[PLAYER_POWER_KEY] && !playerPower.held) PressPlayerPower();
+    playerPower.held = held[PLAYER_POWER_KEY];
+    DeliverPlayerPower();
+    AdvancePlayerPower(true);
+    if (playerPower.state != PlayerPower::On) {
+        previousRemoteKeys = held;
+        return;
+    }
+    std::bitset<PLAYER_REMOTE_KEYS> pressed = held;
+    pressed.reset(PLAYER_POWER_KEY);
     // A tray request from the frontend goes to the player as its OPEN/CLOSE key, and waits for the
     // tray command: MIC2 command 07 or 08 in Full, TRAYOPEN or TRAYCLOSE to the HAL model in Fast.
     if (playerDisk.action) {
@@ -394,6 +513,7 @@ uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContent
         discDrive.readGeneration = 0;
         discDrive.mediaSince = 0;
     } else {
+        PlayerPowerOn();
         samsungSally = {};
         samsungFrontPanel = {};
         discDrive = {};
@@ -568,7 +688,9 @@ unsigned AriesAudioRate()
 
 unsigned DrainAriesAudio(int16_t *dst, unsigned maximum)
 {
-    return playerAudio.Drain(dst, maximum);
+    const unsigned frames = playerAudio.Drain(dst, maximum);
+    if (PlayerSwitchedOff()) std::fill_n(dst, 2 * frames, int16_t(0)); // in standby: no sound
+    return frames;
 }
 
 void SamsungFrontPanelReceive(uint8_t command, const uint8_t *bytes, unsigned length)

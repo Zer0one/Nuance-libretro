@@ -43,8 +43,21 @@ with a notice. The player stores its settings when it is switched off: on the re
 as key number 12 the player application calls `SISTORESETTINGS`, which writes them with their CRC,
 and the picture goes dark; leaving the Setup, RETURN, OPEN or key number 11 store nothing. A Setup
 change not followed by POWER is lost at the next start, as on the player. HLE writes the CRC the
-firmware's store routine computes (`$8077047E`), so each mode reads what the other stored. The
-core and the app do not send POWER yet, and the model does not wake the player from standby.
+firmware's store routine computes (`$8077047E`), so each mode reads what the other stored.
+
+POWER is O on the keyboard and R3 on the RetroPad (`src/AriesBoard.cpp`, the core and the app).
+The firmware starts storing within a tenth of a second of POWER (0.01 to 0.07 s of machine time in
+the menus and during CD and DVD playback, LLE and HLE); in LLE the EEPROM's page writes go on for
+about 0.2 s. The player is off once the writes stop for half a second of machine time (ten seconds
+at most), or half a second after POWER without a store: a program that does not answer POWER, such
+as a NUON game the player started, stores nothing, and a notice says so. Off is the standby the
+front panel's power cut leaves: a black picture, no sound (the board's and the Nuance BIOS's), the
+front display dark, and no key but POWER. POWER again switches the player on: it starts as at power
+on (LLE: the board boots from reset; HLE: the content loads again) and reads the file. Before their
+content closes (closing it, quitting, opening other content) the core and the app press POWER and
+run the player until it is off, as fast as the host allows and for at most ten seconds of machine
+time and of host time: about half a second with the player's menus or playback, 0.9 s with a NUON
+game that does not answer. Restart stores nothing, as when the player is unplugged.
 Without a valid dump the file begins from the HAL's factory settings (menu language English,
 country US, parental password 9999) with the CRC the firmware checks and the settings version a
 used XAA v1.2 player stores, `$8C` at byte `$15` (with the HAL's `$88` the firmware replaces the
@@ -98,6 +111,7 @@ The player takes the NUON controller, so Nuance's controller mapping drives it:
 | A | select |
 | START | pause / play |
 | NUON | the player's NUON menu (enhanced disc, applications) |
+| R3 | POWER (off and on), in the libretro core |
 
 The keyboard also works the player's IR remote, while the player runs (both window frontends and
 the libretro core, where the number row gives the digits too):
@@ -120,6 +134,7 @@ the libretro core, where the number row gives the digits too):
 | Z | ZOOM |
 | P | SETUP |
 | C | CLEAR |
+| O | POWER (off and on) |
 
 The remote's arrow keys are the controller's D-pad.
 

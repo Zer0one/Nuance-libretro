@@ -29,6 +29,7 @@ extern "C" {
 #define RETROK_i 105
 #define RETROK_l 108
 #define RETROK_m 109
+#define RETROK_o 111
 #define RETROK_p 112
 #define RETROK_u 117
 #define RETROK_z 122

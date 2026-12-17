@@ -239,11 +239,29 @@ static void PollPlayerRemote()
   int keys[32];
   PollPlayerRemoteKeys(keys, MacHeldKeys(keys, 32));
 }
+
+// As in the core: the player stores its settings only when switched off, so before its content closes
+// the app presses POWER and runs the player until it is off (AriesBoard.h), at most 10 s of machine time.
+static void SwitchPlayerOff()
+{
+  if (!bRun || !PlayerFirmwareRunning() || PlayerSwitchedOff())
+    return;
+  if (!SwitchPlayerOffBeforeClose([] {
+        MachineFieldOptions options;
+        options.fastForward = true; // as fast as the host runs it
+        options.fastClockRate = 1000.0;
+        return RunMachineField(options) == MachineFieldEnd::Field;
+      }, 10.0))
+    fprintf(stderr, "Samsung DVD-N501: the player did not store its settings before closing.\n");
+}
 #endif
 
 bool Load(const char* file)
 {
   if (!file) return false;
+#ifdef NUANCE_MAC_STANDALONE
+  SwitchPlayerOff(); // the content closes
+#endif
   g_LastLoadedPath = file;   // remember for Reset → re-Load
 
 #ifdef NUANCE_MAC_STANDALONE
@@ -256,6 +274,7 @@ bool Load(const char* file)
     if (!ReadPlayerFlash(flash))
       return false;
     PreparePlayerSettings();
+    PlayerPowerOn();
     if (!nuonEnv.samsungHle) {
       // LLE: the board reads the disc through its own drive; the HAL model's disc stays empty.
       PlayerROM_SetDisc(std::string());
@@ -427,6 +446,11 @@ int main(int argc, char* argv[])
         PlayPlayerAudio();
       if (nuonEnv.trigger_render_video && PlayerFirmwareRunning())
         PollPlayerRemote();
+      // POWER in standby: the player starts again, as at power on
+      if (TakePlayerPowerOn()) {
+        const std::string path = g_LastLoadedPath;
+        Load(path.c_str());
+      }
 #else
       if (RunMachineField({}) == MachineFieldEnd::SystemReset)
         bRun = false;
@@ -466,6 +490,9 @@ int main(int argc, char* argv[])
     }
   }
 
+#ifdef NUANCE_MAC_STANDALONE
+  SwitchPlayerOff(); // the app quits
+#endif
   VideoCleanup();
   display.CleanUp();
   CleanupArchives();

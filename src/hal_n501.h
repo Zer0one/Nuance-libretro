@@ -62,6 +62,8 @@ N501SettingsFile N501PrepareSettingsFile(const std::string& file, const std::str
 bool N501ReadSettings(const std::string& image, uint8* eeprom);
 // Writes the board's EEPROM to n501SettingsFile, if there is one. False if the write failed.
 bool N501WriteSettingsFile(const uint8* eeprom);
+// N501WriteSettingsFile calls, with or without a file: the player storing its settings (AriesBoard.h, POWER)
+extern uint32 n501SettingsWrites;
 // The settings in the HAL of a copy of the XAA v1.2 flash (2 MB, at $F0000000), as a region free
 // firmware has them. False, and the copy unchanged, if the HAL isn't the one the patch is for.
 bool N501PatchFirmware(uint8* flash, uint32 size);
@@ -73,7 +75,7 @@ void HAL_InstallROMEntries(MPE& mpe);
 // The player's IR remote: a keyboard key (Windows virtual key code) pressed or released. Numpad
 // 0-9 are the digits, Enter ENTER, Backspace RETURN, Space PLAY, Home TITLE MENU, M DISC MENU,
 // End STOP, Page Up/Down previous/next chapter, [ and ] fast reverse/forward, U SUBTITLE, L AUDIO,
-// G ANGLE, I DISPLAY, Z ZOOM, P SETUP, C CLEAR. Returns true if the key is one of them and a
+// G ANGLE, I DISPLAY, Z ZOOM, P SETUP, C CLEAR, O POWER (key number 12). Returns true if the key is one of them and a
 // player firmware is running; the HAL's IR entries hand the remote's key codes to the player.
 bool RemoteKey(int vkey, bool bDown);
 // The remote's key number (0-79) for one of those keyboard keys, -1 for another key

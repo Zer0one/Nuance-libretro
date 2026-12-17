@@ -944,13 +944,17 @@ TimingHud::BufferedPicture BufferedGamePicture()
 }
 #endif
 
+// The Samsung player in standby (AriesBoard.h) shows no picture
+extern bool PlayerSwitchedOff();
+
 void RenderSoftwareVideo(uint32 *framebuffer)
 {
   PE_RefreshDisplay();
+  const bool display = bCanDisplayVideo && !PlayerSwitchedOff();
   const uint32 border = uint32(structMainDisplay.bordcolor);
-  const uint32 background = bCanDisplayVideo ? SoftwareRgb((border >> 24) | ((border >> 8) & 0xFF00) | ((border << 8) & 0xFF0000)) : 0;
+  const uint32 background = display ? SoftwareRgb((border >> 24) | ((border >> 8) & 0xFF00) | ((border << 8) & 0xFF0000)) : 0;
   std::fill_n(framebuffer, VIDEO_WIDTH * VIDEO_HEIGHT, background);
-  if (!bCanDisplayVideo)
+  if (!display)
     return;
   if (bMainChannelActive)
     DrawSoftwareChannel<false>(framebuffer, structMainChannel);
@@ -961,7 +965,7 @@ void RenderSoftwareVideo(uint32 *framebuffer)
 static void RenderFrame(const int winwidth, const int winheight, const uint8 *dvdPixels)
 {
   PE_RefreshDisplay();
-  if(!bCanDisplayVideo)
+  if(!bCanDisplayVideo || PlayerSwitchedOff())
   {
     // No rendered frame yet - so clear the back buffer to black and present so
     // we don't display whatever uninitialised contents the video driver left behind
