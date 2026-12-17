@@ -134,7 +134,7 @@ constexpr uint32 AUDIO_DMA_BASE = 0x28;
 constexpr uint32 AUDIO_DMA_CTRL = 0x2C;
 constexpr uint32 AUDIO_DMA_POINTER = 0x30;
 uint32 PEAudioRate() {
-  if (PlayerROM_Cd()) return 44100; // CD-DA and White Book MPEG audio
+  if (SamsungDriveCd()) return 44100; // CD-DA and White Book MPEG audio
   return 48000;
 }
 uint32 audioDMABase;
@@ -1220,7 +1220,7 @@ bool ShowMpegFrame()
               frameWidth, frameHeight, displayHeight, top, height, vdgPixVstart, step, stride);
       previousStep = step; previousStart = top; previousHeight = height;
     }
-    if (auto cd = PlayerROM_Cd() ? PlayerROM_Cd() : SamsungDriveCd(); cd && cd->codedWidth && stride==cd->codedWidth)
+    if (auto cd = SamsungDriveCd(); cd && cd->codedWidth && stride==cd->codedWidth)
       frameHeight=cd->codedHeight;
     const uint32 pixels = (columns.stride ? columns.stride : frameWidth) * frameHeight;
     const auto planeFits = [](uint32 address, uint32 bytes) {

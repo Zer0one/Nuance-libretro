@@ -1030,7 +1030,7 @@ static unsigned OutputAudioRate()
         if (DvdPresentation::IsPlaying()) return 32000;
 #endif
         if (nuonEnv.nuonAudioPlaybackRate) return nuonEnv.nuonAudioPlaybackRate;
-        if (PlayerROM_IsPlayerRunning()) return PlayerROM_Cd() ? 44100 : AriesAudioDma::Rate;
+        if (PlayerROM_IsPlayerRunning()) return SamsungDriveCd() ? 44100 : AriesAudioDma::Rate;
     }
     return 32000;
 }

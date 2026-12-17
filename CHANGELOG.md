@@ -52,6 +52,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- Samsung DVD-N501: the audio rate and the Video CD frame height follow the
+  disc in the shared drive in both start modes, no longer the Fast model's own.
 - The NIC11 image check, the player EEPROM, the remote's keyboard keys and the
   Samsung front display's contents (`SamsungFrontPanel::View()`) are shared by
   the core and the macOS app.
