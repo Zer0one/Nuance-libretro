@@ -19,6 +19,8 @@ struct SamsungSerialEeprom {
         std::array<uint8, PageSize> data;
     };
     std::optional<Page> pending;
+    // Set when a page reaches the cells; the board stores the bytes and clears it.
+    bool written = false;
 
     bool Transfer(const uint32 (&words)[4]) {
         if (!present) return false;
@@ -63,6 +65,7 @@ struct SamsungSerialEeprom {
         if (stopped && page) {
             std::copy(page->data.begin(), page->data.end(), bytes.begin() + page->base);
             page.reset();
+            written = true;
         }
         pending = page;
         pointer = cursor;

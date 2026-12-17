@@ -1040,8 +1040,8 @@ void retro_init(void)
 
     SetSamsungBoardNotice(FirmwareNotice);
     SetEngineNoticeHandler(QueueNotice);
-    // The player's settings start from the .nic5, or the factory's, and are never written
-    n501SettingsInMemory = true;
+    // The player's settings are the board's EEPROM, in one settings file (PrepareSamsungSettings)
+    n501BoardSettings = true;
     fflush(stderr);
     // Defer heavy init to retro_load_game
     log_printf("libretro: retro_init done\n");
@@ -1377,12 +1377,37 @@ static void LoadSamsungSettings()
     LoadSamsungSettings(system);
 }
 
-// Without a valid .nic5 both start modes begin from the HAL's factory settings
-static void NoticeFactorySettings()
+// The player's settings file, which both firmware emulations read and write: the firmware's name with
+// .nv, in nuance/ in the frontend's save directory, or beside the firmware without one. The first start
+// makes it from the .nic5, which is never written, or without a valid one from the factory settings.
+static std::string SamsungSettingsPath()
 {
-    uint8 eeprom[N501_EEPROM_SIZE];
-    if (!N501ReadEeprom(SamsungEepromPath().c_str(), eeprom))
-        Notice(RETRO_LOG_WARN, "Samsung DVD-N501: no valid nuance/dvd-n501_xaa_ver1.2.nic5, factory settings in use (not saved).", 5000);
+    const char *save = nullptr;
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save)) save = nullptr;
+    if (save && *save) return std::string(save) + "/nuance/dvd-n501_xaa_ver1.2.nic11.nv";
+    const std::string firmware = SamsungFlashPath();
+    return firmware.empty() ? std::string() : firmware + ".nv";
+}
+
+static void PrepareSamsungSettings()
+{
+    const std::string file = SamsungSettingsPath();
+    switch (N501PrepareSettingsFile(file, SamsungEepromPath())) {
+    case N501SettingsFile::Kept:
+        break;
+    case N501SettingsFile::FromImage:
+        log_printf("libretro: Samsung DVD-N501: player settings made from the .nic5 in %s\n", file.c_str());
+        break;
+    case N501SettingsFile::Factory:
+        log_printf("libretro: Samsung DVD-N501: player settings made in %s\n", file.c_str());
+        Notice(RETRO_LOG_WARN, "Samsung DVD-N501: no valid nuance/dvd-n501_xaa_ver1.2.nic5, factory settings in use.", 5000);
+        break;
+    case N501SettingsFile::Unusable: {
+        const std::string text = "Samsung DVD-N501: player settings file " + file + " not usable, settings not saved.";
+        Notice(RETRO_LOG_WARN, text.c_str(), 5000);
+        break;
+    }
+    }
 }
 
 // Init reads the BIOS files and nuance.cfg from the working directory.
@@ -1572,7 +1597,8 @@ static bool LoadContent(std::string path, bool restarting)
         return false;
     }
 
-    if (SamsungSystemSelected()) NoticeFactorySettings();
+    if (SamsungSystemSelected()) PrepareSamsungSettings();
+    else n501SettingsFile.clear();
     samsungSystemAtLoad = SamsungSystemSelected();
     playerStateNoticeShown = false;
     CaptureSamsungOnlyOptions();

@@ -2,6 +2,7 @@
 #define HAL_N501_H
 
 #include "basetypes.h"
+#include <string>
 
 class MPE;
 
@@ -43,9 +44,24 @@ void N501ApplyEepromSettings(uint8* eeprom, bool crcChecked = true);
 // only, or without a valid one the HAL's factory settings with their CRC, as a new player has them.
 // True if the file was read.
 bool N501ReadEeprom(const char* path, uint8* eeprom);
-// Set by the core and the macOS app: the HAL model starts from N501ReadEeprom and keeps changes in
-// memory only. Otherwise (the official project) it reads and writes <rom>.nv.
-extern bool n501SettingsInMemory;
+// Set by the core and the macOS app: the player's settings are the board's EEPROM, kept in one
+// writable file, n501SettingsFile (N501PrepareSettingsFile). The HAL model reads it and writes the
+// player's changes back to it, as the board's EEPROM does in LLE; without one they stay in memory.
+// Otherwise (the official project) the HAL model reads and writes <rom>.nv.
+extern bool n501BoardSettings;
+extern std::string n501SettingsFile;
+// What N501PrepareSettingsFile found or made
+enum class N501SettingsFile { Kept, FromImage, Factory, Unusable };
+// Prepares the player's settings file: kept if it holds a 256-byte EEPROM image; if there is none,
+// created from the EEPROM image at image (read only, never written) or, without a valid one, from
+// the HAL's factory settings (N501ReadEeprom). Sets n501SettingsFile to file, or clears it when the
+// file can't be used (Unusable: a file that isn't an EEPROM image is left as it is).
+N501SettingsFile N501PrepareSettingsFile(const std::string& file, const std::string& image);
+// The player's settings at their start: n501SettingsFile, or without one the image at image or the
+// factory settings (N501ReadEeprom). True if a file was read.
+bool N501ReadSettings(const std::string& image, uint8* eeprom);
+// Writes the board's EEPROM to n501SettingsFile, if there is one. False if the write failed.
+bool N501WriteSettingsFile(const uint8* eeprom);
 // The settings in the HAL of a copy of the XAA v1.2 flash (2 MB, at $F0000000), as a region free
 // firmware has them. False, and the copy unchanged, if the HAL isn't the one the patch is for.
 bool N501PatchFirmware(uint8* flash, uint32 size);

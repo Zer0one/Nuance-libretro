@@ -31,14 +31,26 @@ BIOS and HAL. Neither falls back to the other: what the selected mode lacks is r
 
 The player keeps its settings (menu language, parental level and password, TV type and so on) in the
 board's 256 byte EEPROM. The official project keeps them in a file next to the ROM, `<rom>.nv`, and
-starts with the HAL's factory defaults without one. The libretro core and the macOS app use no `.nv`
-file: they read a dump of the board's EEPROM (`.nic5`; in the core
-`nuance/dvd-n501_xaa_ver1.2.nic5`, in the app `[PlayerEEPROM]`) in LLE and HLE, and keep the player's changes in memory only until it quits: the dump is never written.
-Without a valid dump LLE and HLE begin from the HAL's factory settings (menu language English,
+starts with the HAL's factory defaults without one. The libretro core and the macOS app keep one
+writable player settings file too, the image of the board's EEPROM: in the core
+`nuance/dvd-n501_xaa_ver1.2.nic11.nv` in RetroArch's save directory (beside the firmware when there
+is none), in the app `<[PlayerROM] file name>.nv` in its data folder. On the first start it is made
+from a dump of the board's EEPROM (`.nic5`; in the core `nuance/dvd-n501_xaa_ver1.2.nic5`, in the
+app `[PlayerEEPROM]`), which is never written. LLE (the I2C EEPROM model, at the end of each page
+write) and HLE (the HAL model's `NVWRITE` and `SISTORESETTINGS`) then read and write only that file.
+A file that is not a valid 256-byte image is left alone, and the player's changes stay in memory,
+with a notice. The player stores its settings when it is switched off: on the remote's POWER key
+as key number 12 the player application calls `SISTORESETTINGS`, which writes them with their CRC,
+and the picture goes dark; leaving the Setup, RETURN, OPEN or key number 11 store nothing. A Setup
+change not followed by POWER is lost at the next start, as on the player. HLE writes the CRC the
+firmware's store routine computes (`$8077047E`), so each mode reads what the other stored. The
+core and the app do not send POWER yet, and the model does not wake the player from standby.
+Without a valid dump the file begins from the HAL's factory settings (menu language English,
 country US, parental password 9999) with the CRC the firmware checks and the settings version a
 used XAA v1.2 player stores, `$8C` at byte `$15` (with the HAL's `$88` the firmware replaces the
 settings with its own, NTSC whatever is selected), and the core shows a notice
-(the app writes it to its log). The selected DVD region and TV system apply either way. Game saves
+(the app writes it to its log). The selected DVD region and TV system apply either way, and the
+TV system is not written to the file. Game saves
 in `FlashEEPROM.bin` are not touched: while the player runs, the flash shows the ROM and the save
 contents stay aside.
 
@@ -321,7 +333,7 @@ for the NUON controller). The BIOS polls the remote too, for programs: it turns 
 release and the key number into `remote_buttons` (`IR_*` bits of the SDK's `joystick.h`) and
 controller buttons of controller 0, from two tables in the boot block.
 
-Key numbers: 0-9 digits, 11-12 POWER, 13-14 OPEN/CLOSE, 15 STOP, 16 PLAY (START), 17/18
+Key numbers: 0-9 digits, 11-12 POWER (12 switches the player off), 13-14 OPEN/CLOSE, 15 STOP, 16 PLAY (START), 17/18
 previous/next chapter, 19/20 fast forward/reverse, 21/22 slow forward/reverse, 23 RESUME, 24
 DISPLAY, 25-28 up, down, left, right, 29 ENTER (A), 30 CLEAR, 31 RETURN (B), 32 SETUP, 33 TITLE
 MENU, 34 DISC MENU, 35 ANGLE, 36 SUBTITLE, 37 AUDIO, 45 ZOOM, 47 NUON, 49 VOLUME.

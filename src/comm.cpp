@@ -514,7 +514,11 @@ void DoCommBusController(void)
     bool spbWrite = false;
     if(spbCommand && !(nuonEnv.busConfig.spbMasterControl & (1u << 31)))
     {
-      if(write) spbWrite = samsungSpb.Transfer(sender.commxmit);
+      if(write)
+      {
+        spbWrite = samsungSpb.Transfer(sender.commxmit);
+        StoreSamsungEeprom();
+      }
       else if(samsungSpb.completed || samsungSpb.eeprom.present) reg = {&samsungSpb.command[0], 0};
     }
     bool audioWrite = false;

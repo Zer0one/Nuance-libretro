@@ -2,6 +2,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include "hal_n501.h"
@@ -229,7 +230,8 @@ uint8 nv[NV_SIZE];
 bool bNVLoaded;
 bool bNVReadOnly; // read from the player's EEPROM image, which the emulator never writes
 } // namespace
-bool n501SettingsInMemory;
+bool n501BoardSettings;
+std::string n501SettingsFile;
 namespace
 {
 static_assert(NV_SIZE == N501_EEPROM_SIZE);
@@ -262,10 +264,10 @@ void LoadNV()
   if(bNVLoaded)
     return;
   bNVLoaded = true;
-  if(n501SettingsInMemory)
+  if(n501BoardSettings)
   {
-    N501ReadEeprom(nuonEnv.playerEEPROMFile.c_str(), nv);
-    bNVReadOnly = true;
+    N501ReadSettings(nuonEnv.playerEEPROMFile, nv);
+    bNVReadOnly = false; // N501WriteSettingsFile: the settings file, if there is one
     // The model's HAL reads the settings without checking their CRC
     N501ApplyEepromSettings(nv, false);
     return;
@@ -293,6 +295,12 @@ void LoadNV()
 
 void StoreNV()
 {
+  if(n501BoardSettings)
+  {
+    if(!N501WriteSettingsFile(nv))
+      EngineNotice("Samsung DVD-N501: the player settings file could not be written");
+    return;
+  }
   if(bNVReadOnly)
     return;
   const std::string name = NVFileName();
@@ -583,8 +591,17 @@ int32 HAL_SILoadSettings()
   return 0;
 }
 
+namespace
+{
+uint32 SettingsCrc(const uint8* data, uint32 length);
+}
+
+// As the XAA v1.2 HAL's store (routine $8077047E): the CRC of image bytes 8-$8F first, at byte 4
 int32 HAL_SIStoreSettings()
 {
+  const uint32 crc = SettingsCrc(&settings[8], 0x88);
+  Put8(4, uint8(crc >> 8));
+  Put8(5, uint8(crc));
   LoadNV();
   memcpy(&nv[NV_SETTINGS_OFFSET], &settings[SETTINGS_NV_START], SETTINGS_NV_LENGTH);
   StoreNV();
@@ -665,24 +682,33 @@ uint32 SettingsCrc(const uint8* const data, const uint32 length)
 }
 } // namespace
 
+// The TV system (setting 28, image byte $3E) is kept at EEPROM byte $4A: 0 NTSC, 1 PAL
+constexpr uint32 NV_TV_SYSTEM = NV_SETTINGS_OFFSET + 0x3E - SETTINGS_NV_START;
+constexpr uint32 NV_CRC = NV_SETTINGS_OFFSET, NV_CRC_START = NV_SETTINGS_OFFSET + 4, NV_CRC_LENGTH = 0x88;
+static_assert(NV_TV_SYSTEM == 0x4A);
+// The stored TV system the PAL option replaced at the start, put back in the settings file
+static int fileTvSystem = -1;
+
+static void SetTvSystem(uint8* const eeprom, const uint8 system)
+{
+  eeprom[NV_TV_SYSTEM] = system;
+  const uint32 crc = SettingsCrc(eeprom + NV_CRC_START, NV_CRC_LENGTH);
+  eeprom[NV_CRC] = uint8(crc >> 8);
+  eeprom[NV_CRC + 1] = uint8(crc);
+}
+
 void N501ApplyEepromSettings(uint8* const eeprom, const bool crcChecked)
 {
-  // The TV system (setting 28, image byte $3E) is kept at EEPROM byte $4A: 0 NTSC, 1 PAL
-  constexpr uint32 TV_SYSTEM = NV_SETTINGS_OFFSET + 0x3E - SETTINGS_NV_START;
-  constexpr uint32 CRC = NV_SETTINGS_OFFSET, CRC_START = NV_SETTINGS_OFFSET + 4, CRC_LENGTH = 0x88;
-  static_assert(TV_SYSTEM == 0x4A);
-  if(!n501Settings.pal || eeprom[TV_SYSTEM] == 1)
+  if(!n501Settings.pal || eeprom[NV_TV_SYSTEM] == 1)
     return;
   // Settings the player would not accept stay as they are: it replaces them with its defaults
-  if(crcChecked && SettingsCrc(eeprom + CRC_START, CRC_LENGTH) != ReadBE16(eeprom + CRC))
+  if(crcChecked && SettingsCrc(eeprom + NV_CRC_START, NV_CRC_LENGTH) != ReadBE16(eeprom + NV_CRC))
   {
     EngineNotice("PAL Video System not supported with this EEPROM image: its settings checksum fails");
     return;
   }
-  eeprom[TV_SYSTEM] = 1;
-  const uint32 crc = SettingsCrc(eeprom + CRC_START, CRC_LENGTH);
-  eeprom[CRC] = uint8(crc >> 8);
-  eeprom[CRC + 1] = uint8(crc);
+  fileTvSystem = eeprom[NV_TV_SYSTEM];
+  SetTvSystem(eeprom, 1);
 }
 
 bool N501ReadEeprom(const char* const path, uint8* const eeprom)
@@ -696,17 +722,88 @@ bool N501ReadEeprom(const char* const path, uint8* const eeprom)
   }
   // A new player's EEPROM: blank but for the HAL's default settings (image bytes 4-143 at 16-155),
   // with the CRC SISTORESETTINGS gives them at bytes $10-$11 and 0 at $12-$13, as in a used player's
-  constexpr uint32 CRC = NV_SETTINGS_OFFSET, CRC_START = NV_SETTINGS_OFFSET + 4, CRC_LENGTH = 0x88;
   PutDefaultSettings();
   memset(eeprom, 0xFF, N501_EEPROM_SIZE);
   memcpy(&eeprom[NV_SETTINGS_OFFSET], &settings[SETTINGS_NV_START], SETTINGS_NV_LENGTH);
   // The settings version a used XAA v1.2 player stores ($8C). With the HAL's $88 the firmware (LLE)
   // replaces the settings with its own, NTSC whatever the video system selected
   eeprom[NV_SETTINGS_OFFSET + 5] = 0x8C;
-  const uint32 crc = SettingsCrc(eeprom + CRC_START, CRC_LENGTH);
-  eeprom[CRC] = uint8(crc >> 8);
-  eeprom[CRC + 1] = uint8(crc);
-  eeprom[CRC + 2] = eeprom[CRC + 3] = 0;
+  const uint32 crc = SettingsCrc(eeprom + NV_CRC_START, NV_CRC_LENGTH);
+  eeprom[NV_CRC] = uint8(crc >> 8);
+  eeprom[NV_CRC + 1] = uint8(crc);
+  eeprom[NV_CRC + 2] = eeprom[NV_CRC + 3] = 0;
+  return false;
+}
+
+N501SettingsFile N501PrepareSettingsFile(const std::string& file, const std::string& image)
+{
+  n501SettingsFile.clear();
+  fileTvSystem = -1;
+  if(file.empty())
+    return N501SettingsFile::Unusable;
+  uint8 eeprom[N501_EEPROM_SIZE];
+  std::error_code error;
+  if(std::filesystem::exists(file, error))
+  {
+    FILE* const f = fopen(file.c_str(), "rb");
+    if(!f)
+      return N501SettingsFile::Unusable;
+    const bool valid = fread(eeprom, 1, sizeof(eeprom), f) == sizeof(eeprom) && fgetc(f) == EOF && !ferror(f);
+    fclose(f);
+    if(!valid)
+      return N501SettingsFile::Unusable; // not an EEPROM image: left as it is
+    n501SettingsFile = file;
+    return N501SettingsFile::Kept;
+  }
+  if(error)
+    return N501SettingsFile::Unusable;
+  const bool fromImage = N501ReadEeprom(image.c_str(), eeprom);
+  const std::filesystem::path folder = std::filesystem::path(file).parent_path();
+  if(!folder.empty())
+    std::filesystem::create_directories(folder, error);
+  n501SettingsFile = file;
+  if(error || !N501WriteSettingsFile(eeprom))
+  {
+    n501SettingsFile.clear();
+    return N501SettingsFile::Unusable;
+  }
+  return fromImage ? N501SettingsFile::FromImage : N501SettingsFile::Factory;
+}
+
+bool N501ReadSettings(const std::string& image, uint8* const eeprom)
+{
+  fileTvSystem = -1;
+  return N501ReadEeprom((n501SettingsFile.empty() ? image : n501SettingsFile).c_str(), eeprom);
+}
+
+bool N501WriteSettingsFile(const uint8* const eeprom)
+{
+  if(n501SettingsFile.empty())
+    return true;
+  // The PAL option applies at every start: the file keeps the TV system it had, unless the player's
+  // own settings changed it
+  uint8 bytes[N501_EEPROM_SIZE];
+  memcpy(bytes, eeprom, sizeof(bytes));
+  if(fileTvSystem >= 0 && bytes[NV_TV_SYSTEM] == 1 &&
+     SettingsCrc(bytes + NV_CRC_START, NV_CRC_LENGTH) == ReadBE16(bytes + NV_CRC))
+    SetTvSystem(bytes, uint8(fileTvSystem));
+  // Written whole beside it, then put in its place: an interrupted write leaves the old file
+  const std::string temp = n501SettingsFile + ".tmp";
+  FILE* const f = fopen(temp.c_str(), "wb");
+  if(!f)
+    return false;
+  const bool written = fwrite(bytes, 1, sizeof(bytes), f) == sizeof(bytes);
+  std::error_code error;
+  if(fclose(f) != 0 || !written)
+  {
+    std::filesystem::remove(temp, error);
+    return false;
+  }
+  std::filesystem::rename(temp, n501SettingsFile, error);
+  if(!error)
+    return true;
+  std::error_code ignored;
+  std::filesystem::remove(temp, ignored);
   return false;
 }
 

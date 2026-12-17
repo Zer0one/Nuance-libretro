@@ -25,6 +25,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <utility>
 
 extern NuonEnvironment nuonEnv;
 extern bool bRun;
@@ -343,11 +344,21 @@ bool LoadSamsungEeprom(const std::string &path)
 {
     samsungSpb = {};
     static_assert(sizeof(samsungSpb.eeprom.bytes) == N501_EEPROM_SIZE);
-    const bool read = N501ReadEeprom(path.c_str(), samsungSpb.eeprom.bytes.data());
+    const bool read = N501ReadSettings(path, samsungSpb.eeprom.bytes.data());
     samsungSpb.eeprom.present = true;
-    // The chip's copy; the file is never written
+    // The chip's copy; it goes to the settings file when the firmware writes a page
     N501ApplyEepromSettings(samsungSpb.eeprom.bytes.data());
     return read;
+}
+
+void StoreSamsungEeprom()
+{
+    if (!samsungSpb.eeprom.written) return;
+    samsungSpb.eeprom.written = false;
+    static bool told; // once, not for every page of the same change
+    if (N501WriteSettingsFile(samsungSpb.eeprom.bytes.data())) told = false;
+    else if (!std::exchange(told, true))
+        FirmwareNotice("Samsung DVD-N501: the player settings file could not be written.");
 }
 
 bool LoadSamsungSettings(const char *system)

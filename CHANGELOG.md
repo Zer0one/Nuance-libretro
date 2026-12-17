@@ -52,6 +52,14 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- Samsung DVD-N501: one writable player settings file,
+  `nuance/dvd-n501_xaa_ver1.2.nic11.nv` in the save directory (beside the
+  firmware without one; `<[PlayerROM]>.nv` in the macOS app's data folder),
+  made on the first start from the `.nic5` dump or the HAL's factory settings.
+  LLE and HLE read and write only that file; the `.nic5` is never written.
+  HLE's settings store (`SISTORESETTINGS`) writes the CRC the firmware's store
+  routine computes, so LLE keeps settings HLE stored instead of replacing them
+  with its defaults. The player stores its settings when switched off (POWER).
 - No implicit fallbacks: a selected mode is used as selected, and what it
   lacks gives a short notice. DVD Video Decoder FFmpeg takes every picture (the
   MPEG hardware model no longer decodes the ones FFmpeg could not: pictures

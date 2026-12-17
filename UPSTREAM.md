@@ -46,9 +46,12 @@ Deliberate differences from the official behaviour, in this fork's frontends
   2026-12-17. The core and the macOS app recognise the disc themselves
   (`src/PlayerDisc.h`).
 - **The player's settings file.** The official HAL model keeps the player's
-  settings in `<rom>.nv`. The core and the macOS app read the `.nic5` EEPROM
-  dump, or the HAL's factory settings, and write nothing
-  (`n501SettingsInMemory`, `src/hal_n501.cpp`).
+  settings in `<rom>.nv` beside the ROM. The core keeps them in
+  `nuance/<firmware>.nv` in the frontend's save directory (beside the firmware
+  without one), the macOS app in `<rom>.nv` in its data folder. The file is
+  made on the first start from the `.nic5` EEPROM dump, or from the HAL's
+  factory settings with their CRC, and both start modes read and write it
+  (`n501BoardSettings`, `src/hal_n501.cpp`); the dump is never written.
 
 ## libretro: libretro mirror
 

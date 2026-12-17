@@ -39,11 +39,14 @@ void StopPlayerTimer();
 // the engine log (EngineLog.h).
 void SetSamsungBoardNotice(void (*notice)(const char *text));
 
-// Reads nuance/dvd-n501_xaa_ver1.2.nic5 from the system directory, if any.
+// LoadSamsungEeprom with nuance/dvd-n501_xaa_ver1.2.nic5 in the system directory.
 bool LoadSamsungSettings(const char *systemDir);
-// The board's EEPROM: the player EEPROM image (.nic5) at path, or without a valid one the HAL's
-// factory settings (N501ReadEeprom). True if the file was read. The file is never written.
+// The board's EEPROM: the player's settings file (N501PrepareSettingsFile), or without one the player
+// EEPROM image (.nic5) at path, or without a valid one the HAL's factory settings (N501ReadSettings).
+// True if a file was read. The image is never written.
 bool LoadSamsungEeprom(const std::string &path);
+// After an SPB transfer: the EEPROM pages the firmware wrote go to the player's settings file.
+void StoreSamsungEeprom();
 
 // Reads the 2 MB NIC11 flash image the board boots, which must be XAA v1.2.
 enum class SamsungFlashRead { Ok, Missing, Invalid };

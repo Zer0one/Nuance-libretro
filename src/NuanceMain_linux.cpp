@@ -192,6 +192,28 @@ static bool ReadPlayerFlash(std::vector<uint8> &flash)
   }
 }
 
+// As in the core: the player's settings file, in the data directory with the firmware's name and .nv,
+// made on the first start from [PlayerEEPROM], which is never written, or from the factory settings
+static void PreparePlayerSettings()
+{
+  std::error_code error;
+  const std::filesystem::path folder = std::filesystem::current_path(error);
+  const std::string file = error ? std::string()
+    : (folder / std::filesystem::path(nuonEnv.playerROMFile).filename()).string() + ".nv";
+  switch (N501PrepareSettingsFile(file, nuonEnv.playerEEPROMFile)) {
+    case N501SettingsFile::Kept: break;
+    case N501SettingsFile::FromImage:
+      fprintf(stderr, "Samsung DVD-N501: player settings made from [PlayerEEPROM] in %s\n", file.c_str());
+      break;
+    case N501SettingsFile::Factory:
+      fprintf(stderr, "Samsung DVD-N501: no valid [PlayerEEPROM] image, factory settings in use, made in %s\n", file.c_str());
+      break;
+    case N501SettingsFile::Unusable:
+      fprintf(stderr, "Samsung DVD-N501: player settings file %s not usable, settings not saved.\n", file.c_str());
+      break;
+  }
+}
+
 static void StartPlayerFull(std::vector<uint8> &flash)
 {
   // The board's flash holds the firmware now: the games' flash is kept in its file.
@@ -233,9 +255,7 @@ bool Load(const char* file)
     std::vector<uint8> flash;
     if (!ReadPlayerFlash(flash))
       return false;
-    uint8 eeprom[N501_EEPROM_SIZE];
-    if (!N501ReadEeprom(nuonEnv.playerEEPROMFile.c_str(), eeprom))
-      fprintf(stderr, "Samsung DVD-N501: no valid [PlayerEEPROM] image, factory settings in use (not saved).\n");
+    PreparePlayerSettings();
     if (!nuonEnv.samsungHle) {
       // LLE: the board reads the disc through its own drive; the HAL model's disc stays empty.
       PlayerROM_SetDisc(std::string());
@@ -314,8 +334,8 @@ bool Load(const char* file)
 int main(int argc, char* argv[])
 {
 #ifdef NUANCE_MAC_STANDALONE
-  // As in the core: the player's settings start from [PlayerEEPROM], or the factory's, and are never written
-  n501SettingsInMemory = true;
+  // As in the core: the player's settings are the board's EEPROM, in one settings file (PreparePlayerSettings)
+  n501BoardSettings = true;
   // Resolve caller-relative paths before entering the per-user data directory.
   std::string gamePath;
   if (argc > 1) {
