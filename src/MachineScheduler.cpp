@@ -6,6 +6,7 @@
 #include "Bios.h"
 #include "DiscBios.h"
 #include "EngineLog.h"
+#include "MpegFfmpeg.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 #include "byteswap.h"
@@ -415,6 +416,7 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
 
 MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
 {
+    MpegFfmpeg::Enable(nuonEnv.ffmpegVideo && (nuonEnv.executePlayerFlash || PlayerROM_IsPlayerRunning()));
     // NUANCE_MPE_HZ does not change the player's pace, and an unlimited fast
     // forward has none.
     const bool unlimited = options.fastForward && options.fastClockRate == 0.0;

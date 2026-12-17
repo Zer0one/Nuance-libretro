@@ -692,6 +692,9 @@ static void CaptureConfigFrameRate()
 
 static void ApplyVideoOptions()
 {
+#ifdef NUANCE_DVD_PLAYBACK
+    nuonEnv.ffmpegVideo = !strcmp(CoreOption("nuance_n501_video_decoder", "hardware"), "ffmpeg");
+#endif
     ApplyOverlayOptions();
     const char* scanlines = CoreOption("nuance_scanlines", "config file");
     const bool wanted = !strcmp(scanlines, "config file") ? configScanlines : !strcmp(scanlines, "enabled");
@@ -799,6 +802,10 @@ static bool UpdateStartModeVisibility()
     if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
     display.key = "nuance_n501_video_system";
     if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
+#ifdef NUANCE_DVD_PLAYBACK
+    display.key = "nuance_n501_video_decoder";
+    if (!environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display)) return false;
+#endif
     startModeVisibilityKnown = true;
     startModeVisible = display.visible;
     return true;
@@ -842,6 +849,11 @@ static void RegisterCoreOptions(retro_environment_t cb)
           "On macOS, Automatic tries gl first only when it is configured in the frontend. Otherwise it starts with glcore. If neither context is available, Software uses the current frontend driver. Reload content to apply.",
           nullptr, "video",
           {{ "auto", "Automatic" }, { "opengl", "OpenGL" }, { "software", "Software" }}, "auto" },
+#ifdef NUANCE_DVD_PLAYBACK
+        { "nuance_n501_video_decoder", "DVD Video Decoder", nullptr,
+          "MPEG Hardware emulates the Samsung player's decoder. FFmpeg is faster and replaces it for the film's pictures only; the firmware still runs menus, sound and subtitles.",
+          nullptr, "system", {{ "hardware", "MPEG Hardware" }, { "ffmpeg", "FFmpeg (Faster)" }}, "hardware" },
+#endif
         { "nuance_n501_display", "Samsung DVD-N501 Front Display", nullptr,
           "Show the Samsung firmware's front panel at full or half size.", nullptr, "video",
           {{ "off", "OFF" }, { "overlay", "ON (100%)" }, { "overlay_half", "ON (50%)" }}, "off" },
@@ -896,6 +908,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_start_mode", "Start Mode; fast|full" },
         { "nuance_n501_video_system", "DVD Video System (Restart); firmware|pal" },
         { "nuance_n501_dvd_region", "DVD Region (Restart); firmware|all|1|2|3|4|5|6|7|8" },
+#ifdef NUANCE_DVD_PLAYBACK
+        { "nuance_n501_video_decoder", "DVD Video Decoder; hardware|ffmpeg" },
+#endif
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
 #endif

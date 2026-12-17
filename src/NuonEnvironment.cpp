@@ -1665,6 +1665,12 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           ReplaceNewline(line, 0, 1024);
           n501Settings.pal = !_stricmp(line,"PAL");
         }
+        else if (_strnicmp(&line[1],"DVDVideoDecoder]",sizeof("DVDVideoDecoder]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          ffmpegVideo = !_stricmp(line,"FFmpeg");
+        }
         else if (_strnicmp(&line[1],"DebugLogFile]",sizeof("DebugLogFile]")) == 0)
         {
           tokenType = ReadConfigLine(configFile,line);

@@ -39,6 +39,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   and default settings, persistent flash in `~/Library/Application Support/Nuance`),
   merged from the former `macos-standalone` branch.
 
+- Samsung DVD-N501: **DVD Video Decoder** option (`[DVDVideoDecoder]` in
+  `nuance.cfg`), off by default. FFmpeg decodes the film's pictures in place of
+  the emulated MPEG hardware, in both start modes and for Video CDs; the
+  firmware keeps navigation, menus, sound and subtitles. On an Apple M4 the
+  Riddick film goes from 56% to 70% of real time in Fast and from 59% to 72% in
+  Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
+
 ### Changed
 - Samsung DVD-N501: Fast and Full read discs with one drive and one CDI model.
   The drive passes sectors at 1x on the machine clock in both start modes (Fast

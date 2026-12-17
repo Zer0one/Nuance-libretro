@@ -397,6 +397,7 @@ public:
   uint8 systemBusDRAM[SYSTEM_BUS_SIZE];
   FlashEEPROM flashEEPROM;
   bool executePlayerFlash = false;
+  bool ffmpegVideo = false; // the Samsung player decodes video with FFmpeg (MpegFfmpeg.h)
   // Aries mode 0 powers up at the slowest ROM cycle, with tester mode on.
   static constexpr uint32 RomCtrlReset = 0x8000000fu;
   static constexpr uint32 RomCtrlOneByte = 1u << 4;

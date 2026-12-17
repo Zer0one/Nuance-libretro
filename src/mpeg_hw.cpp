@@ -5,6 +5,7 @@
 #include "comm.h"
 #include "mpe.h"
 #include "mpeg_hw.h"
+#include "MpegFfmpeg.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 
@@ -44,6 +45,7 @@ extern NuonEnvironment nuonEnv;
 bool mpegHwBusy = false;
 bool mpegBduInUse = false;
 uint32 mpegCoprFlags = 0;
+MpegPictureDecoder* mpegPictureDecoder = nullptr;
 
 namespace {
 
@@ -210,6 +212,10 @@ struct BDU
 
   // MPE2 cycles until the BDU finishes the current macroblock, and until the MCU has its IDCT
   uint32 bduBusy, dctBusy;
+
+  // mpegPictureDecoder has taken the picture: no data until its end has arrived
+  bool pictureTaken;
+  uint64 received; // bytes
 };
 
 BDU bdu;
@@ -228,6 +234,9 @@ void ResetBitShifter()
   bdu.searching = false;
   bdu.pendingShift = 0;
   bdu.pendingDecode = false;
+  bdu.pictureTaken = false;
+  if(mpegPictureDecoder)
+    mpegPictureDecoder->Reset();
 }
 
 void ResetDcPredictors()
@@ -278,6 +287,9 @@ bool PullWord()
       const uint8* const src = &mpe1.dtrom[((ptr & 0x007FFFF0U) + bdu.vdmaOffset[ch]) & MPE_VALID_MEMORY_MASK];
       bdu.fifo.push_back(src[0]);
       bdu.fifo.push_back(src[1]);
+      if(mpegPictureDecoder)
+        mpegPictureDecoder->Receive(bdu.received, src[0], src[1]);
+      bdu.received += 2;
       bdu.vdmaOffset[ch] += 2;
       if(bdu.vdmaOffset[ch] == 16)
       {
@@ -343,6 +355,21 @@ bool ReadBits(const uint32 n, uint32& value)
   value = Peek(n);
   Skip(n);
   return true;
+}
+
+// Bytes received up to the next byte boundary of the bit shifter
+uint64 Position() { return bdu.received - bdu.fifo.size() + ((bdu.rd + 7) >> 3); }
+
+// Go on behind a picture that mpegPictureDecoder has taken
+void SkipPicture()
+{
+  uint64 end;
+  while(!mpegPictureDecoder->PictureEnd(end))
+    if(!PullWord())
+      return;
+  bdu.rd = (uint32)(end - (bdu.received - bdu.fifo.size())) * 8;
+  bdu.pictureTaken = false;
+  Compact();
 }
 
 // ------------------------------------------------------------------------------------------
@@ -609,12 +636,26 @@ bool DecodeMacroblock()
   bdu.dctBusy = bdu.bduBusy + MCU_DCT_CYCLES;
   mpegHwBusy = true;
   Compact();
+  bdu.pictureTaken = mpegPictureDecoder && mpegPictureDecoder->TakePicture(Position());
   return true;
 }
 
 // Continue whatever is waiting for bitstream data
 void Resume()
 {
+  if(bdu.pictureTaken)
+  {
+    if(mpegPictureDecoder)
+      SkipPicture();
+    else
+      bdu.pictureTaken = false;
+  }
+  if(bdu.pictureTaken)
+  {
+    UpdateFlags();
+    return;
+  }
+
   if(bdu.searching)
   {
     // start codes are byte aligned
@@ -650,6 +691,8 @@ void Resume()
   {
     if(DecodeMacroblock())
       bdu.pendingDecode = false;
+    if(bdu.pictureTaken)
+      SkipPicture();
   }
 
   UpdateFlags();
@@ -660,7 +703,7 @@ void UpdateFlags()
 {
   MPE& mpe2 = nuonEnv.mpe[2];
   uint32 cc = mpe2.cc & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1);
-  if(!bdu.searching && !bdu.pendingShift && !bdu.pendingDecode && !bdu.bduBusy && Need(28))
+  if(!bdu.searching && !bdu.pendingShift && !bdu.pendingDecode && !bdu.bduBusy && !bdu.pictureTaken && Need(28))
     cc |= CC_COPROCESSOR0;
   if(bdu.startFound)
     cc |= CC_COPROCESSOR1;
@@ -671,7 +714,7 @@ void UpdateFlags()
 
 uint32 VldData()
 {
-  if(bdu.searching || bdu.pendingShift || bdu.pendingDecode || bdu.bduBusy)
+  if(bdu.searching || bdu.pendingShift || bdu.pendingDecode || bdu.bduBusy || bdu.pictureTaken)
     return 0;
   if(Need(28))
     return Peek(28);
@@ -1098,6 +1141,8 @@ void WriteBack(const uint32 flags, const uint32 base, const uint32 x, const uint
     LoadResidual();
     mcu.haveResidual = true;
   }
+  if(mpegPictureDecoder)
+    mpegPictureDecoder->Destination(g.comp != 0, base & ~0x80U, ((flags >> 16) & 0xFF) * 16);
   const uint32 dx = (x & 0x7FF) >> 1, dy = (y & 0x7FF) >> (((flags & 7) >= 2) ? 2 : 1);
   for(uint32 i = 0; i < g.rows; i++)
   {

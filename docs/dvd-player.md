@@ -221,6 +221,27 @@ A player below real time has video fields longer than the frontend's frames. The
 returns to the frontend on time in the middle of a field, repeats the last picture, and gives what a
 finished field leaves of the frame to the next one.
 
+### Video decoder
+
+**System → DVD Video Decoder** (`[DVDVideoDecoder]` in `nuance.cfg`) chooses who decodes the film's
+pictures. **MPEG Hardware**, the default, is the model of the chip in `src/mpeg_hw.cpp`, with the
+firmware's MPEG driver on MPE2. **FFmpeg (Faster)** (`src/MpegFfmpeg.cpp`, in builds with
+`NUANCE_DVD_PLAYBACK`) takes the macroblocks over, in Fast and Full and for Video CDs too:
+
+- FFmpeg reads the bits that the bit shifter receives. The driver still runs, reads the headers and
+  decodes the first coded macroblock of each picture, which tells where the picture goes in SDRAM.
+  The bit shifter then goes on at the start code behind the picture's slices, and the driver reports
+  the picture as usual. FFmpeg's picture is in SDRAM by then.
+- No firmware address is used. Navigation, menus, sound, subpictures, the information panel and the
+  timing of the pictures stay the firmware's.
+- The chip model decodes a picture whose reference pictures FFmpeg has not seen (after a search) and
+  frames coded as two field pictures, which no test disc has.
+- The setting can change while a film plays.
+
+On an Apple M4 the Riddick film plays at 70% of real time in Fast and 72% in Full, against 56% and
+59%. In 1989 pictures of Riddick, Bedazzled and the Pulp Fiction Video CD the two decoders differ by
+at most 3 levels out of 255. In the Riddick intro sound and picture have the same offset with both.
+
 ## HAL
 
 Entry names are VM Labs' (`hal.dis` in the repository root lists them; the PE build differs but
