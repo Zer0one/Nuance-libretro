@@ -53,14 +53,26 @@ public:
   }
   void Invalidate();
   void InvalidateEntry(const uint32 address);
+  //Same result as InvalidateEntry for every address of the region, a page at a time: pages and
+  //8 MB ranges that hold no compiled code are skipped
   void InvalidateRegion(const uint32 startAddress, const uint32 endAddress)
   {
-    uint32 address = startAddress;
+    uint64 address = startAddress;
 
     while(address <= endAddress)
     {
-      InvalidateEntry(address);
-      address++;
+      const Level1PageNode* const pL1Node = root.entries[address >> 23];
+      if(!pL1Node)
+      {
+        address = ((address >> 23) + 1) << 23;
+        continue;
+      }
+      const uint64 pageEnd = ((address | 0x3FFU) < endAddress) ? (address | 0x3FFU) : endAddress;
+      NativeCodeCacheEntry* const pL2Node = pL1Node->entries[(address >> 10) & 0x1FFFU];
+      if(pL2Node)
+        for(uint64 a = address; a <= pageEnd; a++)
+          pL2Node[a & 0x3FFU].virtualAddress = 1;
+      address = pageEnd + 1;
     }
   }
 

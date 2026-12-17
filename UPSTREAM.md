@@ -71,6 +71,11 @@ git log --oneline upstream/master..jake74/macos-arm64
 
 ## To propose to the official project
 
+- **`PageMap::InvalidateRegion` page by page** (`src/PageMap.h`). The same
+  result as invalidating every address, with pages and 8 MB ranges that hold
+  no compiled code skipped: a firmware that invalidates the instruction cache
+  often (the Samsung DVD-N501's BIOS) no longer walks 16 MB each time.
+
 - **Samsung DVD-N501 front display in the standalone app.** The panel's state
   comes from shared code in both start modes and is read with
   `SamsungFrontPanel::View()` (`src/SamsungFrontPanel.h`); the libretro core

@@ -52,6 +52,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- Samsung DVD-N501, Full start mode: the start no longer slows down each time
+  the firmware invalidates the instruction cache; the compiled-code map is
+  cleared page by page and skips pages that hold no code (`src/PageMap.h`).
 - Samsung DVD-N501: the `.nic5` EEPROM dump is optional in both start modes.
   Without it the player starts from the HAL's factory settings, with the CRC
   the firmware checks and the settings version of a used player ($8C; with the
