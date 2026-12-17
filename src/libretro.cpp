@@ -1202,6 +1202,7 @@ static bool LoadMountedProgram()
 
 static bool LoadContent(std::string path, bool restarting);
 static void UnloadContent(bool releaseRenderer);
+static void SwitchSamsungPlayerOff(const char *before);
 
 static bool SamsungSystemSelected()
 {
@@ -1415,6 +1416,8 @@ void retro_reset(void)
 {
     if (!game_loaded)
         return;
+    // Restart is the player's POWER off and on: the firmware stores its settings first
+    SwitchSamsungPlayerOff("restart");
 
     const bool runningSamsung = !n501Flash.empty();
     if (samsungHleSelectedAtLoad || HleSelected() || SamsungSystemSelected() != runningSamsung || n501Settings != SelectedPlayerSettings()) {
@@ -1825,9 +1828,9 @@ static void UnloadContent(bool releaseRenderer)
     mountedBootPrefix.clear();
 }
 
-// The Samsung player stores its settings only when switched off: before its content closes, the core
-// presses POWER and runs the player until it is off (AriesBoard.h), at most 10 s of machine time.
-static void SwitchSamsungPlayerOff()
+// The Samsung player stores its settings only when switched off: before its content closes or restarts,
+// the core presses POWER and runs the player until it is off (AriesBoard.h), at most 10 s of machine time.
+static void SwitchSamsungPlayerOff(const char *before)
 {
     if (!game_loaded || !PlayerFirmwareRunning() || PlayerSwitchedOff()) return;
     StopEmuThread();
@@ -1838,13 +1841,13 @@ static void SwitchSamsungPlayerOff()
         options.fastClockRate = 1000.0;
         return RunMachineField(options) == MachineFieldEnd::Field;
     }, 10.0);
-    log_printf("libretro: Samsung DVD-N501 switched off at close in %.2f s of host time%s\n",
+    log_printf("libretro: Samsung DVD-N501 switched off before %s in %.2f s of host time%s\n", before,
                (useconds_since_start() - start) / 1e6, stored ? "" : ", its settings not stored");
 }
 
 void retro_unload_game(void)
 {
-    SwitchSamsungPlayerOff();
+    SwitchSamsungPlayerOff("close");
     UnloadContent(true);
 }
 

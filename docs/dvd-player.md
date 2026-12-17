@@ -54,10 +54,13 @@ as a NUON game the player started, stores nothing, and a notice says so. Off is 
 front panel's power cut leaves: a black picture, no sound (the board's and the Nuance BIOS's), the
 front display dark, and no key but POWER. POWER again switches the player on: it starts as at power
 on (LLE: the board boots from reset; HLE: the content loads again) and reads the file. Before their
-content closes (closing it, quitting, opening other content) the core and the app press POWER and
-run the player until it is off, as fast as the host allows and for at most ten seconds of machine
-time and of host time: about half a second with the player's menus or playback, 0.9 s with a NUON
-game that does not answer. Restart stores nothing, as when the player is unplugged.
+content closes (closing it, quitting, opening other content) or restarts (the core's Restart: POWER
+off and on) the core and the app press POWER and run the player until it is off, as fast as the host
+allows and for at most ten seconds of machine time and of host time: about half a second with the
+player's menus or playback, 0.9 s with a NUON game that does not answer. At POWER the LLE firmware
+sends the front panel state 10, then 11, then 0, and clears the numbers and the brightness; the
+panel's own picture for states 10 and 11 is not known (no dump of its microcontroller), and the
+model shows them dark. The owner's manual names only the STANDBY/ON indicator, lit in standby.
 Without a valid dump the file begins from the HAL's factory settings (menu language English,
 country US, parental password 9999) with the CRC the firmware checks and the settings version a
 used XAA v1.2 player stores, `$8C` at byte `$15` (with the HAL's `$88` the firmware replaces the

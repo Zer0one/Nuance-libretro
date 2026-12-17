@@ -78,7 +78,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   picture, no sound, front display dark); pressed again, the player starts as
   at power on. The core and the macOS app switch the player off before its
   content closes, so Setup changes are kept (about half a second; a NUON game
-  the player started does not answer POWER and closes in under a second).
+  the player started does not answer POWER and closes in under a second). The
+  core's Restart switches the player off and on too, storing its settings.
 - No implicit fallbacks: a selected mode is used as selected, and what it
   lacks gives a short notice. DVD Video Decoder FFmpeg takes every picture (the
   MPEG hardware model no longer decodes the ones FFmpeg could not: pictures
