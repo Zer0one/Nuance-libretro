@@ -550,7 +550,8 @@ half-pel, and bit 1 was never set on the test discs.
 
 The PE's audio MPE sets the audio interface's DMA control (`$43` register `$2C`) to `$23B1`: DMA
 on, half and wrap interrupts, 16 KB buffer, 32-bit samples. AC-3 decodes with MPE 0's data ROM
-tables (#123).
+tables (#123). In LLE and HLE the packets go to the board's audio DMA (`src/AriesAudioDma.h`), which
+fetches a frame per sample period of the machine clock and raises the half and wrap interrupts.
 
 ## Not done yet
 

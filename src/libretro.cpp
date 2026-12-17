@@ -1010,7 +1010,8 @@ static unsigned reportedHeight = FB_HEIGHT;
 static unsigned reportedAudioRate = 32000;
 static unsigned OutputAudioRate()
 {
-    if (!n501Flash.empty()) return AriesAudioRate();
+    // The board's audio DMA: always in LLE, while the player's PE runs in HLE
+    if (!n501Flash.empty() || PlayerDrivesAriesDevices()) return AriesAudioRate();
     if (samsungHleSelectedAtLoad) {
 #ifdef NUANCE_DVD_PLAYBACK
         if (DvdPresentation::IsPlaying()) return 32000;
@@ -2029,7 +2030,7 @@ void retro_run(void)
         // needs. Less than the nominal rate means the game did not refill its
         // buffer in time and there are gaps in the sound.
         {
-            log_printf("libretro: perf: audio %.0f frames/s delivered, %.0f needed for continuous sound\n", perfAudioFrames / secs, (double)nuonEnv.nuonAudioPlaybackRate);
+            log_printf("libretro: perf: audio %.0f frames/s delivered, %.0f needed for continuous sound\n", perfAudioFrames / secs, (double)reportedAudioRate);
             perfAudioFrames = 0;
         }
 #ifdef USE_A64_JIT
@@ -2347,7 +2348,7 @@ void retro_run(void)
 #else
     uint32 frames = nuonEnv.DrainAudioRing(audio_buffer, AUDIO_BUFFER_SIZE / 2);
 #endif
-    if (nuonEnv.executePlayerFlash)
+    if (PlayerDrivesAriesDevices())
         frames = DrainAriesAudio(audio_buffer, AUDIO_BUFFER_SIZE / 2);
     perfAudioFrames += frames;
     if (traceTiming) traceAudioFrames += frames;

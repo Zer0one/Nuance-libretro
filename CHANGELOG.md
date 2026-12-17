@@ -79,6 +79,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   now has LLE's firmware race on the switch to 625 lines with PAL selected;
   in HLE it switches later, and until then the picture runs ahead of the
   sound (ROADMAP, **NTSC raster kept with PAL selected**).
+- Samsung DVD-N501 HLE: the presentation engine's audio packets go to the
+  board's audio DMA (`AriesAudioDma`), as in LLE, in place of a model of
+  their own that pushed half buffers to the games' audio ring. Games on the
+  Nuance BIOS keep the BIOS's audio calls; a program the player starts gets
+  them back when the PE unloads.
 - Core options: **System (Restart)** replaces BIOS and Start Mode. **NUON
   (Nuance BIOS)**, the default, runs NUON games only; DVD-Video discs, Video
   CDs, audio CDs and NUON enhanced DVDs are refused with a short notice (for

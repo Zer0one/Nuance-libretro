@@ -31,6 +31,8 @@ void AdvanceAriesTimer0(uint64 cycle);
 void AdvancePlayerRaster(uint64 cycle);
 // The emulator's BIOS takes the video interrupt back when the player's PE goes (HLE)
 void StopPlayerRaster();
+// and the audio output from the board's audio DMA
+void StopPlayerAudio();
 
 // Supplied by the host: a notice shown to the user. Diagnostic lines go to
 // the engine log (EngineLog.h).

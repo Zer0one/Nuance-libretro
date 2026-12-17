@@ -444,6 +444,8 @@ void SamsungDriveMediaLoaded()
     playerDisk = {};
     playerDisk.image = discDrive.disc;
     playerDisk.cd = discDrive.cd;
+    // The audio clock, as at the board reset
+    playerAudio.sampleRate = discDrive.cd ? 44100 : AriesAudioDma::Rate;
 }
 
 void ClearSamsungMedia()
@@ -494,6 +496,13 @@ void WriteAriesRasterTiming(uint32 reg, uint32 data)
 void StopPlayerRaster()
 {
     playerRaster = {};
+}
+
+void StopPlayerAudio()
+{
+    AriesAudioDma idle;
+    idle.sampleRate = playerAudio.sampleRate;
+    playerAudio = idle;
 }
 
 

@@ -96,7 +96,7 @@ static BusRegister FindBusRegister(uint32 target, uint32 address, bool write, ui
       return {nullptr, 0}; // Releasing the framing counters starts the transmitter.
     return {&bus.serialAudio, AriesBusConfig::SerialAudioMask};
   }
-  if(target == COMM_ID_AUDIO && address == 0x2c && !write && nuonEnv.executePlayerFlash)
+  if(target == COMM_ID_AUDIO && address == 0x2c && !write && PlayerDrivesAriesDevices())
     return {&bus.audioDmaControl, 0};
   if(target == COMM_ID_AUDIO && write)
   {
@@ -383,10 +383,11 @@ void DoCommBusController(void)
   else
   {
     MPE &sender = nuonEnv.mpe[currentTransmitID];
-    // The player's firmware, LLE or HLE, drives the Aries display: the VDG's raster and the scanout.
-    // PE_CommDevice keeps the official models for a PE a program loads itself ([PresentationEngine]).
-    const bool playerDisplay = PlayerDrivesAriesDevices() && (target == COMM_ID_VDG || target == COMM_ID_MAIN_DMA);
-    if (!nuonEnv.executePlayerFlash && !playerDisplay && PE_CommDevice(currentTransmitID, target, sender.commxmit))
+    // The player's firmware, LLE or HLE, drives the Aries devices: the VDG's raster, the scanout and the
+    // audio DMA. PE_CommDevice keeps the official models for a PE a program loads itself ([PresentationEngine]).
+    const bool playerDevices = PlayerDrivesAriesDevices();
+    const bool playerDisplay = playerDevices && (target == COMM_ID_VDG || target == COMM_ID_MAIN_DMA);
+    if (!nuonEnv.executePlayerFlash && !playerDisplay && !(playerDevices && target == COMM_ID_AUDIO) && PE_CommDevice(currentTransmitID, target, sender.commxmit))
     {
       sender.commctl &= ~COMM_XMIT_BUFFER_FULL_BIT;
       sender.TriggerInterrupt(INT_COMMXMIT);
@@ -404,7 +405,7 @@ void DoCommBusController(void)
     const uint32 address = spb ? sender.comminfo & 0x7fu : command & 0xffffu;
     uint32 data = cdiConfig ? command : sender.commxmit[spb ? 3 : 1];
     BusRegister reg = FindBusRegister(target, address, write, data);
-    if(target == COMM_ID_AUDIO && nuonEnv.executePlayerFlash && write && address == 8)
+    if(target == COMM_ID_AUDIO && playerDevices && write && address == 8)
     {
       auto &bus = nuonEnv.busConfig;
       const bool held = (bus.serialAudio & AriesBusConfig::FramingReset) == AriesBusConfig::FramingReset;
@@ -518,7 +519,7 @@ void DoCommBusController(void)
       else if(samsungSpb.completed || samsungSpb.eeprom.present) reg = {&samsungSpb.command[0], 0};
     }
     bool audioWrite = false;
-    if(nuonEnv.executePlayerFlash && target == COMM_ID_AUDIO)
+    if(playerDevices && target == COMM_ID_AUDIO)
     {
       if(write && (address == 0x28 || address == 0x2c || (address == 0 && ((nuonEnv.busConfig.audioDmaControl & 1) ||
              (nuonEnv.busConfig.iecControl == AriesBusConfig::IecEnable && AriesBusConfig::N501AudioClockSupported(data)))) ||
@@ -544,14 +545,14 @@ void DoCommBusController(void)
     {
       // With the IEC958 transmitter disabled no digital samples are emitted.
       // Audio DMA mode changes outside the existing IRQ support need a device.
-      const bool idleIec = !nuonEnv.executePlayerFlash && address == 8 && !(data & 0xc0000000u);
+      const bool idleIec = !playerDevices && address == 8 && !(data & 0xc0000000u);
       // During idle initialization the guest clears the direct sample words.
       // Writing zero leaves each holding register at zero and produces no
       // audible sample. The DMA and empty-buffer IRQ paths remain separate.
       const bool sampleWord = AriesAudioDma::IsSampleRegister(address);
-      const bool silentSample = nuonEnv.executePlayerFlash && sampleWord && !data &&
+      const bool silentSample = playerDevices && sampleWord && !data &&
                                 !(nuonEnv.busConfig.iecControl & (AriesBusConfig::IecEnable | AriesBusConfig::IecBlockReset));
-      const bool channelMode = !nuonEnv.executePlayerFlash && address == 0x2c &&
+      const bool channelMode = !playerDevices && address == 0x2c &&
           !((data ^ nuonEnv.nuonAudioChannelMode) & ~(ENABLE_WRAP_INT | ENABLE_HALF_INT));
       // ain1Data (write only): dataDelay=63 disables capture; ainEna=0
       // leaves the bit/word clocks as inputs. Complete the transmit without

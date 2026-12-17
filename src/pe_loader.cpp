@@ -1590,8 +1590,10 @@ void PE_Unload()
 
   bAudio = false;
   nuonEnv.bPEVideoInterrupt = false;
-  //the emulator's BIOS takes the video interrupt back from the raster compare the player's PE set up
+  //the emulator's BIOS takes the video interrupt and the audio output back from the raster compare and
+  //the audio DMA the player's PE set up
   StopPlayerRaster();
+  StopPlayerAudio();
   VidEndPresentation();
   const bool bRestartAudio = (nuonEnv.nuonAudioPlaybackRate != savedAudio.rate) || (nuonEnv.nuonAudioBufferSize != savedAudio.bufferSize);
   nuonEnv.nuonAudioPlaybackRate = savedAudio.rate;
@@ -1632,6 +1634,7 @@ void PE_Reset()
   nuonEnv.bPEPump = false;
   nuonEnv.bPEVideoInterrupt = false;
   StopPlayerRaster();
+  StopPlayerAudio();
   StopReading();
   disc.reset();
   bAudio = false;

@@ -403,7 +403,7 @@ int main(int argc, char* argv[])
 #ifdef NUANCE_MAC_STANDALONE
       if (RunMachineField({}) == MachineFieldEnd::SystemReset)
         ResetPlayerBoard(true);
-      if (nuonEnv.executePlayerFlash)
+      if (PlayerDrivesAriesDevices())
         PlayPlayerAudio();
       if (nuonEnv.trigger_render_video && PlayerFirmwareRunning())
         PollPlayerRemote();

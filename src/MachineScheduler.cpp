@@ -408,7 +408,8 @@ template <bool player> static MachineFieldEnd RunField(const MachineFieldOptions
                     }
                 }
             } else last_time3 = new_time;
-            if (!nuonEnv.executePlayerFlash) nuonEnv.PumpSampleAudio(new_time);
+            // Games' sample interrupt audio, when their BIOS calls set it up
+            nuonEnv.PumpSampleAudio(new_time);
         }
 
         nuonEnv.TriggerScheduledInterrupts();
