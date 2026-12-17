@@ -676,7 +676,8 @@ void DMAOtherBus(MPE &requester, uint32 flags, uint32 base, uint32 internal)
 
 void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32 intaddr)
 {
-  if((baseaddr >> 24) == 0x90 && nuonEnv.executePlayerFlash)
+  extern bool PlayerFirmwareRunning();
+  if((baseaddr >> 24) == 0x90 && PlayerFirmwareRunning()) // the N501 board's CS0 window
   {
     SamsungCs0Dma(mpe, flags, baseaddr, intaddr);
     return;

@@ -320,9 +320,9 @@ void DoCommBusController(void)
   }
 
   // Logical targets 00-3F are MPEs (OEM Rev. 26, pp. 161-163).
-  // If the player addresses an unassigned ID there is no receiver. Use
-  // the same transmit failure/retry path as a disabled receive buffer.
-  if(target < 4 || (nuonEnv.executePlayerFlash && target < 0x40))
+  // A packet to an unassigned ID has no receiver, for the player's firmware and for games (Ballistic
+  // sends one on its title): the same transmit failure/retry path as a disabled receive buffer.
+  if(target < 0x40)
   {
     // The bus is still moving a packet into the target's receive buffer.
     if(target < 4 && CommRecvReadyCycle(target, MachineCycle()) != MachineCycle())
@@ -386,8 +386,7 @@ void DoCommBusController(void)
     // The player's firmware, LLE or HLE, drives the Aries devices: the VDG's raster, the scanout and the
     // audio DMA. PE_CommDevice keeps the official models for a PE a program loads itself ([PresentationEngine]).
     const bool playerDevices = PlayerDrivesAriesDevices();
-    const bool playerDisplay = playerDevices && (target == COMM_ID_VDG || target == COMM_ID_MAIN_DMA);
-    if (!nuonEnv.executePlayerFlash && !playerDisplay && !(playerDevices && target == COMM_ID_AUDIO) && PE_CommDevice(currentTransmitID, target, sender.commxmit))
+    if (!playerDevices && PE_CommDevice(currentTransmitID, target, sender.commxmit))
     {
       sender.commctl &= ~COMM_XMIT_BUFFER_FULL_BIT;
       sender.TriggerInterrupt(INT_COMMXMIT);
@@ -477,13 +476,13 @@ void DoCommBusController(void)
     }
     const bool dmaReply = dmaConfigPacket && readDmaControl;
     const bool mainDmaAccepted = target == COMM_ID_MAIN_DMA && (dmaConfigPacket
-        || (playerDisplay && ApplyDisplayDmaPacket(sender.commxmit))
+        || (playerDevices && ApplyDisplayDmaPacket(sender.commxmit))
         );
     (void)mainDmaAccepted; // Unsupported-device reporting is provided by the frontend.
     extern bool WriteAriesTimer0(uint32 reload);
     bool timerWrite = false;
     uint32 timerValue = data;
-    if(nuonEnv.executePlayerFlash && target == COMM_ID_MISC_IO && address <= 1)
+    if(playerDevices && target == COMM_ID_MISC_IO && address <= 1)
     {
       reg = {nullptr, 0};
       if(AccessAriesTimer0(address, write, timerValue))
@@ -496,17 +495,17 @@ void DoCommBusController(void)
       timerWrite = WriteAriesTimer0(data);
     // vinCtrl uses the high byte of payload word zero to select the register.
     const bool videoInputOff = target == 0x42 && command == 0;
-    const bool spbCommand = nuonEnv.executePlayerFlash && spb && address == 0;
-    if(nuonEnv.executePlayerFlash && target == COMM_ID_MISC_IO && write &&
+    const bool spbCommand = playerDevices && spb && address == 0;
+    if(playerDevices && target == COMM_ID_MISC_IO && write &&
        (address == 0x210 || address == 0x211))
     {
       nuonEnv.busConfig.controller2Command = address == 0x210;
       reg = {&nuonEnv.busConfig.controller2Tx, 0xffffffffu};
     }
-    const bool controllerStart = nuonEnv.executePlayerFlash && target == COMM_ID_MISC_IO &&
+    const bool controllerStart = playerDevices && target == COMM_ID_MISC_IO &&
                                  write && address == 0x200 && StartAriesControllers(data);
     uint32 controllerStatus = 0;
-    if(nuonEnv.executePlayerFlash && target == COMM_ID_MISC_IO && !write &&
+    if(playerDevices && target == COMM_ID_MISC_IO && !write &&
        (address == 0x202 || address == 0x212))
     {
       controllerStatus = nuonEnv.busConfig.controllerClock | AriesControllerStatus();
@@ -540,7 +539,7 @@ void DoCommBusController(void)
                                   AriesBusConfig::SupportedCssReset(nuonEnv.busConfig.cdiCssControl) &&
                                   ((command == 0x80000001u && !(data & 0x00ffffffu)) ||
                                    (command == 0x80000002u && !(data & 0x0000ffffu)));
-    const bool hostPacket = nuonEnv.executePlayerFlash && target == COMM_ID_EXTERNAL_HOST;
+    const bool hostPacket = playerDevices && target == COMM_ID_EXTERNAL_HOST;
     if(onMissingCommDevice && !hostPacket && !clearCdiKeyInput && !controllerStart && !spbWrite && !audioWrite && !timerWrite && !videoInputOff && !mainDmaAccepted && !reg.value && target != COMM_ID_VDG && target != COMM_ID_BDU)
     {
       // With the IEC958 transmitter disabled no digital samples are emitted.
@@ -645,20 +644,13 @@ void DoCommBusController(void)
         ++nuonEnv.busConfig.cdiReadGeneration;
       if(getIntermediateMaster) nuonEnv.busConfig.pendingCdiReceiver = cdiReceiver;
     }
-    else if (nuonEnv.executePlayerFlash && target == COMM_ID_EXTERNAL_HOST)
+    else if (hostPacket)
     {
       auto &host = nuonEnv.busConfig.hostReceive;
       std::copy_n(sender.commxmit, 4, host.data);
       host.source = currentTransmitID;
       host.full = true;
       host.interruptPending = true;
-    }
-    else if (target < 64) // target is a MPE? (on future HW)
-    {
-        // Ballistic triggers this case on the title screen
-#ifdef LOG_COMM
-        fprintf(commLogFile,"Comm invalid MPE target: MPE%ld->MPE%ld\n",currentTransmitID,target);
-#endif
     }
     else if(target == COMM_ID_AUDIO
             && !audioWrite
@@ -689,7 +681,7 @@ void DoCommBusController(void)
     }
     else if(target == COMM_ID_VDG)
     {
-      if(playerDisplay) ApplyVideoControlPacket(sender.commxmit);
+      if(playerDevices) ApplyVideoControlPacket(sender.commxmit);
       //vdg target
       uint32 cmdValue = nuonEnv.mpe[currentTransmitID].commxmit[0];
       switch(cmdValue >> 31)

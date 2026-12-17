@@ -84,6 +84,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   their own that pushed half buffers to the games' audio ring. Games on the
   Nuance BIOS keep the BIOS's audio calls; a program the player starts gets
   them back when the PE unloads.
+- Samsung DVD-N501: one model for the rest of the board's devices in LLE and
+  HLE. System timer 0, the controller bus, the SPB and the external host
+  answer the player's firmware in both, in place of the HLE presentation
+  engine's own timer model; the CDI and the CS0 window are on whenever the
+  player's firmware runs, with or without a disc. A packet to an unassigned
+  MPE target fails or waits for a retry, for games too (it was dropped on the
+  Nuance BIOS; Ballistic sends one on its title).
 - Core options: **System (Restart)** replaces BIOS and Start Mode. **NUON
   (Nuance BIOS)**, the default, runs NUON games only; DVD-Video discs, Video
   CDs, audio CDs and NUON enhanced DVDs are refused with a short notice (for

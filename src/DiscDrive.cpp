@@ -2,6 +2,7 @@
 // of the Samsung DVD-N501.
 
 #include "DiscDrive.h"
+#include "AriesBoard.h"
 #include "EngineLog.h"
 #include "MachineScheduler.h"
 #include "NuonEnvironment.h"
@@ -23,7 +24,8 @@ bool DiscDriveHasModeledLeadIn()
 
 bool DiscDriveCdiModelled()
 {
-    return nuonEnv.executePlayerFlash || discDrive.halModel;
+    // The CDI is the board's: on whenever the player's firmware runs, LLE or HLE, with or without a disc
+    return PlayerFirmwareRunning();
 }
 
 // The effects of the CDI writes as comm.cpp applies them to the guest's packets.

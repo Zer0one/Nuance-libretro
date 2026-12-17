@@ -498,6 +498,11 @@ void StopPlayerRaster()
     playerRaster = {};
 }
 
+void StopPlayerTimer()
+{
+    hardwareTimer0 = {};
+}
+
 void StopPlayerAudio()
 {
     AriesAudioDma idle;
@@ -537,6 +542,8 @@ bool AccessAriesTimer0(uint32 reg, bool write, uint32 &value)
     if (write) {
         hardwareTimer0.Write(reg, value);
         if (!reg) nuonEnv.busConfig.timerPrescale = value;
+        // One timer: the emulator's BIOS's model of it (HLE) stops while the bus programs the chip's
+        if (nuonEnv.timer_rate[0] > 0) nuonEnv.timer_rate[0] = 0;
     } else {
         value = hardwareTimer0.Read(reg, cycle);
     }
