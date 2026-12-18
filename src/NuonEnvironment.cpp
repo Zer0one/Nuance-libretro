@@ -1599,7 +1599,7 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
         {
           tokenType = ReadConfigLine(configFile,line);
           ReplaceNewline(line, 0, 1024);
-          discAccessEmulatedDrive = _stricmp(line,"Direct") != 0;
+          discAccessEmulatedDrive = !_stricmp(line,"EmulatedDrive");
         }
         else if(_strnicmp(&line[1],"MPE3PacketHack]",sizeof("MPE3PacketHack]")) == 0)
         {

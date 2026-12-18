@@ -53,7 +53,7 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Riddick film goes from 56% to 70% of real time in Fast and from 59% to 72% in
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 - **Nuance BIOS: Disc Access Mode** (System; `[DiscAccessMode]` in the macOS
-  app): **Emulated Drive**, the default, or **Direct (Nuance)**, as before.
+  app): **Direct (Nuance)**, the default, as before, or **Emulated Drive**.
   With Emulated Drive the Nuance BIOS's `MediaRead` reads a file by sector from
   the disc with the shared disc drive's waits and one request at a time, as the
   original BIOS queues them; blocks of a request without a callback arrive in

@@ -56,10 +56,9 @@ Deliberate differences from the official behaviour, in this fork's frontends
   1000 turns of the calling MPE; here it delivers one every 79861 cycles of
   54 MHz (1.48 ms of emulated time, DVD 1x), and the **Disc Drive Speed** option
   (`[DiscDriveSpeed]`) sets the pace of every disc reader (`src/DiscSpeed.h`).
-- **Disc access.** The official `MediaRead` path stays selectable as **Direct
-  (Nuance)** in **Nuance BIOS: Disc Access Mode**. The default, **Emulated
-  Drive**, is a second path in `src/media.cpp` that reads by sector with the
-  shared disc drive's timing.
+- **Disc access.** The official `MediaRead` stays the default, **Direct
+  (Nuance)**; **Nuance BIOS: Disc Access Mode** Emulated Drive adds a second path
+  in `src/media.cpp` that reads by sector with the shared disc drive's timing.
 
 ## libretro: libretro mirror
 

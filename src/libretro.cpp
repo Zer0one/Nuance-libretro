@@ -701,7 +701,7 @@ static void CaptureConfigFrameRate()
 static void ApplyDiscOptions()
 {
     discSpeed = DiscSpeedFromName(CoreOption("nuance_disc_drive_speed", "native"));
-    discAccessEmulatedDrive = !strcmp(CoreOption("nuance_disc_access_mode", "emulated_drive"), "emulated_drive");
+    discAccessEmulatedDrive = !strcmp(CoreOption("nuance_disc_access_mode", "direct"), "emulated_drive");
 }
 
 static void ApplyVideoOptions()
@@ -839,9 +839,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
           nullptr, "system",
           {{ "native", "Native" }, { "2x", "2x" }, { "4x", "4x" }, { "8x", "8x" }, { "immediate", "Immediate" }}, "native" },
         { "nuance_disc_access_mode", DISC_ACCESS_MODE, nullptr,
-          "How the Nuance BIOS reads a game's files. Emulated Drive reads their sectors through the emulated disc drive, one request after another, with its waits. Direct takes them from the file or the disc image, each request on its own. Disc Drive Speed applies to both. Not used by Samsung DVD-N501 (Full Player Experience).",
+          "How the Nuance BIOS reads a game's files. Direct takes them from the file or the disc image, each request on its own. Emulated Drive reads their sectors through the emulated disc drive, one request after another, with its waits. Disc Drive Speed applies to both. Not used by Samsung DVD-N501 (Full Player Experience).",
           nullptr, "system",
-          {{ "emulated_drive", "Emulated Drive" }, { "direct", "Direct (Nuance)" }}, "emulated_drive" },
+          {{ "direct", "Direct (Nuance)" }, { "emulated_drive", "Emulated Drive" }}, "direct" },
         { "nuance_t3k_high_scores", "Tempest 3000: High Score Save Hack", nullptr,
           "Keeps Tempest 3000 (USA, Europe) high scores between sessions. Takes effect when content is loaded.",
           nullptr, "system",
@@ -917,7 +917,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
 #endif
         { "nuance_disc_drive_speed", "Disc Drive Speed; native|2x|4x|8x|immediate" },
-        { "nuance_disc_access_mode", DISC_ACCESS_MODE "; emulated_drive|direct" },
+        { "nuance_disc_access_mode", DISC_ACCESS_MODE "; direct|emulated_drive" },
         { "nuance_renderer", "Renderer (Reload Content); auto|opengl|software" },
         { "nuance_scanlines", "CRT Filter; config file|enabled|disabled" },
         { "nuance_controller", "Controller Profile Type; d-pad only|analog stick|NUON analog stick (not for Tempest 3000)" },

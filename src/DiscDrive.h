@@ -153,9 +153,9 @@ struct DiscDrive
 };
 
 // Nuance BIOS: Disc Access Mode, the core option ([DiscAccessMode] in nuance.cfg for the app): how the
-// Nuance BIOS's MediaRead gets a file's blocks. Emulated Drive, the default: by sector from the disc,
-// one request after another, with this drive's waits. Direct (Nuance): from the host's file or the
-// disc image, each request on its own. No effect with the Samsung DVD-N501's own BIOS (LLE).
+// Nuance BIOS's MediaRead gets a file's blocks. Direct (Nuance), the default: from the host's file or
+// the disc image, each request on its own. Emulated Drive: by sector from the disc, one request after
+// another, with this drive's waits. No effect with the Samsung DVD-N501's own BIOS (LLE).
 extern std::atomic<bool> discAccessEmulatedDrive;
 
 // The drive, and its delivery to the CDI, which the machine scheduler advances.
