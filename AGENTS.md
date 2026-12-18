@@ -53,9 +53,12 @@ git for-each-ref --no-merged=upstream/master --format='%(refname:short)' refs/re
   hacks are explicit exceptions: labelled, optional, off by default. A hack that
   a game needs to be playable, when the shared model cannot be fixed, is on by
   default for that game only (Auto), with the cause recorded in ROADMAP.md.
-- Nuance BIOS is the default. Start Mode (Fast/Full) is visible only with the
-  Samsung BIOS and defaults to Fast. Retiring Fast requires evidence that Full
-  covers its use cases.
+- The BIOS option has three values: Nuance BIOS (Game Only), the default;
+  Nuance BIOS + Samsung Player (HLE); Samsung DVD-N501 (Full Player
+  Experience) (LLE, the original firmware from reset). None falls back to
+  another: what a value lacks is refused with a notice. Retiring Nuance
+  BIOS + Samsung Player requires evidence that Samsung DVD-N501 (Full
+  Player Experience) covers its use cases.
 - Prefer shared machine behavior and one save-state contract. The interpreter is
   the reference for JIT correctness.
 
@@ -126,7 +129,7 @@ Samsung firmware: `system/nuance/dvd-n501_xaa_ver1.2.nic11`.
 - A shared machine change gets a control run: Space Invaders XL with Nuance BIOS.
   A save-state change gets a real save/load round trip.
 - Say what was verified: built, started, in RetroArch, in game. Name disc, BIOS,
-  Start Mode, CPU engine and renderer.
+  CPU engine and renderer.
 
 ## File ownership
 
