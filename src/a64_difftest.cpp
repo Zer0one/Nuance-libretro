@@ -11,8 +11,12 @@
 // Covered: ALU, MUL and RCU instructions, memory instructions on main-bus RAM
 // (loads, stores, pixel and bilinear addressing, push and pop), branches with
 // their delay slots, and loads and stores of the control registers that are
-// plain state. Not covered: the other control registers, which have side
-// effects on the rest of the machine.
+// plain state. A second test (TestPackets) does the same for the code of one
+// packet on its own (SuperBlock::CompilePacket): packets that blocks leave
+// out, with most control registers, and packets in the delay slots of a
+// branch taken before them. A third (TestTurns) runs whole turns of blocks and
+// such packets mixed. Not covered: the control registers that start DMA, call
+// the BIOS, reset the MPE or belong to the MPEG hardware.
 //
 // Runs that cannot be compiled natively are counted, with the reason, so the
 // output also says what the backend lacks.
@@ -23,12 +27,14 @@
 #ifdef USE_A64_JIT
 
 #include "basetypes.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <map>
 #include <vector>
+#include "EmitMEM.h"
 #include "ExecuteMEM.h"
 #include "Handlers.h"
 #include "InstructionCache.h"
@@ -491,13 +497,61 @@ const char * const kRegNames[48] = {
   "r16","r17","r18","r19","r20","r21","r22","r23","r24","r25","r26","r27","r28","r29","r30","r31",
   "cc","rc0","rc1","rx","ry","ru","rv","rz","rzi1","rzi2","xyctl","uvctl","xyrange","uvrange","acshift","svshift" };
 
+// For TestPackets: whether the packet's accesses to control registers, if any, are to ones whose
+// whole effect is in the state it compares. Unlike IsSafeControlRegisterAccess, most of them are.
+bool IsTestableControlRegisterAccess(const InstructionCacheEntry &entry)
+{
+  bool bFound = false;
+  for(uint32 i = 0; i < entry.nuanceCount; i++)
+  {
+    const size_t * const fields = &entry.nuances[FIXED_FIELD(i,0)];
+    bool bLoad = false;
+    switch(entry.handlers[i])
+    {
+      case Handler_LoadScalarControlRegisterAbsolute:
+      case Handler_LoadVectorControlRegisterAbsolute:
+        bLoad = true;
+        break;
+      case Handler_StoreScalarControlRegisterAbsolute:
+      case Handler_StoreScalarControlRegisterImmediate:
+      case Handler_StoreVectorControlRegisterAbsolute:
+        break;
+      default:
+        continue;
+    }
+    bFound = true;
+    const uint32 offset = (uint32)fields[bLoad ? FIELD_MEM_FROM : FIELD_MEM_TO] - MPE_CTRL_BASE;
+    const uint32 reg = offset >> 4;
+    if(reg == 0x00 || reg == 0x51 || reg == 0x61 || reg == 0xFF) // mpectl odmacptr mdmacptr configa
+    {
+      if(!bLoad)
+        return false;
+    }
+    else if(!((reg >= 0x01 && reg <= 0x13) || (reg >= 0x1E && reg <= 0x50) || reg == 0x60 || (reg >= 0x7E && reg <= 0x81) || (reg >= 0x110 && reg <= 0x113)))
+      return false;
+  }
+  return bFound || !(entry.packetInfo & PACKETINFO_MEMORY_IO);
+}
+
 // Tries to place one acceptable packet at 'cursor'. Returns its length, or 0.
-uint32 PlacePacket(Rng &rng, MPE &mpe, uint8 * const mem, const uint32 cursor, const bool bAllowBranch, uint32 &packetInfo)
+// For TestPackets: bPacketTest, and a 32-bit instruction that is to be in it.
+uint32 PlacePacket(Rng &rng, MPE &mpe, uint8 * const mem, const uint32 cursor, const bool bAllowBranch, uint32 &packetInfo, const bool bPacketTest = false, const uint8 * const wanted = nullptr)
 {
   for(int attempt = 0; attempt < 2000; attempt++)
   {
-    uint32 numInstructions = 0;
-    const uint32 length = RandomPacketBytes(rng, mem + (cursor - kCodeBase), numInstructions);
+    uint32 numInstructions = 0, length = 0;
+    uint8 * const packet = mem + (cursor - kCodeBase);
+    if(wanted)
+    {
+      memcpy(packet, wanted, 4);
+      length = 4;
+      packet[2] |= 0x10; // the whole packet, or the first of several
+      if(rng.Below(4))
+        packet[2] &= ~0x10;
+    }
+    if(!wanted || !(packet[2] & 0x10))
+      length += RandomPacketBytes(rng, packet + length, numInstructions);
+    numInstructions += (wanted != nullptr);
     InstructionCacheEntry entry;
     // Absolute addresses are resolved to host pointers while decoding, so the
     // trace sees them here: a packet naming memory outside the test's is out.
@@ -512,8 +566,8 @@ uint32 PlacePacket(Rng &rng, MPE &mpe, uint8 * const mem, const uint32 cursor, c
     // is not a packet the hardware accepts, and the decoder keeps the flags of
     // both but the operation of only one. Such packets decode to fewer
     // operations than they have instructions, as do ones with a no-op in them.
-    bool bAccept = !(entry.packetInfo & kRejectMask) && entry.pcroute == cursor + length && entry.nuanceCount == numInstructions
-      && IsSafeControlRegisterAccess(entry);
+    bool bAccept = !(entry.packetInfo & (bPacketTest ? (kRejectMask & ~PACKETINFO_NEVERCOMPILE) : kRejectMask)) && entry.pcroute == cursor + length
+      && entry.nuanceCount == numInstructions && (bPacketTest ? IsTestableControlRegisterAccess(entry) : IsSafeControlRegisterAccess(entry));
     // And no two instructions writing the same register or flag: which of the
     // two results survives is not defined.
     for(uint32 i = 0; i < entry.nuanceCount && bAccept; i++)
@@ -577,6 +631,552 @@ uint32 PlacePacket(Rng &rng, MPE &mpe, uint8 * const mem, const uint32 cursor, c
     }
   }
   return 0;
+}
+
+const char * const kControlNames[] = { "mpectl","excepsrc","excepclr","excephalten","pcfetch","pcroute","pcexec","intvec1","intvec2","intsrc","intclr",
+  "intctl","inten1","inten1set","inten1clr","inten2sel","xybase","uvbase","linpixctl","clutbase","sp","dabreak","odmactl","odmacptr","mdmactl","mdmacptr",
+  "comminfo","commctl","commxmit0","commxmit1","commxmit2","commxmit3","commrecv0","commrecv1","commrecv2","commrecv3","configa","configb","dcachectl",
+  "icachectl","vdmactla","vdmactlb","vdmaptra","vdmaptrb" };
+constexpr uint32 kNumControl = sizeof(kControlNames) / sizeof(kControlNames[0]);
+
+// The whole MPE, control registers and pending branch included, and what it asks of the scheduler
+struct FullState
+{
+  MachineState machine;
+  uint32 control[kNumControl];
+  uint32 ecuSkipCounter, pcfetchnext, commRequests, cycles;
+  bool pcfetchWritten;
+};
+
+void ApplyFullState(MPE &mpe, const FullState &s)
+{
+  ApplyState(mpe, s.machine);
+  memcpy(&mpe.mpectl, s.control, sizeof(s.control));
+  mpe.ecuSkipCounter = s.ecuSkipCounter;
+  mpe.pcfetchnext = s.pcfetchnext;
+  mpe.pcfetchWritten = s.pcfetchWritten;
+  nuonEnv.pendingCommRequests = 0;
+}
+
+void CaptureFullState(const MPE &mpe, FullState &s)
+{
+  CaptureState(mpe, s.machine);
+  memcpy(s.control, &mpe.mpectl, sizeof(s.control));
+  s.ecuSkipCounter = mpe.ecuSkipCounter;
+  s.pcfetchnext = mpe.pcfetchnext;
+  s.pcfetchWritten = mpe.pcfetchWritten;
+  s.commRequests = nuonEnv.pendingCommRequests;
+  s.cycles = (uint32)mpe.cycleCounter;
+}
+
+// A random state, left in the MPE. 'control': the registers that are not made random (configa and the like).
+void RandomFullState(Rng &rng, MPE &mpe, const uint32 * const control)
+{
+  FullState s;
+  RandomState(rng, s.machine);
+  memcpy(s.control, control, sizeof(s.control));
+  s.ecuSkipCounter = s.pcfetchnext = 0;
+  s.pcfetchWritten = false;
+  ApplyFullState(mpe, s); // the fields by name
+  mpe.mpectl |= MPECTRL_MPEGO;
+  mpe.excepsrc = rng.Next() & rng.Next() & 0x1FFFU;
+  mpe.excephalten = rng.Below(6) ? 0 : (rng.Next() & 0x1FFFU & ~mpe.excepsrc);
+  mpe.intvec1 = rng.Value() & ~1U;
+  mpe.intvec2 = rng.Value() & ~1U;
+  mpe.intsrc = rng.Next() & rng.Next();
+  mpe.intctl = rng.Next() & 0xAAU;
+  mpe.inten1 = rng.Next() & ~((1U << 2) | (3U << 10) | (3U << 14));
+  mpe.inten2sel = rng.Below(32);
+  mpe.xybase = s.machine.xybase;
+  mpe.uvbase = s.machine.uvbase;
+  mpe.clutbase = s.machine.clutbase;
+  mpe.linpixctl = s.machine.linpixctl & ((1U << 28) | (0xFU << 20));
+  mpe.sp = s.machine.sp;
+  mpe.pcexec = kCodeBase;
+  mpe.pcfetch = rng.Value() & ~1U;
+  mpe.dabreak = rng.Next();
+  mpe.odmactl = rng.Next() & 0x60U;
+  mpe.mdmactl = rng.Next();
+  mpe.comminfo = rng.Next();
+  mpe.commctl = rng.Next();
+  for(int i = 0; i < 4; i++)
+  {
+    mpe.commxmit[i] = rng.Value();
+    mpe.commrecv[i] = rng.Value();
+  }
+  mpe.dcachectl = rng.Next();
+  mpe.icachectl = rng.Next();
+}
+
+// What differs between two states, and between the memory the interpreter left and what is there now
+std::string FullDifference(const FullState &initial, const FullState &native, const FullState &interpreted)
+{
+  std::string diff;
+  char buf[160];
+  const auto compare = [&](const char * const what, const uint32 was, const uint32 n, const uint32 i, const uint32 mask = 0xFFFFFFFFU)
+  {
+    if((n ^ i) & mask)
+    {
+      snprintf(buf, sizeof(buf), " %s native %08X interp %08X (was %08X);", what, n, i, was);
+      diff += buf;
+    }
+  };
+  for(int i = 0; i < 48; i++)
+    compare(kRegNames[i], initial.machine.regs[i], native.machine.regs[i], interpreted.machine.regs[i], (i == 32) ? 0x7FFU : 0xFFFFFFFFU);
+  for(uint32 i = 0; i < kNumControl; i++)
+    compare(kControlNames[i], initial.control[i], native.control[i], interpreted.control[i]);
+  compare("ecuSkipCounter", initial.ecuSkipCounter, native.ecuSkipCounter, interpreted.ecuSkipCounter);
+  if(interpreted.ecuSkipCounter) // without a branch pending nothing reads it
+    compare("pcfetchnext", initial.pcfetchnext, native.pcfetchnext, interpreted.pcfetchnext);
+  compare("pcfetchWritten", initial.pcfetchWritten, native.pcfetchWritten, interpreted.pcfetchWritten);
+  compare("comm requests", 0, native.commRequests, interpreted.commRequests);
+  for(const TraceEntry &traced : g_trace)
+    if(memcmp(traced.start, traced.afterInterpreter, kTraceBytes))
+    {
+      uint32 first = 0;
+      while(traced.start[first] == traced.afterInterpreter[first]) first++;
+      snprintf(buf, sizeof(buf), " memory %+d bytes from a traced address: native %02X interp %02X (was %02X);", (int)first - (int)kTraceBefore,
+        traced.start[first], traced.afterInterpreter[first], traced.before[first]);
+      diff += buf;
+      break;
+    }
+  return diff;
+}
+
+// Whether the packet, in the MPE's present state, does something that the instruction set leaves undefined
+bool IsUndefinedNow(MPE &mpe, const InstructionCacheEntry &entry)
+{
+  for(uint32 i = 0; i < entry.nuanceCount; i++)
+  {
+    const Nuance &nuance = (Nuance &)(entry.nuances[FIXED_FIELD(i,0)]);
+    const uint32 handler = entry.handlers[i];
+    if(IsUndefinedBilinearAccess(mpe, entry, i))
+      return true;
+    if((handler == Handler_MULScalarShiftScalar || handler == Handler_MULImmediateShiftScalar) && (mpe.reg_union[nuance.fields[FIELD_MUL_INFO]] & 0x7FU) == 0x40U)
+      return true;
+    if((handler == Handler_MULScalarShiftAcshift || handler == Handler_MULImmediateShiftAcshift) && (mpe.acshift & 0x7FU) == 0x40U)
+      return true;
+    if(handler == Handler_StoreScalarControlRegisterAbsolute && ((((uint32)nuance.fields[FIELD_MEM_TO]) & 0x1FF0) >> 4) == 0x04 &&
+       (mpe.reg_union[nuance.fields[FIELD_MEM_FROM]] & (CC_COPROCESSOR0 | CC_COPROCESSOR1)))
+      return true; // see the first test: constant propagation
+  }
+  return false;
+}
+
+// The vector forms of control-register access, which programs use for the communication bus, are rare among random
+// words: find some, as many of commxmit and commrecv ([1]) as of all others ([0])
+struct Word { uint8 bytes[4]; };
+void FindVectorWords(Rng &rng, MPE &mpe, uint8 * const mem, std::vector<Word> (&vectors)[2])
+{
+  nuonEnv.compilerOptions.bArm64NativeCode = true;
+  for(unsigned n = 0; n < 4000000 && (vectors[0].size() < 64 || vectors[1].size() < 64); n++)
+  {
+    const uint32 random = rng.Next();
+    const Word word = { { (uint8)(0x90 | (random & 0x0F)), (uint8)(random >> 8), (uint8)((random >> 16) | 0x10), (uint8)(random >> 24) } };
+    memcpy(mem, word.bytes, 4);
+    InstructionCacheEntry entry;
+    if(!DecodeAt(mpe, mem, kCodeBase, entry, DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST) || entry.nuanceCount != 1 || !IsTestableControlRegisterAccess(entry))
+      continue;
+    const bool bLoad = entry.handlers[0] == Handler_LoadVectorControlRegisterAbsolute;
+    if(!bLoad && entry.handlers[0] != Handler_StoreVectorControlRegisterAbsolute)
+      continue;
+    const uint32 offset = (uint32)entry.nuances[FIXED_FIELD(0,bLoad ? FIELD_MEM_FROM : FIELD_MEM_TO)] - MPE_CTRL_BASE;
+    std::vector<Word> &found = vectors[offset == 0x800 || offset == 0x810];
+    if(found.size() < 64)
+      found.push_back(word);
+  }
+}
+
+// A cache entry as after a decode by FetchDecodeExecute, interpreted often enough for code of its own
+InstructionCacheEntry &PutInCache(MPE &mpe, const uint32 address)
+{
+  bool bValid;
+  InstructionCacheEntry &cached = *mpe.instructionCache->FindInstructionCacheEntry(address, bValid);
+  cached.pcexec = address;
+  mpe.DecodeMappedPacket(cached, DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
+  cached.frequencyCount = 1;
+  cached.a64Packet = nullptr;
+  cached.a64PacketRuns = COMPILE_THRESHOLD;
+  mpe.instructionCache->SetEntryValid(address);
+  return cached;
+}
+
+// One packet from a random state of the whole MPE: interpreted, run by its own code from FetchDecodeExecute, and
+// again from RunCompiledTurn.
+void TestPackets(MPE &mpe, uint8 * const mem, const unsigned trials, const unsigned seed)
+{
+  uint32 savedControl[kNumControl];
+  memcpy(savedControl, &mpe.mpectl, sizeof(savedControl));
+  Rng rng = { 0x3C6EF372FE94F82BULL ^ ((uint64)seed << 3) ^ 1 };
+  enum { Control, Vector, Branch, Other, NumKinds };
+  static const char * const kKindNames[NumKinds] = { "control register", "control vector", "branch", "other" };
+  std::vector<Word> vectors[2];
+  FindVectorWords(rng, mpe, mem, vectors);
+  unsigned numCompared[NumKinds][2] = {}, numMismatched[NumKinds] = {}, numNotCompiled[NumKinds] = {}, numOutside = 0, numUndefined = 0, numRefused = 0, numLogged = 0;
+  std::map<std::string, unsigned> notCompiled, mismatched;
+  std::map<uint32, unsigned> registers;
+  for(unsigned trial = 0; trial < trials; trial++)
+  {
+    nuonEnv.compilerOptions.bArm64NativeCode = true;
+    g_runPointers.clear();
+    const uint32 pick = rng.Below(8);
+    uint32 kind = pick < 3 ? Control : pick < 5 ? Vector : pick < 6 ? Branch : Other;
+    const std::vector<Word> &words = vectors[rng.Below(2)];
+    if(kind == Vector && words.empty())
+      kind = Control;
+    uint32 info = 0, length = 0;
+    for(int attempt = 0; attempt < 400 && !length; attempt++)
+    {
+      g_runPointers.clear();
+      length = PlacePacket(rng, mpe, mem, kCodeBase, true, info, true, kind == Vector ? words[rng.Below((uint32)words.size())].bytes : nullptr);
+      if(length && kind != Vector && kind != ((info & PACKETINFO_MEMORY_IO) ? Control : (info & kBranchMask) ? Branch : Other))
+        length = 0;
+    }
+    if(!length)
+      continue;
+
+    RandomFullState(rng, mpe, savedControl);
+    // Blocks take in what can be compiled, so such a packet has code of its own for the delay slots only
+    mpe.ecuSkipCounter = (info & PACKETINFO_NEVERCOMPILE) ? rng.Below(3) : 1 + rng.Below(2);
+    mpe.pcfetchnext = kCodeBase + 0x100U + 2*rng.Below(64);
+    // No interrupt to begin with: the packet would not run
+    if(!mpe.ecuSkipCounter)
+      mpe.intctl |= 1U << 5;
+
+    const std::string code = Disassemble(mpe, mem, kCodeBase, kCodeBase + length);
+    const std::string name = code.substr(1, code.find_first_of(" }", 1) - 1);
+    // One access through a register in three goes to a control register, which its code leaves to the interpreter
+    const size_t open = code.find("(r");
+    if((info & PACKETINFO_MEMORY_INDIRECT) && open != std::string::npos && (code.find("ld_s ") != std::string::npos || code.find("st_s ") != std::string::npos) && rng.Below(3) == 0)
+    {
+      static const uint32 targets[] = { 0x08, 0x09, 0x0B, 0x0D, 0x0F, 0x10, 0x1E, 0x20, 0x23, 0x2A, 0x2B, 0x2E, 0x50, 0x60, 0x7E, 0x7F, 0x80, 0x81 };
+      mpe.reg_union[atoi(code.c_str() + open + 2)] = MPE_CTRL_BASE + (targets[rng.Below(sizeof(targets) / sizeof(targets[0]))] << 4);
+    }
+    FullState initial;
+    CaptureFullState(mpe, initial);
+
+    // --- Interpreter
+    nuonEnv.compilerOptions.bArm64NativeCode = false;
+    mpe.nativeCodeCache.Flush();
+    mpe.instructionCache->Invalidate();
+    ApplyFullState(mpe, initial);
+    InstructionCacheEntry entry;
+    DecodeAt(mpe, mem, kCodeBase, entry, DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
+    const bool bUndefined = IsUndefinedNow(mpe, entry);
+    g_trace.clear();
+    g_traceOutsideWindow = false;
+    for(uint8 * const pointer : g_runPointers)
+      TracePointer(pointer);
+    TracePointer(&mpe.dtrom[(initial.machine.sp - 128) & MPE_VALID_MEMORY_MASK]);
+    TracePointer(&mpe.dtrom[(initial.machine.sp + 64) & MPE_VALID_MEMORY_MASK]);
+    a64MemoryTraceHook = TraceHook;
+    mpe.FetchDecodeExecute();
+    a64MemoryTraceHook = nullptr;
+    FullState interpreted;
+    CaptureFullState(mpe, interpreted);
+    for(TraceEntry &traced : g_trace)
+      memcpy(traced.afterInterpreter, traced.start, kTraceBytes);
+    RestoreTracedMemory();
+    if(g_traceOutsideWindow)
+    {
+      numOutside++;
+      continue;
+    }
+
+    // --- Its own code, compiled at once: a cache entry that has been interpreted often enough
+    nuonEnv.compilerOptions.bArm64NativeCode = true;
+    mpe.nativeCodeCache.Flush();
+    mpe.instructionCache->Invalidate();
+    InstructionCacheEntry &cached = PutInCache(mpe, kCodeBase);
+
+    for(int pass = 0; pass < 2; pass++)
+    {
+      ApplyFullState(mpe, initial);
+      if(pass == 0)
+      {
+        static const bool bTrace = getenv("NUANCE_A64_DIFFTEST_TRACE") != nullptr;
+        if(bTrace)
+          fprintf(stderr, "packet %u: %s\n", trial, code.c_str());
+        mpe.FetchDecodeExecute();
+        if(!cached.a64Packet)
+        {
+          numNotCompiled[kind]++;
+          notCompiled[name]++;
+          RestoreTracedMemory();
+          break;
+        }
+        if(kind == Control || kind == Vector)
+          for(uint32 i = 0; i < entry.nuanceCount; i++)
+            switch(entry.handlers[i])
+            {
+              case Handler_LoadScalarControlRegisterAbsolute: case Handler_LoadVectorControlRegisterAbsolute:
+                registers[(uint32)entry.nuances[FIXED_FIELD(i,FIELD_MEM_FROM)] - MPE_CTRL_BASE]++;
+                break;
+              case Handler_StoreScalarControlRegisterAbsolute: case Handler_StoreScalarControlRegisterImmediate: case Handler_StoreVectorControlRegisterAbsolute:
+                registers[((uint32)entry.nuances[FIXED_FIELD(i,FIELD_MEM_TO)] - MPE_CTRL_BASE) | 0x10000U]++;
+                break;
+            }
+      }
+      else if(mpe.RunCompiledTurn() == MPE::CompiledTurn::None)
+      {
+        numRefused++;
+        break;
+      }
+      FullState native;
+      CaptureFullState(mpe, native);
+      std::string diff = FullDifference(initial, native, interpreted);
+      if(native.cycles != interpreted.cycles)
+        diff += " packets native " + std::to_string(native.cycles) + " interp " + std::to_string(interpreted.cycles) + ";";
+      RestoreTracedMemory();
+      if(bUndefined && !diff.empty())
+      {
+        numUndefined++;
+        break;
+      }
+      numCompared[kind][pass]++;
+      if(diff.empty())
+        continue;
+      numMismatched[kind]++;
+      if(numLogged < 60 && ++mismatched[name] <= 3)
+      {
+        numLogged++;
+        Log("Arm64 JIT difftest: MISMATCH packet %u (%s, branch pending %u): %s->%s", trial, pass ? "RunCompiledTurn" : "FetchDecodeExecute", initial.ecuSkipCounter, code.c_str(), diff.c_str());
+      }
+    }
+  }
+
+  std::string tally;
+  for(const auto &packet : notCompiled)
+    tally += " " + packet.first + " (" + std::to_string(packet.second) + ")";
+  for(int k = 0; k < NumKinds; k++)
+    Log("Arm64 JIT difftest: single packets, %-16s: %u compared from FetchDecodeExecute, %u from RunCompiledTurn, %u mismatched, %u without code of their own",
+      kKindNames[k], numCompared[k][0], numCompared[k][1], numMismatched[k], numNotCompiled[k]);
+  Log("Arm64 JIT difftest: single packets: %u trials, %u reached outside the test's memory, %u differed only where the result is undefined, %u refused by RunCompiledTurn%s%s",
+    trials, numOutside, numUndefined, numRefused, tally.empty() ? "" : "; without code, by first instruction:", tally.c_str());
+  tally.clear();
+  for(const auto &access : registers)
+  {
+    char buf[48];
+    snprintf(buf, sizeof(buf), " %s%X:%u", (access.first & 0x10000U) ? "w" : "r", access.first & 0xFFFFU, access.second);
+    tally += buf;
+  }
+  Log("Arm64 JIT difftest: single packets, control registers read (r) and written (w):%s", tally.c_str());
+  memcpy(&mpe.mpectl, savedControl, sizeof(savedControl));
+}
+
+// Whether the packet reaches a control register through a register. Blocks leave such a packet to the interpreter, and
+// what a program does with a random one (start a DMA from anywhere) is not for a test. TestPackets has them one by one.
+bool ReachesControlRegisters(const MPE &mpe, const InstructionCacheEntry &entry)
+{
+  for(uint32 i = 0; i < entry.nuanceCount; i++)
+  {
+    bool bLoad = false;
+    switch(entry.handlers[i])
+    {
+      case Handler_LoadScalarLinear: case Handler_LoadByteLinear: case Handler_LoadWordLinear:
+      case Handler_LoadShortVectorLinear: case Handler_LoadVectorLinear: case Handler_LoadPixelLinear: case Handler_LoadPixelZLinear:
+        bLoad = true;
+        break;
+      case Handler_StoreScalarLinear: case Handler_StoreShortVectorLinear: case Handler_StoreVectorLinear:
+      case Handler_StorePixelLinear: case Handler_StorePixelZLinear:
+        break;
+      default:
+        continue;
+    }
+    const uint32 address = mpe.reg_union[entry.nuances[FIXED_FIELD(i,bLoad ? FIELD_MEM_FROM : FIELD_MEM_TO)]];
+    if(address >= MPE_ITAGS_BASE && address < MPE_RESV_BASE) // as the stores see it
+      return true;
+  }
+  return false;
+}
+
+// Turns of RunCompiledTurn through programs of random packets, blocks and packets with code of their own mixed, with
+// branches back into the program: a turn of n packets against n turns of the interpreter. A packet that acts on more
+// than its MPE may only be the first of its turn: the others would see it too early.
+void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsigned trials, const unsigned seed)
+{
+  uint32 savedControl[kNumControl];
+  memcpy(savedControl, &mpe.mpectl, sizeof(savedControl));
+  const unsigned savedChain = a64ChainPackets;
+  uint32 numEffects = 0; // packets that act on more than their MPE: each begins its turn
+  Rng rng = { 0x510E527FADE682D1ULL ^ ((uint64)seed << 5) ^ 1 };
+  std::vector<Word> vectors[2];
+  FindVectorWords(rng, mpe, mem, vectors);
+  constexpr uint32 kMaxSteps = 96;
+  unsigned numTurns = 0, numMismatched = 0, numOutside = 0, numUndefined = 0, numNone = 0, numLogged = 0, longest = 0, numTaken = 0;
+  unsigned byLength[6] = {}, byKinds[3] = {};
+  for(unsigned trial = 0; trial < trials; trial++)
+  {
+    nuonEnv.compilerOptions.bArm64NativeCode = true;
+    g_runPointers.clear();
+    uint32 pcs[32], infos[32], count = 0, cursor = kCodeBase;
+    const uint32 wanted = 3 + rng.Below(10);
+    uint32 slots = 0; // packets that must be there for the delayed branch before them
+    for(int attempt = 0; attempt < 3000 && (count < wanted || slots) && count < 30 && cursor < kCodeBase + kCodeBytes - 32; attempt++)
+    {
+      const size_t pointersBefore = g_runPointers.size();
+      const uint32 pick = rng.Below(10);
+      const std::vector<Word> &words = vectors[rng.Below(2)];
+      uint32 info = 0;
+      const bool bVector = pick == 0 && !words.empty();
+      const uint32 length = PlacePacket(rng, mpe, mem, cursor, count < wanted, info, true, bVector ? words[rng.Below((uint32)words.size())].bytes : nullptr);
+      bool bKeep = length != 0 && (pick < 2 || pick > 4 || (info & PACKETINFO_MEMORY_IO)); // three in ten: a control register
+      if(bKeep && (info & kBranchMask))
+      {
+        // Mostly branches to a packet of the program: others end the trial
+        InstructionCacheEntry entry;
+        DecodeAt(mpe, mem, cursor, entry, DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
+        const uint32 target = (uint32)entry.nuances[FIXED_FIELD(entry.nuanceCount - 1,FIELD_ECU_ADDRESS)];
+        bool bInside = false;
+        for(uint32 i = 0; i < count; i++)
+          bInside |= pcs[i] == target;
+        bKeep = bInside || rng.Below(12) == 0;
+      }
+      if(!bKeep)
+      {
+        g_runPointers.resize(pointersBefore);
+        continue;
+      }
+      pcs[count] = cursor;
+      infos[count++] = info;
+      cursor += length;
+      slots = ((info & kBranchMask) && !(info & PACKETINFO_BRANCH_NOP)) ? 2 : slots ? slots - 1 : 0;
+    }
+    const uint32 endAddress = cursor;
+    memcpy(mem + (endAddress - kCodeBase), halt, sizeof(halt)); // where blocks end
+
+    if(getenv("NUANCE_A64_DIFFTEST_TRACE"))
+      fprintf(stderr, "turn %u: %s\n", trial, Disassemble(mpe, mem, kCodeBase, endAddress).c_str());
+    RandomFullState(rng, mpe, savedControl);
+    if(rng.Below(4))
+      mpe.intctl |= 1U << 5; // or nearly every program would begin with an interrupt
+    FullState initial;
+    CaptureFullState(mpe, initial);
+
+    // --- Interpreter, as far as a turn could get, for the memory it reaches
+    uint32 effectsAt = 0; // the last packet, counted from 0, that does something outside its MPE
+    const auto interpret = [&](const uint32 steps, const bool bTrace, bool &bUndefined)
+    {
+      effectsAt = 0;
+      nuonEnv.compilerOptions.bArm64NativeCode = false;
+      mpe.nativeCodeCache.Flush();
+      mpe.instructionCache->Invalidate();
+      ApplyFullState(mpe, initial);
+      uint32 done = 0;
+      a64MemoryTraceHook = bTrace ? TraceHook : nullptr;
+      while(done < steps && (mpe.mpectl & MPECTRL_MPEGO))
+      {
+        const uint32 pc = mpe.pcexec;
+        bool bKnown = false;
+        for(uint32 i = 0; i < count; i++)
+          bKnown |= pcs[i] == pc;
+        if(!bKnown || (!mpe.ecuSkipCounter && mpe.InterruptDue())) // a turn ends before an interrupt
+          break;
+        InstructionCacheEntry entry;
+        DecodeAt(mpe, mem, pc, entry, DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
+        if(ReachesControlRegisters(mpe, entry))
+        {
+          g_traceOutsideWindow = true;
+          break;
+        }
+        bUndefined |= IsUndefinedNow(mpe, entry);
+        for(uint32 i = 0; i < entry.nuanceCount; i++)
+        {
+          if(!A64HasEffectsOutside((Nuance &)(entry.nuances[FIXED_FIELD(i,0)])))
+            continue;
+          effectsAt = done;
+          numEffects += !bTrace;
+        }
+        mpe.FetchDecodeExecute();
+        done++;
+        if(bTrace && g_traceOutsideWindow)
+          break;
+      }
+      a64MemoryTraceHook = nullptr;
+      return done;
+    };
+    g_trace.clear();
+    g_traceOutsideWindow = false;
+    for(uint8 * const pointer : g_runPointers)
+      TracePointer(pointer);
+    for(int32 offset = -1024; offset <= 1024; offset += 128)
+      TracePointer(&mpe.dtrom[(initial.machine.sp + offset) & MPE_VALID_MEMORY_MASK]);
+    bool bUndefined = false;
+    const uint32 reached = interpret(kMaxSteps, true, bUndefined);
+    RestoreTracedMemory();
+    if(g_traceOutsideWindow || bUndefined)
+    {
+      (bUndefined ? numUndefined : numOutside)++;
+      continue;
+    }
+
+    // --- One turn of compiled code. Some packets are left without any, where turns end.
+    nuonEnv.compilerOptions.bArm64NativeCode = true;
+    mpe.nativeCodeCache.Flush();
+    mpe.instructionCache->Invalidate();
+    ApplyFullState(mpe, initial);
+    for(uint32 i = 0; i < count; i++)
+    {
+      InstructionCacheEntry &cached = PutInCache(mpe, pcs[i]);
+      bool bError = false;
+      if(!(infos[i] & PACKETINFO_NEVERCOMPILE) && rng.Below(8))
+        mpe.superBlock.CompileBlock(pcs[i], mpe.nativeCodeCache, bError);
+      if(rng.Below(16))
+        mpe.FindPacketCode(cached, pcs[i]);
+    }
+    ApplyFullState(mpe, initial);
+    a64ChainPackets = rng.Below(3) ? 32 : 1 + rng.Below(12);
+    const MPE::CompiledTurn turn = mpe.RunCompiledTurn();
+    a64ChainPackets = savedChain;
+    if(turn == MPE::CompiledTurn::None)
+    {
+      numNone++;
+      RestoreTracedMemory();
+      continue;
+    }
+    FullState native;
+    CaptureFullState(mpe, native);
+    for(TraceEntry &traced : g_trace)
+      memcpy(traced.afterInterpreter, traced.start, kTraceBytes); // for now: what the turn left
+    RestoreTracedMemory();
+
+    const uint32 packets = native.cycles;
+    const uint32 steps = interpret(packets, false, bUndefined);
+    FullState interpreted;
+    CaptureFullState(mpe, interpreted);
+    for(TraceEntry &traced : g_trace) // the two sides in their places
+    {
+      uint8 now[kTraceBytes];
+      memcpy(now, traced.start, kTraceBytes);
+      memcpy(traced.start, traced.afterInterpreter, kTraceBytes);
+      memcpy(traced.afterInterpreter, now, kTraceBytes);
+    }
+    // (pcroute is only where a packet's decode left the address after it: blocks do not set it.)
+    native.control[5] = interpreted.control[5];
+    std::string diff = FullDifference(initial, native, interpreted);
+    if(steps != packets)
+      diff += " the turn counted " + std::to_string(packets) + " packets, the interpreter can run " + std::to_string(steps) + " (" + std::to_string(reached) + ");";
+    if(effectsAt)
+      diff += " packet " + std::to_string(effectsAt) + " of the turn acts on more than its MPE, too early;";
+    RestoreTracedMemory();
+    numTurns++;
+    longest = std::max(longest, packets);
+    byLength[packets < 2 ? 0 : packets < 4 ? 1 : packets < 8 ? 2 : packets < 16 ? 3 : packets < 32 ? 4 : 5]++;
+    bool bOwn = false, bBlocks = false;
+    for(uint32 i = 0; i < count; i++)
+      ((infos[i] & PACKETINFO_NEVERCOMPILE) ? bOwn : bBlocks) = true;
+    byKinds[bOwn && bBlocks ? 2 : bOwn ? 1 : 0]++;
+    numTaken += packets > count;
+    if(diff.empty())
+      continue;
+    numMismatched++;
+    if(numLogged++ < 12)
+      Log("Arm64 JIT difftest: MISMATCH turn %u (%u packets): %s->%s", trial, packets, Disassemble(mpe, mem, kCodeBase, endAddress).c_str(), diff.c_str());
+  }
+  Log("Arm64 JIT difftest: whole turns: %u compared, %u mismatched; %u reached outside the test's memory, %u undefined, %u without a compiled turn; %u packets that act on more than their MPE", numTurns, numMismatched, numOutside, numUndefined, numNone, numEffects);
+  Log("Arm64 JIT difftest: whole turns, packets 1: %u, 2-3: %u, 4-7: %u, 8-15: %u, 16-31: %u, 32 and more: %u, longest %u; %u with more packets than the program has; programs with blocks only %u, packets of their own only %u, both %u",
+    byLength[0], byLength[1], byLength[2], byLength[3], byLength[4], byLength[5], longest, numTaken, byKinds[0], byKinds[1], byKinds[2]);
+  memcpy(&mpe.mpectl, savedControl, sizeof(savedControl));
 }
 
 } // namespace
@@ -1316,6 +1916,16 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
     }
   }
   Log("Arm64 JIT difftest: %u of %u handlers with an emitter were exercised%s%s", numCovered, numEmittable, missing.empty() ? "" : "; not exercised:", missing.c_str());
+
+  if(&mpe.vdmaptrb != &mpe.mpectl + kNumControl - 1)
+    Log("Arm64 JIT difftest: single packets and turns: cannot run (the control registers are not where the test expects them)");
+  else
+  {
+    const uint32 savedCommRequests = nuonEnv.pendingCommRequests;
+    TestPackets(mpe, mem, trials, seed);
+    TestTurns(mpe, mem, halt, trials, seed);
+    nuonEnv.pendingCommRequests = savedCommRequests;
+  }
 
   // The machine is not put back as it was: the test is for a process that
   // exits afterwards (tools/a64_difftest_host.c), not for a game session.

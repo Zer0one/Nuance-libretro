@@ -157,6 +157,9 @@ static void InvokeMediaCallback(MPE &mpe, const uint32 callback, const uint32 cb
   bCallingMediaCallback = true;
 }
 
+// Bit n: something may be queued for MPE n. TickMediaCallbacks clears it when there is not.
+uint32 mediaCallbackMpes = 15;
+
 #ifdef MEDIA_ASYNC_CALLBACKS
 // The next turn of this MPE delivers a block of a MediaRead or calls its callback
 bool MediaCallbackDue(const uint32 mpeIndex)
@@ -175,7 +178,11 @@ void TickMediaCallbacks(MPE &mpe)
   // Called on every turn of every MPE: with nothing queued for this MPE there
   // is nothing to do, and the clock below is a host clock read
   std::deque<PendingMediaCB>& q = s_cbFifo[mpe.mpeIndex];
-  if(q.empty()) return;
+  if(q.empty())
+  {
+    mediaCallbackMpes &= ~(1U << mpe.mpeIndex);
+    return;
+  }
 
   const uint64 nowTick = MediaClock();
 
@@ -245,7 +252,7 @@ void TickMediaCallbacks(MPE &mpe)
 
 #else // !MEDIA_ASYNC_CALLBACKS
 
-void TickMediaCallbacks(MPE& /*mpe*/) {} // provide, so mpe.cpp links
+void TickMediaCallbacks(MPE& /*mpe*/) { mediaCallbackMpes = 0; } // provide, so mpe.cpp links
 bool MediaCallbackDue(const uint32) { return false; }
 
 #endif // MEDIA_ASYNC_CALLBACKS
@@ -775,6 +782,7 @@ void InstallPreparedMediaState(LibretroMediaState &&s)
 
   }
   std::copy(s.interruptedRegs.begin(), s.interruptedRegs.end(), s_asyncSavedRegUnion);
+  mediaCallbackMpes = 15;
   s_asyncSavedPc = s.interruptedPc;
   s_asyncSavedSp = s.interruptedSp;
   s_asyncCbActive = s.asyncActive;
@@ -962,6 +970,7 @@ void MediaRead(MPE &mpe)
       e.cbR0        = (uint32)eMedia::MCB_ERROR;
       e.cbR1        = 0u;
       s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+      mediaCallbackMpes |= 1U << mpe.mpeIndex;
       mpe.regs[0]   = (uint32)-1; // visible to caller immediately
 #else
       InvokeMediaCallback(mpe, callback,
@@ -1017,6 +1026,7 @@ void MediaRead(MPE &mpe)
           e.callback = 0; // delivery only
         }
         s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+        mediaCallbackMpes |= 1U << mpe.mpeIndex;
       }
       if(callback && wantsEnd)
       {
@@ -1027,6 +1037,7 @@ void MediaRead(MPE &mpe)
         e.cbR0        = (uint32)eMedia::MCB_END;
         e.cbR1        = blockcount;
         s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+        mediaCallbackMpes |= 1U << mpe.mpeIndex;
       }
     }
     else
@@ -1084,6 +1095,7 @@ void MediaRead(MPE &mpe)
         e.cbR1     = readCount;
       }
       s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+      mediaCallbackMpes |= 1U << mpe.mpeIndex;
     }
     mpe.regs[0] = (uint32)-1;
   }
@@ -1107,6 +1119,7 @@ void MediaRead(MPE &mpe)
       e.cbR0        = (uint32)eMedia::MCB_ERROR;
       e.cbR1        = readCount;
       s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+      mediaCallbackMpes |= 1U << mpe.mpeIndex;
       mpe.regs[0]   = (uint32)-1;
 #else
       InvokeMediaCallback(mpe, callback,

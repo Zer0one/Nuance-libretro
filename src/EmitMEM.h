@@ -70,4 +70,19 @@ NativeEmitHandlerProto Emit_PushVectorRz;
 NativeEmitHandlerProto Emit_PushScalarRzi1;
 NativeEmitHandlerProto Emit_PushScalarRzi2;
 
+#ifdef USE_A64_JIT
+// How an instruction of a packet compiled on its own (SuperBlock::CompilePacket) is emitted
+enum class A64PacketPath
+{
+  None,      // not at all: the packet stays interpreted
+  Emitter,   // by its emitter, as in a block
+  Reference, // by a call to Read/WriteControlRegister, which have the register's side effects
+};
+A64PacketPath A64PacketPathOf(const Nuance &nuance, const bool bHasEmitter, const bool bAlone);
+void Emit_ControlRegisterReference(EmitterVariables * const vars, const Nuance &nuance);
+// Whether it may change something that the scheduler's order of turns depends on: start DMA, a transfer on
+// the communication bus or another MPE, stop its own, or reach the MPEG hardware
+bool A64HasEffectsOutside(const Nuance &nuance);
+#endif
+
 #endif

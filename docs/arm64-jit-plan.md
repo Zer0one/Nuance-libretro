@@ -225,6 +225,12 @@ instruction, so there was nothing to gain from two passes.
 
   At this stage it covered ALU, MUL and RCU instructions: 700,000 trials over
   seven seeds without a mismatch. Milestone 4 extended it.
+  Since 18 December 2026 it also compares single packets with code of their own
+  (control registers, delay slots) and whole turns of `MPE::RunCompiledTurn`,
+  where a turn of n packets must leave the state of n interpreter steps. A packet
+  that acts on more than its MPE (a DMA, a bus transfer) may only be the first of
+  its turn: all packets of a turn run at its first cycle, so the other MPEs would
+  see it too early.
 
 Emitter bugs the test found, present on x86 too and fixed here:
 

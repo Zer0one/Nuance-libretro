@@ -430,6 +430,23 @@ public:
   void ExecuteSingleStep();
 
   bool InterruptDue() const;
+
+#ifdef USE_A64_JIT
+  // The packets that no block takes in are run one per turn: control registers with side effects, a delayed
+  // branch whose slots keep it out of a block, and the slots of such a branch. After some runs they get native
+  // code too, each packet its own, that does what ExecuteNuances does. It is kept in the native code cache
+  // under the packet's lookup address + 1, which is no instruction's address (a block may begin with the same
+  // packet), and goes with the rest of it when the code there changes.
+  bool HasPacketCode(InstructionCacheEntry &entry, const uint32 lookup);
+  bool RunPacketCode(InstructionCacheEntry &entry);
+  bool FindPacketCode(InstructionCacheEntry &entry, const uint32 lookup);
+
+  unsigned RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 &noBlockLookup);
+  void RunBlock(const NativeCodeCacheEntry &block);
+  enum class CompiledTurn { None, Plain, Effects };
+  CompiledTurn RunCompiledTurn();
+#endif
+
   void ExecuteNuances(const InstructionCacheEntry& entry)
   {
     if(entry.packetInfo & PACKETINFO_BREAKPOINT)

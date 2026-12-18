@@ -98,6 +98,12 @@ public:
   void AddPacketToList(const InstructionCacheEntry &packet, const uint32 index);
   bool AddInstructionsToList(InstructionCacheEntry &packet, PacketEntry * const pPacketEntry, const uint32 index, const bool bExplicitNOP);
   NativeCodeCacheEntryPoint CompileBlock(const uint32 address, NativeCodeCache &codeCache, bool &bError);
+#ifdef USE_A64_JIT
+  // One packet for a turn of its own, in place of the interpreter (see MPE::FindPacketCode). 'cached' is what
+  // the interpreter would run and must be what memory holds. The code is released under 'key'. Returns one
+  // of A64_EMIT_*.
+  uint32 CompilePacket(const InstructionCacheEntry &cached, const uint32 key, NativeCodeCache &codeCache);
+#endif
   bool EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsBranch);
   void UpdateDependencyInfo();
   void PerformConstantPropagation();
@@ -150,6 +156,7 @@ private:
     } actions[5];
     bool bNormalise;             // at the end of the block: a taken branch's code becomes 1 again
   } a64Chain;
+  bool bSinglePacket = false;    // EmitCodeBlock works for CompilePacket
   bool A64GuardFor(const uint32 pc, uint32 &notRun) const;
   void A64EmitChainPacketEnd(NativeCodeCache &codeCache, const uint32 pc);
 #endif

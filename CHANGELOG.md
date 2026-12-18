@@ -61,6 +61,18 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   without an image of the folder. Save states are unchanged.
 
 ### Changed
+- Arm64 JIT: the packets that no block takes in (control registers with side
+  effects, the slots of some delayed branches) get native code of their own,
+  and a turn of an MPE goes on through them, up to 32 packets, instead of
+  ending at each. It still ends before an interrupt, and a packet that starts
+  a DMA or sends on the comm bus has a turn to itself, at its own cycle. The
+  machine's state is therefore no longer the same bit by bit as with earlier
+  cores; save states keep their format and load in both directions. On an
+  Apple M4 in RetroArch the Riddick film, at the same scene, goes from 79% to
+  92% of real time in LLE and from 75% to 90% in HLE; in an unlimited fast
+  forward, Space Invaders XL from 135% to 145%, Tempest 3000 from 151% to 159%
+  and an Iron Soldier 3 mission from 184% to 201%. Ballistic's intro is slower
+  to run (7.4 s in the core for 15 s of machine time, 6.2 before).
 - Core options: one **BIOS (Restart)** option replaces **System** and
   **Samsung DVD-N501: Firmware Emulation**: **Nuance BIOS (Game Only)**
   (default), **Nuance BIOS + Samsung Player** (the former HLE) and **Samsung

@@ -4,6 +4,7 @@
 #include "EmitMisc.h"
 #include "EmitMEM.h"
 #include "ExecuteMEM.h"
+#include "Handlers.h"
 #include "InstructionCache.h"
 #include "mpe.h"
 #include "NativeCodeCache.h"
@@ -3023,3 +3024,115 @@ void EmitControlRegisterStoreImmediate(EmitterVariables * const vars, const uint
       break;
   }
 }
+
+#ifdef USE_A64_JIT
+A64PacketPath A64PacketPathOf(const Nuance &nuance, const bool bHasEmitter, const bool bAlone)
+{
+  const uint32 handler = (uint32)nuance.fields[FIELD_MEM_HANDLER];
+  const bool bLoad = (handler == Handler_LoadScalarControlRegisterAbsolute) || (handler == Handler_LoadVectorControlRegisterAbsolute);
+  const bool bVector = (handler == Handler_LoadVectorControlRegisterAbsolute) || (handler == Handler_StoreVectorControlRegisterAbsolute);
+  if(!bLoad && !bVector && (handler != Handler_StoreScalarControlRegisterAbsolute) && (handler != Handler_StoreScalarControlRegisterImmediate))
+    return bHasEmitter ? A64PacketPath::Emitter : A64PacketPath::None;
+
+  const uint32 offset = (uint32)nuance.fields[bLoad ? FIELD_MEM_FROM : FIELD_MEM_TO] - MPE_CTRL_BASE;
+  if(offset >= 0x2000 || (bVector && ((offset & 0x0F) || (nuance.fields[bLoad ? FIELD_MEM_TO : FIELD_MEM_FROM] & 3))))
+    return A64PacketPath::None;
+
+  switch(offset >> 4)
+  {
+    case 0x04: // cc
+    case 0x08: case 0x09: case 0x0A: // rz rzi1 rzi2
+    case 0x1E: case 0x1F: // rc0 rc1
+    case 0x20: case 0x21: case 0x22: case 0x24: // rx ry xyrange xyctl
+    case 0x25: case 0x26: case 0x27: case 0x29: // ru rv uvrange uvctl
+    case 0x2C: case 0x2D: // svshift acshift
+      // Part of the register file: the emitters know which copy of it the packet reads
+      return bVector ? A64PacketPath::None : A64PacketPath::Emitter;
+    case 0x23: case 0x28: case 0x2B: // xybase uvbase clutbase
+      return bVector ? A64PacketPath::Reference : A64PacketPath::Emitter;
+    case 0x00: // mpectl: a write can reset the MPE, registers included
+      return (bLoad && !bVector) ? A64PacketPath::Emitter : (bLoad || bAlone) ? A64PacketPath::Reference : A64PacketPath::None;
+    case 0x07: // pcexec: a scalar load was made a constant by AddInstructionsToList
+      return (bLoad && !bVector) ? A64PacketPath::Emitter : A64PacketPath::Reference;
+    case 0x01: case 0x02: case 0x03: // excepsrc excepclr excephalten
+    case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F: // intvec1 intvec2 intsrc intclr intctl
+    case 0x10: case 0x11: case 0x12: case 0x13: // inten1 inten1set inten1clr inten2sel
+    case 0x2A: case 0x2E: // linpixctl sp
+    case 0x50: case 0x51: case 0x61: // odmactl odmacptr mdmacptr
+    case 0x7E: case 0x7F: case 0x80: // comminfo commctl commxmit
+      // Reads are plain, writes are not
+      return (bLoad && !bVector) ? A64PacketPath::Emitter : A64PacketPath::Reference;
+    case 0xFF: // configa: a write is a system call, which can use any register
+      return bLoad ? A64PacketPath::Reference : A64PacketPath::None;
+    default:
+      if(offset >= 0x300 && offset < 0x500) // r0 to r31
+        return A64PacketPath::None;
+      return A64PacketPath::Reference;
+  }
+}
+
+bool A64HasEffectsOutside(const Nuance &nuance)
+{
+  const uint32 handler = (uint32)nuance.fields[FIELD_MEM_HANDLER];
+  if((handler != Handler_StoreScalarControlRegisterAbsolute) && (handler != Handler_StoreScalarControlRegisterImmediate) &&
+     (handler != Handler_StoreVectorControlRegisterAbsolute) && (handler != Handler_LoadScalarControlRegisterAbsolute) &&
+     (handler != Handler_LoadVectorControlRegisterAbsolute))
+    return false;
+  const bool bLoad = (handler == Handler_LoadScalarControlRegisterAbsolute) || (handler == Handler_LoadVectorControlRegisterAbsolute);
+  const uint32 offset = (uint32)nuance.fields[bLoad ? FIELD_MEM_FROM : FIELD_MEM_TO] - MPE_CTRL_BASE;
+  if(bLoad)
+    return offset >= 0x1000;
+  // excepsrc excepclr excephalten, the registers up to sp, odmactl, mdmactl, comminfo, commctl, commxmit0 to commxmit2
+  return !((offset >= 0x10 && offset < 0x2F0) || (offset >> 4) == 0x50 || (offset >> 4) == 0x60 || (offset >> 4) == 0x7E ||
+           (offset >> 4) == 0x7F || ((offset >> 4) == 0x80 && (offset & 0x0F) != 0x0C && handler != Handler_StoreVectorControlRegisterAbsolute));
+}
+
+// What the packed argument says: the register and the (first) scalar register. A store reads the registers as the
+// packet found them, since memory comes first in its code (SuperBlock::CompilePacket).
+#define A64_CTRL_SCALAR(op) (((op) >> 16) & 0x1FU)
+
+template<bool bLoad, uint32 count> static void __fastcall ControlRegisterReference(MPE * const mpe, const size_t op)
+{
+  const uint32 offset = (uint32)op & 0xFFFFU;
+  const uint32 reg = A64_CTRL_SCALAR((uint32)op);
+  if(bLoad)
+  {
+    for(uint32 i = 0; i < count; i++)
+      mpe->regs[reg + i] = mpe->ReadControlRegister(offset + 4*i, mpe->reg_union);
+  }
+  else
+  {
+    for(uint32 i = 0; i < count; i++)
+      mpe->WriteControlRegister(offset + 4*i, mpe->regs[reg + i]);
+  }
+}
+
+static void __fastcall ControlRegisterReferenceImmediate(MPE * const mpe, const size_t op)
+{
+  mpe->WriteControlRegister((uint32)op & 0xFFFFU, (uint32)(op >> 32));
+}
+
+void Emit_ControlRegisterReference(EmitterVariables * const vars, const Nuance &nuance)
+{
+  const uint32 handler = (uint32)nuance.fields[FIELD_MEM_HANDLER];
+  size_t op;
+  uintptr_t function;
+  if(handler == Handler_StoreScalarControlRegisterImmediate)
+  {
+    op = ((size_t)(uint32)nuance.fields[FIELD_MEM_FROM] << 32) | ((uint32)nuance.fields[FIELD_MEM_TO] - MPE_CTRL_BASE);
+    function = (uintptr_t)ControlRegisterReferenceImmediate;
+  }
+  else
+  {
+    const bool bLoad = (handler == Handler_LoadScalarControlRegisterAbsolute) || (handler == Handler_LoadVectorControlRegisterAbsolute);
+    const bool bVector = (handler == Handler_LoadVectorControlRegisterAbsolute) || (handler == Handler_StoreVectorControlRegisterAbsolute);
+    const uint32 scalar = (uint32)nuance.fields[bLoad ? FIELD_MEM_TO : FIELD_MEM_FROM];
+    op = ((uint32)nuance.fields[bLoad ? FIELD_MEM_FROM : FIELD_MEM_TO] - MPE_CTRL_BASE) | (scalar << 16);
+    function = bLoad ? (bVector ? (uintptr_t)ControlRegisterReference<true, 4> : (uintptr_t)ControlRegisterReference<true, 1>)
+                     : (bVector ? (uintptr_t)ControlRegisterReference<false, 4> : (uintptr_t)ControlRegisterReference<false, 1>);
+  }
+  vars->mpe->nativeCodeCache.X86Emit_MOVIR_Ptr((uintptr_t)vars->mpe, x86Reg::x86Reg_ecx);
+  vars->mpe->nativeCodeCache.X86Emit_MOVIR_Ptr(op, x86Reg::x86Reg_edx);
+  vars->mpe->nativeCodeCache.X86Emit_CALLI(function, 0);
+}
+#endif

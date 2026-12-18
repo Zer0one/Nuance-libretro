@@ -159,6 +159,9 @@ public:
   InstructionCacheEntry() { pcexec = 0; }
 
   uint32* pRegs; // points to either a MPE reg set or its temp reg set (48 entries)
+#ifdef USE_A64_JIT
+  void (*a64Packet)(); // native code for this packet alone (MPE::FindPacketCode), 0 if there is none
+#endif
 
   uint32 handlers[MAX_INSTRUCTIONS_PER_PACKET];
   uint32 nuanceCount;
@@ -168,6 +171,11 @@ public:
   uint32 pcroute;
   uint32 pcfetchnext;
   uint32 ecuConditionCode;
+#ifdef USE_A64_JIT
+  uint32 a64PacketFlushes; // NativeCodeCache::flushes when a64Packet was set: it is gone if there was another
+  uint32 a64PacketEffects; // with a64Packet: it may change more than its MPE and memory
+  uint32 a64PacketRuns;    // interpreted runs since the packet was decoded, A64PACKET_NEVER if it stays interpreted
+#endif
   size_t nuances[MAX_INSTRUCTIONS_PER_PACKET * FIELDS_PER_NUANCE]; //!! size_t due to some being real pointers, i.e. to support 64bit compiles
 
   // do not change order of these 4, see below

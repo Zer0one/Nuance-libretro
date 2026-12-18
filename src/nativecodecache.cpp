@@ -154,6 +154,7 @@ bool NativeCodeCache::ReleaseBuffer(NativeCodeCacheEntryPoint entryPoint, uint32
 
 void NativeCodeCache::Flush()
 {
+  flushes++;
   pageMap.Invalidate();
   const size_t usedBytes = (size_t)(pEmitLoc - ptrNativeCodeBuffer); // nothing beyond this was ever code
   pEmitLoc = ptrNativeCodeBuffer;

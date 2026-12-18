@@ -179,6 +179,24 @@ static uint64 NextRoundDue()
     return nuonEnv.bPEPump ? std::min<uint64>(machineNextEvent, PE_NextPumpCycle()) : machineNextEvent;
 }
 
+// The turns of an MPE that come one after the other with nothing between them
+// are run without a round each: the first cycle at which there may be
+// something else, the next turn of another MPE, an event of the devices or
+// something that this MPE has left the round to do. The order of the turns and
+// the cycle of each are those of the rounds.
+static uint64 TurnsAloneUntil(const int running)
+{
+    const MPE &mpe = nuonEnv.mpe[running];
+    if (!(mpe.mpectl & MPECTRL_MPEGO) || (running == 3 && nuonEnv.MPE3wait_fieldCounter) ||
+        nuonEnv.trigger_render_video || !bRun || (nuonEnv.debugCtrl & NuonEnvironment::SystemReset))
+        return 0;
+    uint64 cycle = NextRoundDue();
+    for (int i = 0; i < 4; ++i)
+        if (i != running && (nuonEnv.mpe[i].mpectl & MPECTRL_MPEGO) && !(i == 3 && nuonEnv.MPE3wait_fieldCounter))
+            cycle = std::min(cycle, scheduler.nextMpeCycle[i]);
+    return cycle;
+}
+
 // Run the four MPEs, communication bus and devices up to the next video
 // field. The frontend and the dedicated worker use the same field boundary.
 // Two builds of one loop: paced (see Pace above) and an unlimited fast
@@ -256,11 +274,32 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
                         continue;
                     if (nextMpeCycle[i] <= schedulerCycle) {
                         if constexpr (waitLoops) WaitLoopTurnStarts(i);
-                        mpe.FetchDecodeExecute();
-                        const uint32 packets = mpe.cycleCounter;
-                        perf_packets[i] += packets;
-                        nextMpeCycle[i] = schedulerCycle + std::max(1u, packets);
-                        if constexpr (waitLoops) WaitLoopTurnEnded(mpe);
+                        for (uint64 alone = 0;;) {
+#ifdef USE_A64_JIT
+                            const auto turn = mpe.RunCompiledTurn();
+                            if (turn == MPE::CompiledTurn::None) mpe.FetchDecodeExecute();
+#else
+                            mpe.FetchDecodeExecute();
+#endif
+                            const uint32 packets = mpe.cycleCounter;
+                            perf_packets[i] += packets;
+                            const uint64 next = nextMpeCycle[i] = schedulerCycle + std::max(1u, packets);
+#ifdef USE_A64_JIT
+                            const uint32 waitLoopsBefore = waitLoopActive;
+#endif
+                            if constexpr (waitLoops) WaitLoopTurnEnded(mpe);
+#ifdef USE_A64_JIT
+                            if (turn == MPE::CompiledTurn::None) break;
+                            if (!alone || turn == MPE::CompiledTurn::Effects || waitLoopActive != waitLoopsBefore) {
+                                if (nextMpeCycle[i] != next) break; // parked
+                                alone = std::min({TurnsAloneUntil(i), nextCycle, waitLoopLimit, paced ? pace.limit : UINT64_MAX});
+                            }
+                            if (next >= alone) break;
+                            schedulerCycle = next;
+#else
+                            break;
+#endif
+                        }
                     }
                     nextCycle = std::min(nextCycle, nextMpeCycle[i]);
                 }

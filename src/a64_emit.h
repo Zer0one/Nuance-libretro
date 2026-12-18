@@ -84,7 +84,6 @@ enum A64TurnEnd
   A64END_IL,                // a non-native (IL) block ran: not expected on Arm64
   A64END_BUDGET,            // native turn: the packet budget (a64ChainPackets) was reached
   A64END_NO_CHAIN,          // native turn: chaining is off (limit 0, or MPE3 under the packet hack)
-  A64END_BRANCH_PENDING,    // native turn: ecuSkipCounter above 1 (delay slots still to run)
   A64END_HALTED,            // native turn: MPE stopped or halted by an exception
   A64END_ICACHE_INVALIDATE, // native turn: instruction cache invalidation pending
   A64END_BAIL,              // native turn: a block bailed out mid-block (interpretNextPacket)
@@ -92,6 +91,7 @@ enum A64TurnEnd
   A64END_BREAKPOINT,        // native turn: the next address is the breakpoint
   A64END_IRAM_DIRTY,        // native turn: the next address is in a local memory region marked for invalidation
   A64END_NO_BLOCK,          // native turn: no native block for the next address
+  A64END_EFFECTS,           // native turn: the packet may have changed more than its MPE and memory (DMA, a bus transfer)
   A64END_COUNT
 };
 // What the next packet was when a native turn ended for lack of a block.

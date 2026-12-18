@@ -1,4 +1,5 @@
 #include "basetypes.h"
+#include "EmitMEM.h"
 #include "EngineLog.h"
 #include "Handlers.h"
 #include "InstructionCache.h"
@@ -398,7 +399,11 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
       codeCache.X86Emit_MOVIR_Ptr((uintptr_t)&(codeCache.emitVars.mpe->cc), x86Reg::x86Reg_esi);
       codeCache.X86Emit_MOVIR_Ptr((uintptr_t)&(codeCache.emitVars.mpe->tempCC), x86Reg::x86Reg_edi);
 
+#ifdef USE_A64_JIT
+      if(bContainsBranch && !bSinglePacket)
+#else
       if(bContainsBranch)
+#endif
       {
         codeCache.X86Emit_MOVIM(exitAddress, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(codeCache.emitVars.mpe->pcfetchnext));
       }
@@ -436,8 +441,11 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
               codeCache.emitVars.a64ExitSlotBump = slotBump;
             }
           }
-#endif
 
+          if(bSinglePacket && A64PacketPathOf(pInstruction->instruction, true, true) == A64PacketPath::Reference)
+            Emit_ControlRegisterReference(&codeCache.emitVars, pInstruction->instruction);
+          else
+#endif
           ((NativeEmitHandler)(emitHandlers[pInstruction->instruction.fields[0]]))(&codeCache.emitVars,pInstruction->instruction);
         }
       }
@@ -495,6 +503,7 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
       codeCache.SetLabelPointer(0);
       codeCache.patchMgr.ApplyPatches();
     }
+    if(!bSinglePacket)
 #endif
     codeCache.X86Emit_MOVIM(exitAddress, x86MemPtr::x86MemPtr_dword,(uintptr_t)&(codeCache.emitVars.mpe->pcexec));
 
@@ -616,6 +625,51 @@ NativeCodeCacheEntryPoint SuperBlock::CompileBlock(const uint32 address, NativeC
     return (NativeCodeCacheEntryPoint)0;
   }
 }
+
+#ifdef USE_A64_JIT
+uint32 SuperBlock::CompilePacket(const InstructionCacheEntry &cached, const uint32 key, NativeCodeCache &codeCache)
+{
+  // Memory first, as in a block: an access that has to bail does so before anything else of the packet has run
+  InstructionCacheEntry packet;
+  packet.pcexec = cached.pcexec;
+  pMPE->DecodeMappedPacket(packet, DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST | DECOMPRESS_OPTIONS_SCHEDULE_MEM_FIRST);
+  if(packet.nuanceCount == 0 || packet.nuanceCount != cached.nuanceCount || packet.pcroute != cached.pcroute || !codeCache.IsExecutable())
+    return A64_EMIT_UNSUPPORTED;
+  const bool bAlone = packet.nuanceCount == (((packet.packetInfo & PACKETINFO_ECU) != 0) ? 2U : 1U);
+  for(uint32 i = 0; i < packet.nuanceCount; i++)
+  {
+    const Nuance &nuance = (Nuance &)(packet.nuances[FIXED_FIELD(i,0)]);
+    bool bSame = false;
+    for(uint32 j = 0; j < cached.nuanceCount && !bSame; j++)
+      bSame = !memcmp(&nuance, &cached.nuances[FIXED_FIELD(j,0)], sizeof(Nuance));
+    if(!bSame || A64PacketPathOf(nuance, emitHandlers[nuance.fields[0]] != 0, bAlone) == A64PacketPath::None)
+      return A64_EMIT_UNSUPPORTED;
+  }
+
+  const NativeCodeCache::WriteScope writeScope(codeCache);
+  if(codeCache.GetAvailableCodeBufferSize() <= 64 * sizeof(Nuance))
+    return A64_EMIT_NO_ROOM;
+  bCanEmitNativeCode = true;
+  memset(&a64Chain, 0, sizeof(a64Chain));
+  a64SlotPc[0] = a64SlotPc[1] = 0;
+  a64GuardedPacketPc = packet.pcexec; // a branch is not evaluated in the delay slots of another
+  a64GuardedNotRun = 0;
+  a64EmitFailure = A64_EMIT_OK;
+  startAddress = key;
+  exitAddress = packet.pcroute;
+  nextDelayCounter = 0;
+  packetsProcessed = 1;
+  numPackets = 1;
+  AddPacketToList(packet, 0);
+  AddInstructionsToList(packet, &packets[0], 0, false);
+  numInstructions = packet.nuanceCount + 2;
+  UpdateDependencyInfo();
+  bSinglePacket = true;
+  EmitCodeBlock(codeCache, false);
+  bSinglePacket = false;
+  return a64EmitFailure;
+}
+#endif
 
 void SuperBlock::PerformConstantPropagation()
 {

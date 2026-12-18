@@ -47,6 +47,7 @@ public:
   };
 
   void Flush();
+  uint32 flushes = 0; // times the code buffer was emptied: pointers into it from before are no good
   void FlushRegion(const uint32 start, const uint32 end)
   {
     pageMap.InvalidateRegion(start, end);
