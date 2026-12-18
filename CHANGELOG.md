@@ -61,6 +61,28 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   without an image of the folder. Save states are unchanged.
 
 ### Changed
+- External memory costs an MPE time (`src/MemoryWaits.cpp`). The instruction
+  and data caches of MPE0 and MPE3 are simulated with the shape that the
+  program or the firmware sets, and an access they do not hold stops the MPE
+  for the cycles measured on a real DVD-N501. Before, every packet took one
+  cycle wherever its code and data were. No rule is specific to a game. The
+  interpreter and the JITs count alike, and wait loops are still parked with
+  the same machine state.
+  - Programs that do not wait for the display run slower, closer to the
+    hardware and still faster than it. A piece in The Next Tetris (Classic,
+    level 1) crosses the playfield in 7.6 s instead of 3.1 s (14 to 15 s in a
+    recording of a Toshiba player); Doom's demo draws about 10 pictures a second
+    instead of 23 (6 in a recording of a DVD-N501). Merlin Racing and Tempest
+    3000 draw up to about a sixth fewer.
+  - The Samsung firmware (LLE) takes longer from power on to the film: 19.5 s
+    instead of 8.9 s with Riddick; HLE 9.3 s instead of 6.8 s.
+  - The host has less to run, on an Apple M4, in host seconds per second of the
+    machine (test harness, software renderer): the first 15 s of the Riddick
+    film from 0.82 to 0.68 in LLE and from 0.86 to 0.72 in HLE. Over 20 s of
+    the ten games with the same keys: Doom 37% less, The Next Tetris 27%,
+    Freefall 26%, Interactive Sampler 17%, Space Invaders XL 14%, Merlin Racing
+    12%, Iron Soldier 3 9%, Tempest 3000 6%, Ballistic and Jjangguneun the same.
+  - Save states hold the caches (slot revision 5): earlier slots are refused.
 - Arm64 JIT: a block goes straight on to the next one instead of returning to
   the C++ loop in between, with every check that ends a turn kept. The machine's
   state is the same, field by field. On top of the shorter code below, over the
@@ -353,6 +375,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501 with **PAL (50 Hz)**: the player could stay in its 525-line
+  raster, with the picture cropped and up to 1.5 s ahead of the sound. The race
+  in the firmware was decided by the missing memory waits. Riddick now switches
+  to 625 lines in 16 of 16 starts (8 LLE, 8 HLE), and the sound is within 10 to
+  50 ms of the picture in both.
 - Wait loops: an MPE in an idle loop was parked although an interrupt was
   about to be taken, so the handler's work was skipped with the loop. Not seen
   in a game with the turns of that version; with longer turns Tempest 3000

@@ -776,10 +776,12 @@ do_mdmacmd: // for batch commands
         case 0x08:
           //dcachectl
           dcachectl = data;
+          CachesFromRegisters();
           return;
         case 0x0C:
           //icachectl
           icachectl = data;
+          CachesFromRegisters();
           return;
       }
     }

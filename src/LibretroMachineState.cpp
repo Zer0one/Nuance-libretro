@@ -92,6 +92,15 @@ void transfer(Stream &s, NuonEnvironment &machine)
         words(s, m.configa, m.configb, m.dcachectl, m.icachectl, m.vdmactla,
               m.vdmactlb, m.vdmaptra, m.vdmaptrb, m.ecuSkipCounter,
               m.interpretNextPacket, m.cycleCounter);
+        if (m.HasCaches()) {
+            if constexpr (std::is_same_v<Stream, Read>) m.CachesFromRegisters();
+            for (MpeCache *cache : {&m.dataCache, &m.codeCache}) {
+                word(s, cache->lastWay);
+                registers(s, cache->tags);
+                if constexpr (std::is_same_v<Stream, Read>)
+                    cache->SetLastWay(cache->lastWay < cache->ways ? cache->lastWay : 0);
+            }
+        }
     }
 }
 

@@ -1894,6 +1894,163 @@ void NativeCodeCache::X86Emit_CALLI(uintptr_t offset, uint16 seg)
   }
 }
 
+// --- Waiting for external memory (MemoryWaits.h) ---
+
+template<MemoryAccess access> static void __fastcall WaitedAccess(MPE * const mpe, const size_t address)
+{
+  mpe->WaitedAccess((uint32)address, access);
+}
+
+static uintptr_t WaitedAccessFunction(const MemoryAccess access)
+{
+  switch(access)
+  {
+    case MemoryAccess::Load:  return (uintptr_t)WaitedAccess<MemoryAccess::Load>;
+    case MemoryAccess::Store: return (uintptr_t)WaitedAccess<MemoryAccess::Store>;
+    default:                  return (uintptr_t)WaitedAccess<MemoryAccess::Code>;
+  }
+}
+
+#ifdef USE_ASMJIT
+// 'address': a 32-bit register or a constant. Keeps every register that the handlers use except
+// r15; no xmm register holds anything where memory is reached
+static void EmitWaitCall(asmjit::x86::Assembler &a, const MPE * const mpe, const asmjit::Operand &address, const uint32 alignment, const MemoryAccess access)
+{
+  using namespace asmjit;
+  a.push(x86::rax);
+  a.push(x86::rcx);
+  a.push(x86::rdx);
+#ifdef _WIN32
+  const x86::Gp arg0 = x86::rcx, arg1 = x86::rdx;
+  a.sub(x86::rsp, 32);
+#else
+  const x86::Gp arg0 = x86::rdi, arg1 = x86::rsi;
+  a.push(x86::rsi);
+  a.push(x86::rdi);
+#endif
+  if(address.is_imm())
+    a.mov(arg1.r32(), address.as<Imm>());
+  else if(address.as<x86::Gp>() != arg1.r32())
+    a.mov(arg1.r32(), address.as<x86::Gp>());
+  if(alignment > 1)
+    a.and_(arg1.r32(), ~(alignment - 1));
+  a.mov(arg0, (uint64_t)(uintptr_t)mpe);
+  a.mov(x86::r15, (uint64_t)WaitedAccessFunction(access));
+  a.call(x86::r15);
+#ifdef _WIN32
+  a.add(x86::rsp, 32);
+#else
+  a.pop(x86::rdi);
+  a.pop(x86::rsi);
+#endif
+  a.pop(x86::rdx);
+  a.pop(x86::rcx);
+  a.pop(x86::rax);
+}
+#endif
+
+void NativeCodeCache::EmitWait(const uint32 address, const MemoryAccess access)
+{
+  MPE &mpe = *emitVars.mpe;
+  const MpeCache &cache = (access == MemoryAccess::Code) ? mpe.codeCache : mpe.dataCache;
+  const uint32 block = address >> cache.blockShift, set = block & (cache.Sets() - 1);
+  const bool bExternal = address >= MAIN_BUS_BASE;
+#ifdef USE_ASMJIT
+  if(asmjitAs)
+  {
+    using namespace asmjit;
+    auto &a = *asmjitAs;
+    const Label done = a.new_label();
+    if(bExternal)
+    {
+      a.mov(x86::r15, (uint64_t)(uintptr_t)&cache.lastTags);
+      a.mov(x86::r15, x86::qword_ptr(x86::r15));
+      a.cmp(x86::dword_ptr(x86::r15, (int32_t)(set * sizeof(uint32))), block);
+      a.je(done);
+    }
+    EmitWaitCall(a, &mpe, Imm(address), 1, access);
+    a.bind(done);
+    return;
+  }
+#endif
+  uint8 *jump = nullptr;
+  const auto Emit32 = [this](const uint32 value) { memcpy(pEmitLoc, &value, sizeof(value)); pEmitLoc += sizeof(value); };
+  if(bExternal)
+  {
+    //push eax; mov eax, [lastTags]; cmp dword ptr [eax + set * 4], block; pop eax; je done
+    *pEmitLoc++ = 0x50;
+    *pEmitLoc++ = 0xA1;
+    Emit32((uint32)(uintptr_t)&cache.lastTags);
+    *pEmitLoc++ = 0x81;
+    *pEmitLoc++ = 0xB8;
+    Emit32(set * sizeof(uint32));
+    Emit32(block);
+    *pEmitLoc++ = 0x58;
+    *pEmitLoc++ = 0x74;
+    jump = pEmitLoc++;
+  }
+  //pushad; mov edx, address; mov ecx, mpe; call; popad
+  *pEmitLoc++ = 0x60;
+  *pEmitLoc++ = 0xBA;
+  Emit32(address);
+  *pEmitLoc++ = 0xB9;
+  Emit32((uint32)(uintptr_t)&mpe);
+  X86Emit_CALLI(WaitedAccessFunction(access), 0);
+  *pEmitLoc++ = 0x61;
+  if(jump)
+    *jump = (uint8)(pEmitLoc - (jump + 1));
+}
+
+void NativeCodeCache::EmitWait(const x86Reg address, const uint32 alignment, const MemoryAccess access)
+{
+  MPE &mpe = *emitVars.mpe;
+  const uint32 firstAddress = mpe.HasVisibleDataTags() ? MPE_DTAGS_BASE : MAIN_BUS_BASE;
+#ifdef USE_ASMJIT
+  if(asmjitAs)
+  {
+    using namespace asmjit;
+    const MpeCache &cache = mpe.dataCache;
+    auto &a = *asmjitAs;
+    const x86::Gp reg = NuanceJit::toGp32(address);
+    const Label done = a.new_label();
+    a.cmp(reg, firstAddress);
+    a.jb(done);
+    a.mov(x86::r10d, reg);
+    a.shr(x86::r10d, cache.blockShift);
+    a.mov(x86::r11d, x86::r10d);
+    a.and_(x86::r11d, cache.Sets() - 1);
+    a.mov(x86::r15, (uint64_t)(uintptr_t)&cache.lastTags);
+    a.mov(x86::r15, x86::qword_ptr(x86::r15));
+    a.cmp(x86::r10d, x86::dword_ptr(x86::r15, x86::r11, 2));
+    a.je(done);
+    EmitWaitCall(a, &mpe, reg, alignment, access);
+    a.bind(done);
+    return;
+  }
+#endif
+  const uint8 reg = (uint8)((uint32)address & 7);
+  //cmp reg, firstAddress; jb done; pushad; mov edx, reg; and edx, -alignment; mov ecx, mpe; call; popad
+  *pEmitLoc++ = 0x81;
+  *pEmitLoc++ = 0xF8 | reg;
+  memcpy(pEmitLoc, &firstAddress, sizeof(firstAddress));
+  pEmitLoc += sizeof(firstAddress);
+  *pEmitLoc++ = 0x72;
+  uint8 * const jump = pEmitLoc++;
+  *pEmitLoc++ = 0x60;
+  *pEmitLoc++ = 0x8B;
+  *pEmitLoc++ = 0xD0 | reg;
+  *pEmitLoc++ = 0x83;
+  *pEmitLoc++ = 0xE2;
+  *pEmitLoc++ = (uint8)(0U - alignment);
+  *pEmitLoc++ = 0xB9;
+  const uint32 mpeAddress = (uint32)(uintptr_t)&mpe;
+  memcpy(pEmitLoc, &mpeAddress, sizeof(mpeAddress));
+  pEmitLoc += sizeof(mpeAddress);
+  X86Emit_CALLI(WaitedAccessFunction(access), 0);
+  *pEmitLoc++ = 0x61;
+  *jump = (uint8)(pEmitLoc - (jump + 1));
+}
+
 void NativeCodeCache::X86Emit_JMPI(uint8 *target, uint16 seg)
 {
   const int32 offset = (int32)(target - (pEmitLoc + 2));

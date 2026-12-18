@@ -3,6 +3,7 @@
 
 #include "basetypes.h"
 #include "EmitMisc.h"
+#include "MemoryWaits.h"
 #include "PageMap.h"
 #include "PatchManager.h"
 #include "X86EmitTypes.h"
@@ -628,6 +629,11 @@ public:
   PatchManager patchMgr;
   PageMap pageMap;
   EmitterVariables emitVars;
+
+  // What external memory costs (MemoryWaits.h): an access to a constant address...
+  void EmitWait(uint32 address, MemoryAccess access);
+  // ... and one through a register, before the address is cut to its bank and to 'alignment'
+  void EmitWait(x86Reg address, uint32 alignment, MemoryAccess access);
 
 #ifdef USE_ASMJIT
   // asmjit state for 64-bit JIT code generation

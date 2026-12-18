@@ -159,7 +159,7 @@ The title shows the nominal NUON field rate. **Output** counts completed fields 
 
 The Input options select a D-pad, a native NUON analog stick, or a spinner driven by the left stick or mouse. In spinner mode, movement temporarily advertises a quadrature spinner to the game. D-pad input takes priority immediately. Sensitivity, inertia and direction apply to spinner mode. Changing the profile updates the emulated controller, which a game may report as a controller change.
 
-Use **Quick Menu → Save State / Load State** to save and resume the NUON machine. Slots work by capturing the active devices, including MPEG playback when the core is built with DVD support. The core compares the mounted program and disc with the slot before restoring it. Renaming a file does not change its identity. Slots saved before the single MPEG decoder (16 December 2026), before the official CD drive model or before the shared disc drive (both 17 December 2026) are refused. On Tempest 3000, a slot saved with the CHD has been reopened from its equivalent ISO in a fresh RetroArch session. The first frame after loading shows the captured picture.
+Use **Quick Menu → Save State / Load State** to save and resume the NUON machine. Slots work by capturing the active devices, including MPEG playback when the core is built with DVD support. The core compares the mounted program and disc with the slot before restoring it. Renaming a file does not change its identity. Slots saved before the single MPEG decoder (16 December 2026), before the official CD drive model or before the shared disc drive (both 17 December 2026), or before external memory cost time (18 December 2026), are refused. On Tempest 3000, a slot saved with the CHD has been reopened from its equivalent ISO in a fresh RetroArch session. The first frame after loading shows the captured picture.
 
 A program's CD in the disc drive (Doom reads it through the HAL) resumes at the saved packet and machine cycle. Open BIOS files keep their NUON descriptor, access mode and byte position. Loading reopens regular files relative to the mounted program and checks their contents. Missing, changed or unreadable files prevent restoration. Loading a slot never recreates or truncates a backing file. When restoring MPEG playback, the decoder replays the saved cell up to the captured position. Later positions in long cells can take longer to load.
 
@@ -758,6 +758,24 @@ block: if the emulation is too slow for that, it misses blocks and the sound is 
 Audio is implemented using the miniaudio library (bundled) which auto-detects
 PulseAudio, ALSA, WASAPI or other available backends.
 The emulator supports all DAC configurations made possible through the Nuon BIOS audio routines.
+
+### External memory waits
+
+Only MPE0 and MPE3 reach external memory (the Main Bus at $40000000, the System
+Bus at $80000000 and the ROM) directly, each through a data cache and an
+instruction cache. The emulator simulates the tags of these caches, with the
+shape that `dcachectl` and `icachectl` ask for, and an access that its cache
+does not hold stops the MPE for the cycles that the bus takes to bring the
+block: 46 on the Main Bus and 50 on the System Bus for 32 bytes, 63 and 68 for
+64. The Nuance BIOS starts programs with the caches of the BIOS manual, 4 KB
+for instructions and 3 KB for data; the Samsung firmware sets its own.
+
+The shape of the caches is documented by VM Labs; the cycles were measured on a
+Samsung DVD-N501 by others (see [UPSTREAM.md](UPSTREAM.md)). Not modelled, for
+want of a measurement or left for later: writing changed blocks back, the bus
+shared with DMA, how long a DMA takes and the two extra cycles of a taken
+branch. There is no setting: the interpreter and both JITs count alike, in the
+libretro core and in the standalone app (`src/MemoryWaits.h`).
 
 ### Multi-cycle instructions
 

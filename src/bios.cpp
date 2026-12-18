@@ -211,6 +211,29 @@ void UnimplementedCacheHandler(MPE &mpe)
   //::MessageBox(NULL,"This BIOS Handler does nothing","Unimplemented Cache Routine",MB_OK);
 }
 
+//The caches hold tags only (MemoryWaits.h): memory is never behind them, so the two DCacheSync
+//calls have nothing to write back
+static void DCacheInvalidateRegion(MPE &mpe)
+{
+  mpe.InvalidateDataCache(mpe.regs[0], mpe.regs[1]);
+}
+
+static void DCacheFlush(MPE &mpe)
+{
+  mpe.dataCache.Empty();
+}
+
+static void CacheConfigX(MPE &mpe)
+{
+  if(mpe.HasCaches())
+    mpe.ConfigureCaches(mpe.regs[0], mpe.regs[1]);
+}
+
+bool IsCacheBiosHandler(const NuonBiosHandler handler)
+{
+  return handler == UnimplementedCacheHandler || handler == DCacheInvalidateRegion || handler == DCacheFlush;
+}
+
 void UnimplementedCommHandler(MPE &mpe)
 {
 #ifdef ENABLE_EMULATION_MESSAGEBOXES
@@ -483,8 +506,8 @@ NullBiosHandler, //_ControllerExtendedInfo (7)
 TimeOfDay, //_TimeOfDay (8)
 UnimplementedCacheHandler, //_DCacheSyncRegion (9)
 UnimplementedCacheHandler, //_DCacheSync (10)
-UnimplementedCacheHandler, //_DCacheInvalidateRegion (11)
-UnimplementedCacheHandler, //_DCacheFlush (12)
+DCacheInvalidateRegion, //_DCacheInvalidateRegion (11)
+DCacheFlush, //_DCacheFlush (12)
 TimerInit, //_TimerInit (13)
 TimeElapsed, //_TimeElapsed (14)
 AssemblyBiosHandler, //_TimeToSleep (15)
@@ -569,7 +592,7 @@ MediaRead, //_MediaRead (93)
 MediaWrite, //_MediaWrite (94)
 MediaIoctl, //_MediaIoctl (95)
 SpinWait, //_spinwait (96)
-UnimplementedCacheHandler, //_CacheConfigX (97)
+CacheConfigX, //_CacheConfigX (97)
 PlayerROM_LoadGame, //_LoadGame (98)
 PE_Load,
 DMAWait, //_Dma_wait (100)

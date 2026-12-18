@@ -283,7 +283,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
 #endif
                             const uint32 packets = mpe.cycleCounter;
                             perf_packets[i] += packets;
-                            const uint64 next = nextMpeCycle[i] = schedulerCycle + std::max(1u, packets);
+                            const uint64 next = nextMpeCycle[i] = schedulerCycle + std::max(1u, packets) + mpe.waitCycles;
 #ifdef USE_A64_JIT
                             const uint32 waitLoopsBefore = waitLoopActive;
 #endif

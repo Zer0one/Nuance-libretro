@@ -156,6 +156,7 @@ private:
       uint32 numExits;
       uint32 exitCode[2];        // after the packet: leave the block when the counter holds this code
       uint32 exitNotRun[2];      // packets that do not run when it does
+      uint32 exitCodeEnd[2];     // the end of the code that has run: past the packet's if a no-op follows
     } actions[5];
     bool bNormalise;             // at the end of the block: a taken branch's code becomes 1 again
   } a64Chain;
@@ -164,6 +165,9 @@ private:
   void A64EmitChainPacketEnd(NativeCodeCache &codeCache, const uint32 pc);
   bool A64IsLinkable() const;
 #endif
+  // What fetching the code costs (MemoryWaits.h): up to where the packets emitted so far have fetched it
+  uint32 fetchedCodeEnd = 0, fetchedBlock = 0;
+  void EmitCodeWaits(NativeCodeCache &codeCache, const uint32 end);
   static constexpr bool bAllowBlockCompile = (COMPILE_TYPE != SuperBlockCompileType::SUPERBLOCKCOMPILETYPE_IL_SINGLE);
 };
 

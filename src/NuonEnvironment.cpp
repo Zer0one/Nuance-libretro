@@ -857,6 +857,12 @@ void NuonEnvironment::Init(bool bootMiniBios, bool preserveExternalRam)
 
   for(uint32 i = 0; i < 4; i++)
     mpe[i].Init(i, mainBusDRAM, systemBusDRAM, flashEEPROM.GetBasePointer());
+  //The Samsung firmware sets its caches itself
+  if(bootMiniBios)
+  {
+    mpe[0].ConfigureCaches(BIOS_DCACHECTL, BIOS_ICACHECTL);
+    mpe[3].ConfigureCaches(BIOS_DCACHECTL, BIOS_ICACHECTL);
+  }
 
   //mpe[0].mpeStartAddress = 0x20000000;
   //mpe[0].mpeEndAddress = 0x207FFFFF;

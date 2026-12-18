@@ -314,7 +314,8 @@ static uint32 A64BranchTarget(const Nuance &nuance, bool &bDelayed, bool &bAlway
 
 // Whether the block may go on to the next one by itself. Not if it has an instruction that can
 // change what MPE::RunCompiledCode looks at between two blocks: a return from an interrupt (intctl),
-// a store to intclr, after which a lower interrupt may be due, or to excepclr. Nothing else in a
+// a store to intclr, after which a lower interrupt may be due, to excepclr or to the cache
+// registers, whose shape compiled code has in it. Nothing else in a
 // block writes the registers of interrupts, exceptions and mpectl: those packets are not for blocks.
 bool SuperBlock::A64IsLinkable() const
 {
@@ -337,7 +338,7 @@ bool SuperBlock::A64IsLinkable() const
       case Handler_StoreVectorControlRegisterAbsolute:
       {
         const uint32 reg = (uint32)nuance.fields[FIELD_MEM_TO] & 0x1FF0U;
-        if(reg < 0x40U || (reg >= 0xD0U && reg < 0x1E0U))
+        if(reg < 0x40U || (reg >= 0xD0U && reg < 0x1E0U) || reg == 0xFF0U)
           return false;
         break;
       }
@@ -348,6 +349,57 @@ bool SuperBlock::A64IsLinkable() const
   return true;
 }
 #endif
+
+// A load through a register: its address is only known when it runs
+static bool IsIndirectLoad(const Nuance &nuance)
+{
+  return nuance.fields[0] == Handler_LoadScalarLinear || (nuance.fields[0] >= Handler_LoadByteLinear && nuance.fields[0] <= Handler_LoadPixelZBilinearXY);
+}
+
+// Whether an instruction has a constant address that may cost something: external memory or the data tags.
+// PropagateConstants_MEM.cpp makes these; the instruction set itself has none.
+static bool IsConstantAccess(const Nuance &nuance, uint32 &address, MemoryAccess &access)
+{
+  address = 0;
+  access = MemoryAccess::Load;
+  switch(nuance.fields[0])
+  {
+    case Handler_LoadByteAbsolute:
+    case Handler_LoadWordAbsolute:
+    case Handler_LoadScalarAbsolute:
+    case Handler_LoadShortVectorAbsolute:
+    case Handler_LoadVectorAbsolute:
+    case Handler_LoadPixelAbsolute:
+    case Handler_LoadPixelZAbsolute:
+      address = (uint32)nuance.fields[FIELD_MEM_FROM];
+      break;
+    case Handler_StoreScalarAbsolute:
+    case Handler_StoreScalarImmediate:
+    case Handler_StoreShortVectorAbsolute:
+    case Handler_StoreVectorAbsolute:
+    case Handler_StorePixelAbsolute:
+    case Handler_StorePixelZAbsolute:
+      address = (uint32)nuance.fields[FIELD_MEM_TO];
+      access = MemoryAccess::Store;
+      break;
+  }
+  return address >= MPE_DTAGS_BASE;
+}
+
+// The code up to 'end' that the packets before have not fetched: that of a packet, and of the NOPs
+// before it, which are not in the list
+void SuperBlock::EmitCodeWaits(NativeCodeCache &codeCache, const uint32 end)
+{
+  const MpeCache &cache = pMPE->codeCache;
+  if(fetchedCodeEnd >= MAIN_BUS_BASE && fetchedCodeEnd < end && cache.ways)
+    for(uint32 block = fetchedCodeEnd >> cache.blockShift; block <= (end - 1) >> cache.blockShift; block++)
+      if(block != fetchedBlock)
+      {
+        codeCache.EmitWait(block << cache.blockShift, MemoryAccess::Code);
+        fetchedBlock = block;
+      }
+  fetchedCodeEnd = end;
+}
 
 bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsBranch)
 {
@@ -378,12 +430,22 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
   {
     uint8 * const entryPoint = codeCache.GetEmitPointer();
     Nuance* ptrEmitNuance = (Nuance *)entryPoint;
+    uint32 constantAddress = 0; // of the packet's access to memory
+    MemoryAccess constantAccess = MemoryAccess::Load;
+    uint32 codeEnd = startAddress; // of the code that the packets so far have fetched, with the NOPs that are not in the list
 
     for(uint32 i = numInstructions; i > 0; i--)
     {
       const uint32 flags = pInstruction->flags;
       if(!(flags & (SUPERBLOCKINFO_PACKETSTART | SUPERBLOCKINFO_PACKETEND)))
       {
+        uint32 address;
+        MemoryAccess access;
+        if(IsConstantAccess(pInstruction->instruction, address, access))
+        {
+          constantAddress = address;
+          constantAccess = access;
+        }
         if(!(flags & SUPERBLOCKINFO_DEAD))
         {
           numLiveInstructions++;
@@ -423,8 +485,12 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
           numLiveInstructions++;
 
           ptrEmitNuance->fields[0] = Handler_CheckECUSkipCounter;
-          ptrEmitNuance->fields[1] = 0;
-          ptrEmitNuance->fields[2] = 0;
+          //the packet's code and its constant address, for what reaching them costs
+          ptrEmitNuance->fields[1] = codeEnd;
+          ptrEmitNuance->fields[2] = codeEnd = (i == 1) ? exitAddress : pInstruction->packet->pcroute;
+          ptrEmitNuance->fields[3] = constantAddress;
+          ptrEmitNuance->fields[4] = (size_t)constantAccess;
+          constantAddress = 0;
           ptrEmitNuance++;
         }
       }
@@ -494,12 +560,24 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
     bool bAlwaysTaken = false;
 #endif
 
+    fetchedBlock = 0;
+    fetchedCodeEnd = startAddress;
+#ifdef USE_A64_JIT
+    if(bSinglePacket)
+      fetchedCodeEnd = packets[0].pcexec;
+#endif
+    uint32 constantAddress;
+    MemoryAccess constantAccess;
+
     for(uint32 i = numInstructions; i > 0; i--)
     {
       codeCache.emitVars.pInstructionEntry = pInstruction;
       const uint32 flags = pInstruction->flags;
       if(!(flags & (SUPERBLOCKINFO_PACKETSTART | SUPERBLOCKINFO_PACKETEND)))
       {
+        if(pMPE->dataCache.ways && IsConstantAccess(pInstruction->instruction, constantAddress, constantAccess) &&
+           (constantAddress >= MAIN_BUS_BASE || pMPE->HasVisibleDataTags()))
+          codeCache.EmitWait(constantAddress, constantAccess);
         if(!(flags & SUPERBLOCKINFO_DEAD))
         {
           numLiveInstructions++;
@@ -544,6 +622,7 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
       }
       else if(flags & SUPERBLOCKINFO_PACKETSTART)
       {
+        EmitCodeWaits(codeCache, pInstruction->packet->pcroute);
         //Emit SaveRegs or SaveFlags only if the packet contains live instructions
         if(pInstruction->packet->liveCount)
         {
@@ -583,6 +662,11 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
       // initialization above for the full explanation
       pInstruction++;
     }
+
+#ifdef USE_A64_JIT
+    if(!bSinglePacket && (numDelayedBranches || !bAlwaysTaken))
+#endif
+      EmitCodeWaits(codeCache, exitAddress);
 
 #ifdef USE_A64_JIT
     if(a64Chain.bNormalise)
@@ -1050,10 +1134,11 @@ uint32 SuperBlock::PerformDeadCodeElimination()
         scalarRegMaskNext &= ~scalarInDep;
         miscRegMaskNext &= ~miscInDep;
 
-        if(!bLocked && !(scalarOutDep | miscOutDep))
+        if(!bLocked && !(scalarOutDep | miscOutDep) && !(pMPE->dataCache.ways && IsIndirectLoad(instructions[i].instruction)))
         {
           //If there are no output dependencies then the current instruction can be eliminated.
-          //Locked instructions must not be eliminated (e.g. memory stores to control registers)
+          //Locked instructions must not be eliminated (e.g. memory stores to control registers),
+          //nor loads that may have to wait for external memory and bring it into the cache
           numLive--;
           instructions[i].flags |= SUPERBLOCKINFO_DEAD;
         }
@@ -1308,6 +1393,10 @@ void SuperBlock::A64EmitChainPacketEnd(NativeCodeCache &codeCache, const uint32 
       codeCache.X86Emit_CMPIR((intptr_t)action.exitCode[e], x86Reg::x86Reg_eax);
       codeCache.X86Emit_JCC_Label(X86_CC_NZ, 0);
       codeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, counter);
+      const uint32 savedEnd = fetchedCodeEnd, savedBlock = fetchedBlock;
+      EmitCodeWaits(codeCache, action.exitCodeEnd[e]);
+      fetchedCodeEnd = savedEnd; // what comes after has not been this way
+      fetchedBlock = savedBlock;
       vars->a64ExitNotRun = action.exitNotRun[e];
       Emit_ExitBlock(vars);
       vars->a64ExitNotRun = 0;
@@ -1606,6 +1695,7 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
                         A64Chain::Action &action = actions[at];
                         action.exitCode[action.numExits] = A64_CHAIN_CODE_BASE + q;
                         action.exitNotRun[action.numExits] = last - ends;
+                        action.exitCodeEnd[action.numExits] = entries[ends]->pcroute;
                         action.numExits++;
                       }
                     }

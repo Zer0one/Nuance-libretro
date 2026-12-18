@@ -215,6 +215,7 @@ set(NUANCE_SOURCES
     src/media.cpp
     src/memory.cpp
     src/MemoryManager.cpp
+    src/MemoryWaits.cpp
     src/mpe.cpp
     src/mpe_rom.cpp
     src/MPEControlRegisters.cpp

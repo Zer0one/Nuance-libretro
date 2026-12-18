@@ -21,6 +21,9 @@ extern NuonEnvironment nuonEnv;
 static inline void Emit_MapBank(EmitterVariables * const vars, const x86Reg offset, const uint32 alignment = 1)
 {
   NativeCodeCache& cc = vars->mpe->nativeCodeCache;
+  // Here the register still has the whole address, and the access is sure to take place
+  if(vars->mpe->dataCache.ways)
+    cc.EmitWait(offset, alignment, (vars->pInstructionEntry->instruction.fields[0] >= Handler_StoreScalarAbsolute) ? MemoryAccess::Store : MemoryAccess::Load);
 #ifdef USE_A64_JIT
   // Pointer and mask are side by side in a table of the MPE, read at once
   cc.A64_MapBank(offset, alignment);

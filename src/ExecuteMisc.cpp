@@ -5,6 +5,8 @@
 
 void Execute_CheckECUSkipCounter(MPE &mpe, const uint32 pRegs[48], const Nuance &nuance)
 {
+  mpe.WaitForCode((uint32)nuance.fields[1], (uint32)nuance.fields[2]);
+  mpe.WaitForData((uint32)nuance.fields[3], (MemoryAccess)nuance.fields[4]);
   if(mpe.ecuSkipCounter)
   {
     mpe.ecuSkipCounter--;

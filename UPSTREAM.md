@@ -115,6 +115,16 @@ git log --oneline upstream/master..jake74/macos-arm64
   (official: Enabled): with the machine scheduler the Tempest 3000 level
   select works without it. Candidate for removal upstream (ROADMAP).
 
+## Measurements and documents used
+
+No code was taken from these. They give the figures of `src/MemoryWaits.cpp`.
+
+| Source | Used for |
+| --- | --- |
+| VM Labs, *NUON Multi-Media Architecture*, rev. 26, in [cubanismo/nuon-sdk](https://github.com/cubanismo/nuon-sdk/blob/main/vmlabs/doc/NUON-Architecture-26-OEM.pdf) | Shape, search order and tag RAM of the MPE caches (p. 14-16, 57-58) |
+| [jim-edwards/nuon-probe](https://github.com/jim-edwards/nuon-probe/tree/disc-v1.4/docs/results), run on a Samsung DVD-N501 | Cycles of a miss on the Main Bus, the way that a miss replaces, stores allocate |
+| [MoparStephen/SpeedTest](https://github.com/MoparStephen/SpeedTest), run on a Samsung DVD-N501 | Cycles of a miss on the System Bus (nuon-probe has 72 for 32 bytes where this gives about 50) |
+
 ## Merged local history
 
 | Source | Revision | How |

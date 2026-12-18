@@ -30,6 +30,19 @@ static constexpr int8 pixel_type_width[16] = {
 
 extern NuonEnvironment nuonEnv;
 
+//The memory of a load or a store, and what reaching it costs (MemoryWaits.h)
+static inline void *LoadPointer(MPE &mpe, const uint32 address)
+{
+  mpe.WaitForData(address, MemoryAccess::Load);
+  return nuonEnv.GetPointerToMemory(mpe.mpeIndex, address);
+}
+
+static inline void *StorePointer(MPE &mpe, const uint32 address)
+{
+  mpe.WaitForData(address, MemoryAccess::Store);
+  return nuonEnv.GetPointerToMemory(mpe.mpeIndex, address);
+}
+
 //Byte offset of a bilinear address: the pixel offset scaled by the pixel width. MPEG and 4-bit
 //pixels (negative widths) take the byte address, as the pixel loads do (a negative shift count
 //would move the offset into the top address bits)
@@ -472,7 +485,7 @@ void Execute_LoadScalarLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &nu
 
   if((address < MPE_CTRL_BASE) || (address >= MPE_RESV_BASE))
   {
-    mpe.regs[dest] = SwapBytes(*((uint32 *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, address & 0xFFFFFFFC)));
+    mpe.regs[dest] = SwapBytes(*((uint32 *)LoadPointer(mpe, address & 0xFFFFFFFC)));
   }
   else
   {
@@ -947,7 +960,7 @@ void Execute_LoadByteLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &nuan
   // is not needed here
   const uint32 address = pRegs[nuance.fields[FIELD_MEM_FROM]];
 
-  const uint32 data = *((uint8 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address)));
+  const uint32 data = *((uint8 *)(LoadPointer(mpe, address)));
   mpe.regs[nuance.fields[FIELD_MEM_TO]] = data << 24;
 }
 
@@ -957,7 +970,7 @@ void Execute_LoadByteBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuance &
   address = (mpe.uvbase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[UVC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadByteAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadByteAbsolute(mpe,pRegs,newNuance);
@@ -969,7 +982,7 @@ void Execute_LoadByteBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuance &
   address = (mpe.xybase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[XYC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadByteAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadByteAbsolute(mpe,pRegs,newNuance);
@@ -984,7 +997,7 @@ void Execute_LoadWordLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &nuan
   const uint32 dest = (uint32_t)nuance.fields[FIELD_MEM_TO];
   const uint32 address = pRegs[nuance.fields[FIELD_MEM_FROM]];
 
-  const uint8* const memPtr = (uint8 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address & 0xFFFFFFFE));
+  const uint8* const memPtr = (uint8 *)(LoadPointer(mpe, address & 0xFFFFFFFE));
   uint32 data = ((uint32)memPtr[0]) << 24;
   data |= ((uint32)memPtr[1]) << 16;
 
@@ -997,7 +1010,7 @@ void Execute_LoadWordBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuance &
   address = (mpe.uvbase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[UVC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadWordAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadWordAbsolute(mpe,pRegs,newNuance);
@@ -1009,7 +1022,7 @@ void Execute_LoadWordBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuance &
   address = (mpe.xybase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[XYC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadWordAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadWordAbsolute(mpe,pRegs,newNuance);
@@ -1021,7 +1034,7 @@ void Execute_LoadScalarBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuance
   address = (mpe.uvbase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[UVC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadScalarAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadScalarAbsolute(mpe,pRegs,newNuance);
@@ -1033,7 +1046,7 @@ void Execute_LoadScalarBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuance
   address = (mpe.xybase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[XYC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadScalarAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadScalarAbsolute(mpe,pRegs,newNuance);
@@ -1063,7 +1076,7 @@ void Execute_LoadShortVectorLinear(MPE &mpe, const uint32 pRegs[48], const Nuanc
   // CTRL space have no defined behavior, so the special-case used by ld_s / ld_v
   // is not needed here
   const uint32 dest = (uint32_t)nuance.fields[FIELD_MEM_TO];
-  const uint8 * const ptr = (uint8 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,pRegs[nuance.fields[FIELD_MEM_FROM]] & 0xFFFFFFF8));
+  const uint8 * const ptr = (uint8 *)(LoadPointer(mpe, pRegs[nuance.fields[FIELD_MEM_FROM]] & 0xFFFFFFF8));
   uint32 data[4] = {*((uint32 *)(ptr + 0)),*((uint32 *)(ptr + 2)),*((uint32 *)(ptr + 4)),*((uint32 *)(ptr + 6))};
   SwapVectorBytes(data);
   data[0] &= 0xFFFF0000;
@@ -1083,7 +1096,7 @@ void Execute_LoadShortVectorBilinearUV(MPE &mpe, const uint32 pRegs[48], const N
   address = (mpe.uvbase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[UVC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadShortVectorAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadShortVectorAbsolute(mpe,pRegs,newNuance);
@@ -1095,6 +1108,7 @@ void Execute_LoadShortVectorBilinearXY(MPE &mpe, const uint32 pRegs[48], const N
   address = (mpe.xybase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[XYC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadShortVectorAbsolute;
+  mpe.WaitForData(address, MemoryAccess::Load);
   newNuance.fields[FIELD_MEM_POINTER] = (size_t)mpe.GetPointerToMemoryBank(address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
@@ -1105,7 +1119,7 @@ void Execute_LoadVectorLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &nu
 {
   const uint32 address = pRegs[nuance.fields[FIELD_MEM_FROM]];
   uint32 * const destPtr = &mpe.regs[nuance.fields[FIELD_MEM_TO]];
-  const uint32 * const srcPtr = (uint32 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address & 0xFFFFFFF0));
+  const uint32 * const srcPtr = (uint32 *)(LoadPointer(mpe, address & 0xFFFFFFF0));
 
   if((address < MPE_CTRL_BASE) || (address >= MPE_RESV_BASE))
   {
@@ -1130,7 +1144,7 @@ void Execute_LoadVectorBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuance
   address = (mpe.uvbase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[UVC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadVectorAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadVectorAbsolute(mpe,pRegs,newNuance);
@@ -1142,7 +1156,7 @@ void Execute_LoadVectorBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuance
   address = (mpe.xybase & 0xFFFFFFFC) + BilinearByteOffset(address, pRegs[XYC_REG]);
   Nuance newNuance;
   newNuance.fields[FIELD_MEM_HANDLER] = (size_t)Execute_LoadVectorAbsolute;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   newNuance.fields[FIELD_MEM_FROM] = address;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   Execute_LoadVectorAbsolute(mpe,pRegs,newNuance);
@@ -1155,7 +1169,7 @@ void Execute_LoadPixelLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &nua
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_LINEAR_INDIRECT;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   newNuance.fields[FIELD_MEM_FROM] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   Execute_LoadPixelAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1176,7 +1190,7 @@ void Execute_LoadPixelBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuance 
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_UV;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   newNuance.fields[FIELD_MEM_FROM] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   Execute_LoadPixelAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1197,7 +1211,7 @@ void Execute_LoadPixelBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuance 
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_XY;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   newNuance.fields[FIELD_MEM_FROM] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   Execute_LoadPixelAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1208,7 +1222,7 @@ void Execute_LoadPixelZLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &nu
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_LINEAR_INDIRECT;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   newNuance.fields[FIELD_MEM_FROM] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   Execute_LoadPixelZAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1220,7 +1234,7 @@ void Execute_LoadPixelZBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuance
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_UV;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   newNuance.fields[FIELD_MEM_FROM] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   Execute_LoadPixelZAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1232,7 +1246,7 @@ void Execute_LoadPixelZBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuance
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_XY;
   newNuance.fields[FIELD_MEM_TO] = nuance.fields[FIELD_MEM_TO];
   newNuance.fields[FIELD_MEM_FROM] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)LoadPointer(mpe, address);
   Execute_LoadPixelZAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1267,7 +1281,7 @@ void Execute_StoreScalarLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &n
 
   if((raw_address < MPE_ITAGS_BASE) || (raw_address >= MPE_RESV_BASE))
   {
-    uint32* const destPtr = (uint32 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address));
+    uint32* const destPtr = (uint32 *)(StorePointer(mpe, address));
     *destPtr = SwapBytes(pRegs[nuance.fields[FIELD_MEM_FROM]]);
   }
   else
@@ -1275,9 +1289,10 @@ void Execute_StoreScalarLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &n
     if((address & 0xFFFF0000) == MPE_ITAGS_BASE)
     {
       //the tag RAM also holds the data written to it, which code may use as data memory
-      uint32* const destPtr = (uint32 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address));
+      uint32* const destPtr = (uint32 *)(StorePointer(mpe, address));
       *destPtr = SwapBytes(pRegs[nuance.fields[FIELD_MEM_FROM]]);
       mpe.bInvalidateInstructionCaches = true;
+      mpe.InstructionTagWritten(address);
     }
     else
     {
@@ -1294,7 +1309,7 @@ void Execute_StoreScalarBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuanc
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_UV;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StoreScalarAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1306,7 +1321,7 @@ void Execute_StoreScalarBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuanc
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_XY;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StoreScalarAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1380,7 +1395,7 @@ void Execute_StorePixelAbsolute(MPE &mpe, const uint32 pRegs[48], const Nuance &
 {
   const uint32 src = (uint32_t)nuance.fields[FIELD_MEM_FROM];
   const uint32 address = (uint32_t)nuance.fields[FIELD_MEM_TO];
-  void * const memPtr = (void *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address));
+  void * const memPtr = (void *)(StorePointer(mpe, address));
 
   uint32 pixType;
   uint32 ChnormOffset;
@@ -1495,7 +1510,7 @@ void Execute_StorePixelZAbsolute(MPE &mpe, const uint32 pRegs[48], const Nuance 
   //const uint32* const srcPtr = &(pRegs[src]);
   //uint16* const destPtr = (uint16 *)nuance.fields[FIELD_MEM_POINTER];
 
-  void * const memPtr = (void *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address));
+  void * const memPtr = (void *)(StorePointer(mpe, address));
 
   uint32 pixType;
   uint32 ChnormOffset;
@@ -1580,7 +1595,7 @@ void Execute_StoreShortVectorLinear(MPE &mpe, const uint32 pRegs[48], const Nuan
   // has no defined behavior, so the special-case used by st_s / st_v is not
   // needed here
   const uint32* const srcPtr = &pRegs[nuance.fields[FIELD_MEM_FROM]];
-  uint16* const destPtr = (uint16 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,pRegs[nuance.fields[FIELD_MEM_TO]] & 0xFFFFFFF8));
+  uint16* const destPtr = (uint16 *)(StorePointer(mpe, pRegs[nuance.fields[FIELD_MEM_TO]] & 0xFFFFFFF8));
 
   destPtr[0] = srcPtr[0] >> 16U;
   destPtr[1] = srcPtr[1] >> 16U;
@@ -1597,7 +1612,7 @@ void Execute_StoreShortVectorBilinearUV(MPE &mpe, const uint32 pRegs[48], const 
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_UV;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StoreShortVectorAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1609,7 +1624,7 @@ void Execute_StoreShortVectorBilinearXY(MPE &mpe, const uint32 pRegs[48], const 
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_XY;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StoreShortVectorAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1635,7 +1650,7 @@ void Execute_StoreVectorLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &n
 
   if((raw_address < MPE_ITAGS_BASE) || (raw_address >= MPE_RESV_BASE))
   {
-    uint32 * const destPtr = (uint32 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address));
+    uint32 * const destPtr = (uint32 *)(StorePointer(mpe, address));
     destPtr[0] = srcPtr[0];
     destPtr[1] = srcPtr[1];
     destPtr[2] = srcPtr[2];
@@ -1647,13 +1662,15 @@ void Execute_StoreVectorLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &n
     if((address & 0xFFFF0000) == MPE_ITAGS_BASE)
     {
       //the tag RAM also holds the data written to it, which code may use as data memory
-      uint32 * const destPtr = (uint32 *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex,address));
+      uint32 * const destPtr = (uint32 *)(StorePointer(mpe, address));
       destPtr[0] = srcPtr[0];
       destPtr[1] = srcPtr[1];
       destPtr[2] = srcPtr[2];
       destPtr[3] = srcPtr[3];
       SwapVectorBytes(destPtr);
       mpe.bInvalidateInstructionCaches = true;
+      for(uint32 i = 0; i < 16; i += 4)
+        mpe.InstructionTagWritten(address + i);
     }
     else
     {
@@ -1673,7 +1690,7 @@ void Execute_StoreVectorBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuanc
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_UV;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StoreVectorAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1685,7 +1702,7 @@ void Execute_StoreVectorBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuanc
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_XY;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StoreVectorAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1696,7 +1713,7 @@ void Execute_StorePixelLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &nu
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_LINEAR_INDIRECT;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StorePixelAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1708,7 +1725,7 @@ void Execute_StorePixelBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuance
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_UV;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StorePixelAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1720,7 +1737,7 @@ void Execute_StorePixelBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuance
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_XY;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StorePixelAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1731,7 +1748,7 @@ void Execute_StorePixelZLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &n
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_LINEAR_INDIRECT;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StorePixelZAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1743,7 +1760,7 @@ void Execute_StorePixelZBilinearUV(MPE &mpe, const uint32 pRegs[48], const Nuanc
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_UV;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StorePixelZAbsolute(mpe,pRegs,newNuance);
 }
 
@@ -1755,6 +1772,6 @@ void Execute_StorePixelZBilinearXY(MPE &mpe, const uint32 pRegs[48], const Nuanc
   newNuance.fields[FIELD_MEM_INFO] = MEM_INFO_BILINEAR_XY;
   newNuance.fields[FIELD_MEM_FROM] = nuance.fields[FIELD_MEM_FROM];
   newNuance.fields[FIELD_MEM_TO] = address;
-  newNuance.fields[FIELD_MEM_POINTER] = (size_t)nuonEnv.GetPointerToMemory(mpe.mpeIndex,address);
+  newNuance.fields[FIELD_MEM_POINTER] = (size_t)StorePointer(mpe, address);
   Execute_StorePixelZAbsolute(mpe,pRegs,newNuance);
 }

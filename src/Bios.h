@@ -6,6 +6,8 @@
 class MPE;
 
 typedef void (*NuonBiosHandler)(MPE &);
+// A call that changes nothing but what the data cache of the MPE that makes it holds
+bool IsCacheBiosHandler(NuonBiosHandler handler);
 
 void InitBios(MPE &mpe);
 void BiosPoll(MPE &mpe);

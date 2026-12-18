@@ -791,6 +791,9 @@ void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8
   excepclr = intvec1 = intvec2 = intclr = inten1set = inten1clr = 0;
   xybase = uvbase = linpixctl = clutbase = dabreak = 0;
   odmacptr = mdmacptr = comminfo = dcachectl = icachectl = 0;
+  dataCache = codeCache = {};
+  CachesFromRegisters();
+  waitCycles = 0;
   bInterpretedBranchTaken = nuances_use_tempreg_union = false;
   InitMPELocalMemory();
   //nativeCodeCache = new NativeCodeCache(5U*1024U*1024U/*, numTLBEntries[mpeIndex]*/);
@@ -798,6 +801,7 @@ void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8
   overlayManager.SetOverlayBufferAndLength((uint32*)(&dtrom[MPE_IRAM_OFFSET]), overlayLengths[mpeIndex]);
   bInvalidateInstructionCaches = false;
   bInvalidateInterpreterCache = false;
+  bCacheShapeChanged = false;
   overlayMask = 0;
 
   interpretNextPacket = 0;
@@ -2004,6 +2008,7 @@ inline bool MPE::HasPacketCode(InstructionCacheEntry &entry, const uint32 lookup
 // The compiled code of a turn: blocks, and packets that have code of their own, one after the other, instead of
 // going out through the scheduler and in again for each. After a64ChainPackets packets (0: after the first block or
 // packet) the turn ends, so that this MPE still yields to the others; a block on its own may be longer than that.
+// The cycles spent waiting for external memory count as packets there.
 // So does it before anything that the top of FetchDecodeExecute would act on (an interrupt, a halt, a pending cache
 // invalidation, a breakpoint), and at code that is not compiled. MPE3 yields after every packet while the packet hack
 // is on: that is the point of it.
@@ -2028,8 +2033,10 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
         return A64END_BAIL;
       if(bEffects)
         return A64END_EFFECTS;
-      if(packetsRun >= budget)
+      if(packetsRun + waitCycles >= budget)
         return budget ? A64END_BUDGET : A64END_NO_CHAIN;
+      if(bCacheShapeChanged)
+        return A64END_ICACHE_INVALIDATE;
     }
     if(!ecuSkipCounter && InterruptDue())
       return A64END_INTERRUPT;
@@ -2070,10 +2077,11 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
       // The block goes on to the next ones by itself where it can (NativeCodeCache::A64_LinkTo), within the
       // budget, unless something is there that has to be looked at before each of them: a breakpoint, or in the
       // IRAM a part that has been written to. MPE3 has such a part for as long as it runs code in main memory.
-      const int32 left = (breakpointAddress || A64_COUNTING || (bInIram && invalidateRegionStart <= invalidateRegionEnd)) ? 0 : (int32)(budget - packetsRun);
+      const int32 left = (breakpointAddress || A64_COUNTING || (bInIram && invalidateRegionStart <= invalidateRegionEnd)) ? 0 : (int32)(budget - packetsRun - waitCycles);
+      const uint32 waitedBefore = waitCycles;
       a64LinkLeft = left;
       RunBlock(*pBlock);
-      const uint32 linked = (uint32)(left - a64LinkLeft);
+      const uint32 linked = (uint32)(left - a64LinkLeft) - (waitCycles - waitedBefore);
       packetsRun += linked;
       if(a64PerfSampleInterpreted)
         a64PerfLinkedPackets[mpeIndex & 3] += linked;
@@ -2121,13 +2129,14 @@ inline void MPE::RunBlock(const NativeCodeCacheEntry &block)
 // then that is to be called. Plain: the turn has changed nothing but this MPE and memory.
 MPE::CompiledTurn MPE::RunCompiledTurn()
 {
-  if(A64_COUNTING || !(mpectl & MPECTRL_MPEGO) || interpretNextPacket || breakpointAddress || (excephalten & excepsrc) || pcexec >= ROM_BIOS_BASE)
+  if(A64_COUNTING || !(mpectl & MPECTRL_MPEGO) || interpretNextPacket || bCacheShapeChanged || breakpointAddress || (excephalten & excepsrc) || pcexec >= ROM_BIOS_BASE)
     return CompiledTurn::None;
 
   uint32 packetsRun = 0, noBlockLookup;
   bool bEffects = false;
   a64DebugBlockMpe = mpeIndex;
   cycleCounter = 0;
+  waitCycles = 0;
   RunCompiledCode(packetsRun, bEffects, noBlockLookup);
   if(!packetsRun)
     return CompiledTurn::None;
@@ -2155,6 +2164,7 @@ MPE::CompiledTurn MPE::RunCompiledTurn()
 bool MPE::FetchDecodeExecute()
 {
   cycleCounter = 0;
+  waitCycles = 0;
 #ifdef USE_A64_JIT
   a64DebugBlockMpe = mpeIndex; // whose turn it is, for the time split in the NUANCE_PERF report
   // and that this turn's own work is the dispatcher's, until a block, the
@@ -2175,6 +2185,15 @@ bool MPE::FetchDecodeExecute()
 
     // Force 16 bit alignment of pcexec
     pcexec &= ~0x01U;
+    // The code of a packet that compiled code has left to the interpreter is fetched already
+    const uint32 fetchedPc = interpretNextPacket ? pcexec : ~0U;
+    if(bCacheShapeChanged)
+    {
+      bCacheShapeChanged = false;
+      bTurnNotRepeatable = true;
+      nativeCodeCache.Flush();
+      instructionCache->ClearCompiledStates();
+    }
 #ifdef USE_A64_JIT
     a64TurnStartPc = pcexec;
 #endif
@@ -2623,6 +2642,11 @@ bool MPE::FetchDecodeExecute()
 #endif
 
         //prevPcexec = pcexec;
+#ifdef USE_A64_JIT
+        if(!a64OwnCode) // else that looks after its code itself
+#endif
+        if(pcexec != fetchedPc)
+          WaitForCode(pcexec, pInstructionCacheEntry->pcroute);
         pcroute = pInstructionCacheEntry->pcroute;
         pcexec = pcroute;
 #ifdef USE_A64_JIT
@@ -2655,8 +2679,8 @@ bool MPE::FetchDecodeExecute()
         if(A64_COUNTING) a64DebugBlockRunning = A64STATE_HANDLER;
 #endif
         const NuonBiosHandler handler = BiosJumpTable[(pcexec >> 1) & 0xFF];
-        // A BIOS call may start, stop, load or read the other MPEs. The cache calls do nothing
-        if(handler != UnimplementedCacheHandler)
+        // A BIOS call may start, stop, load or read the other MPEs. The cache calls stay in this one
+        if(!IsCacheBiosHandler(handler))
           WaitLoopSyncAll();
         handler(*this);
 #ifdef USE_A64_JIT

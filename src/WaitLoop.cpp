@@ -19,7 +19,6 @@
 
 extern NuonEnvironment nuonEnv;
 extern NuonBiosHandler BiosJumpTable[];
-extern void UnimplementedCacheHandler(MPE &mpe);
 
 uint32 waitLoopActive = 0;
 uint64 perf_skippedPackets[4] = {};
@@ -52,11 +51,18 @@ struct MpeState {
     uint32 pcroute, pcfetchnext;
 };
 
+// What the caches of MPE0 and MPE3 hold decides how long the program waits (MemoryWaits.h)
+struct CacheState {
+    uint32 lastWay;
+    uint32 tags[MpeCache::MAX_TAGS];
+};
+
 struct Turn {
     MpeState state;             // before the turn
     uint32 written[MAX_WRITES]; // and the local memory that the loop writes
-    uint32 packets;
+    uint32 packets, waits;
     uint32 cycle, packetsBefore; // from the start of the iteration
+    CacheState data, code;      // before the turn
 };
 
 struct DecodedPacket {
@@ -121,6 +127,23 @@ void Restore(MPE &m, const MpeState &s)
     m.interpretNextPacket = s.interpretNextPacket;
     m.pcroute = s.pcroute;
     m.pcfetchnext = s.pcfetchnext;
+}
+
+void Capture(CacheState &s, const MpeCache &c)
+{
+    s.lastWay = c.lastWay;
+    copy(s.tags, c.tags);
+}
+
+void Restore(MpeCache &c, const CacheState &s)
+{
+    copy(c.tags, s.tags);
+    c.SetLastWay(s.lastWay);
+}
+
+bool Same(const MpeCache &c, const CacheState &s)
+{
+    return c.lastWay == s.lastWay && !std::memcmp(c.tags, s.tags, sizeof(s.tags));
 }
 
 // Between two turns at the same place, is the program where it was?
@@ -300,8 +323,8 @@ bool Interpret(Loop &l, MPE &m, const MpeState &first)
         }
         const uint32 pc = m.pcexec & ~1u;
         if (pc >= ROM_BIOS_BASE && !(nuonEnv.executePlayerFlash && pc - ROM_BIOS_BASE < DEFAULT_EEPROM_SIZE)) {
-            // The cache calls do nothing.
-            if (pc >= ROM_PE_BASE || BiosJumpTable[(pc >> 1) & 0xFF] != UnimplementedCacheHandler) return false;
+            if (pc >= ROM_PE_BASE || !IsCacheBiosHandler(BiosJumpTable[(pc >> 1) & 0xFF])) return false;
+            BiosJumpTable[(pc >> 1) & 0xFF](m);
             m.pcexec = m.rz;
         } else {
             const DecodedPacket *const d = Decode(l, m, pc);
@@ -331,6 +354,10 @@ bool IterationRepeats(Loop &l, MPE &m, const MpeState &first)
     NoteRead(l, &m.intsrc);
     NoteRead(l, &m.mpectl);
     NoteRead(l, &m.excepsrc);
+    CacheState data, code;
+    Capture(data, m.dataCache);
+    Capture(code, m.codeCache);
+    const uint32 waits = m.waitCycles;
     bool repeats = Interpret(l, m, first);
     if (repeats) {
         m.interpretNextPacket = first.interpretNextPacket; // only tells the JIT how to go on
@@ -342,6 +369,9 @@ bool IterationRepeats(Loop &l, MPE &m, const MpeState &first)
         *l.writes[i] = firstValues[i];
     }
     Restore(m, first);
+    Restore(m.dataCache, data);
+    Restore(m.codeCache, code);
+    m.waitCycles = waits;
     for (uint32 i = 0; i < l.readCount; ++i) l.values[i] = *l.reads[i];
     return repeats;
 }
@@ -380,6 +410,10 @@ void CaptureTurn(Loop &l, const MPE &m)
 {
     Turn &t = l.turn[l.recorded];
     Capture(t.state, m);
+    if (m.HasCaches()) {
+        Capture(t.data, m.dataCache);
+        Capture(t.code, m.codeCache);
+    }
     for (uint32 i = 0; i < l.writeCount; ++i) t.written[i] = *l.writes[i];
 }
 
@@ -425,7 +459,7 @@ void Park(Loop &l, MPE &m)
         Turn &t = l.turn[i];
         t.cycle = cycle;
         t.packetsBefore = packets;
-        cycle += std::max(1u, t.packets);
+        cycle += std::max(1u, t.packets) + t.waits;
         packets += t.packets;
     }
     l.packets = packets;
@@ -484,6 +518,10 @@ void Unpark(Loop &l, uint32 index)
     waitLoopActive &= ~(1u << index);
     parked &= ~(1u << index);
     Restore(m, t.state);
+    if (m.HasCaches()) {
+        Restore(m.dataCache, t.data);
+        Restore(m.codeCache, t.code);
+    }
     for (uint32 i = 0; i < l.writeCount; ++i) *l.writes[i] = t.written[i];
     m.cycleCounter = l.turn[(p.turn ? p.turn : l.turns) - 1].packets;
     if (index == 2 && mpegBduInUse && mpegHwBusy) MpegHW_Tick(uint32(packets));
@@ -524,7 +562,8 @@ void LookAtTurn(Loop &l, MPE &m)
             }
             break;
         case Phase::Record: {
-            l.turn[l.recorded++].packets = uint32(m.cycleCounter);
+            l.turn[l.recorded].packets = uint32(m.cycleCounter);
+            l.turn[l.recorded++].waits = m.waitCycles;
             if (l.recorded < l.turns) {
                 CaptureTurn(l, m);
                 l.turnsLeft = 1;
@@ -541,8 +580,9 @@ void LookAtTurn(Loop &l, MPE &m)
             } else if (m.bTurnNotRepeatable) { // the JIT was still compiling it
                 waitLoopActive &= ~(1u << m.mpeIndex);
                 Pause(l, m);
-            } else if (std::memcmp(&now, &first.state, sizeof(now))) {
-                // Only values that are set before each use differ; they settle in one iteration.
+            } else if (std::memcmp(&now, &first.state, sizeof(now)) ||
+                       (m.HasCaches() && !(Same(m.dataCache, first.data) && Same(m.codeCache, first.code)))) {
+                // Only values that are set before each use and the caches differ; they settle in one iteration.
                 if (++l.attempts < 3)
                     Record(l, m);
                 else {

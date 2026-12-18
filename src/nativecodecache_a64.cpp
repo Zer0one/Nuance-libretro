@@ -41,6 +41,7 @@
 #include "mpe.h"
 #include "NativeCodeCache.h"
 #include <chrono>
+#include <vector>
 #include <asmjit/arm/armutils.h>
 
 using namespace asmjit;
@@ -138,6 +139,18 @@ inline void FlagsUnknown()
 {
   g_flags = { false, false, false, Carry::Unknown };
 }
+
+// The accesses of the block to external memory that the last used way of the cache may not
+// hold (NativeCodeCache::EmitWait): their calls come after the block's end, out of its way.
+struct WaitStub
+{
+  Label entry, back;
+  uint32 addressReg; // kNoReg: the address is constant
+  uint32 address;    // or the alignment of the one in the register
+  MemoryAccess access;
+};
+
+std::vector<WaitStub> g_waitStubs;
 
 inline void FlagsArith(const Carry carry)
 {
@@ -752,6 +765,126 @@ struct Emitter
 
 } // namespace
 
+// --- Waiting for external memory (MemoryWaits.h) ---
+
+namespace {
+
+// The cycles also come off what the blocks that this one goes on to may use of the turn
+void WaitedAccess(MPE * const mpe, const uint32 address, const uint32 access)
+{
+  const uint32 before = mpe->waitCycles;
+  mpe->WaitedAccess(address, (MemoryAccess)access);
+  mpe->a64LinkLeft -= (int32)(mpe->waitCycles - before);
+}
+
+void EmitWaitStubs(a64::Assembler &a)
+{
+  if(g_waitStubs.empty())
+    return;
+  const Label call = a.new_label();
+  for(const WaitStub &stub : g_waitStubs)
+  {
+    a.bind(stub.entry);
+    if(stub.addressReg != kNoReg && stub.address > 1)
+      a.and_(a64::w1, W(stub.addressReg), ~(stub.address - 1));
+    else if(stub.addressReg != kNoReg)
+      a.mov(a64::w1, W(stub.addressReg));
+    else
+      LoadImm32(a, a64::w1, stub.address);
+    a.mov(a64::w2, (uint32)stub.access);
+    a.bl(call);
+    a.b(stub.back);
+  }
+  // Nothing that the block uses changes: eax, ecx, edx, the carry and xmm0-xmm7 would
+  a.bind(call);
+  a.stp(a64::x29, a64::x30, a64::ptr_pre(a64::sp, -176));
+  a.mov(a64::x29, a64::sp);
+  a.stp(a64::x9, a64::x10, a64::ptr(a64::sp, 16));
+  a.stp(a64::x11, a64::x12, a64::ptr(a64::sp, 32));
+  for(uint32 i = 0; i < 8; i += 2)
+    a.stp(Q(16 + i), Q(17 + i), a64::ptr(a64::sp, 48 + i * 16));
+  LoadAddress(a, a64::x0, (uint64_t)(uintptr_t)g_mpe);
+  LoadImm64(a, kAddr, (uint64_t)(uintptr_t)WaitedAccess);
+  a.blr(kAddr);
+  for(uint32 i = 0; i < 8; i += 2)
+    a.ldp(Q(16 + i), Q(17 + i), a64::ptr(a64::sp, 48 + i * 16));
+  a.ldp(a64::x11, a64::x12, a64::ptr(a64::sp, 32));
+  a.ldp(a64::x9, a64::x10, a64::ptr(a64::sp, 16));
+  a.ldp(a64::x29, a64::x30, a64::ptr_post(a64::sp, 176));
+  a.ret(a64::x30);
+  g_waitStubs.clear();
+}
+
+inline a64::Mem WaitVar(const void * const p)
+{
+  return a64::ptr(kVarBase, (int32_t)((intptr_t)p - (intptr_t)&g_mpe->pcfetchnext));
+}
+
+} // namespace
+
+// Leaves the flags alone: it can come between two instructions
+void NativeCodeCache::EmitWait(const uint32 address, const MemoryAccess access)
+{
+  if(!g_mpe) { A64_Unsupported("wait without an MPE"); return; }
+  a64::Assembler &a = *a64As;
+  const WaitStub stub = { a.new_label(), a.new_label(), kNoReg, address, access };
+  if(address >= MAIN_BUS_BASE)
+  {
+    const MpeCache &cache = (access == MemoryAccess::Code) ? g_mpe->codeCache : g_mpe->dataCache;
+    const uint32 block = address >> cache.blockShift, set = block & (cache.Sets() - 1);
+    if(cache.ways == 1)
+      a.ldr(kT0, WaitVar(&cache.tags[set]));
+    else
+    {
+      a.ldr(kAddr, WaitVar(&cache.lastTags));
+      a.ldr(kT0, a64::ptr(kAddr, set * sizeof(uint32)));
+    }
+    LoadImm32(a, kT1, block);
+    a.eor(kT0, kT0, kT1);
+    a.cbnz(kT0, stub.entry);
+  }
+  else
+    a.b(stub.entry);
+  a.bind(stub.back);
+  g_waitStubs.push_back(stub);
+}
+
+// The flags are lost
+void NativeCodeCache::EmitWait(const x86Reg address, const uint32 alignment, const MemoryAccess access)
+{
+  Emitter e(*this);
+  a64::Assembler &a = e.a;
+  const GpOperand o = DecodeReg(address);
+  if(!e.Check(o, "waited address"))
+    return;
+  if(!o.Is32() || !g_mpe) { A64_Unsupported("waited address"); return; }
+  const MpeCache &cache = g_mpe->dataCache;
+  const WaitStub stub = { a.new_label(), a.new_label(), o.id, alignment, access };
+  const a64::Gp w = W(o.id);
+  if(g_mpe->HasVisibleDataTags())
+  {
+    // Everything but the 4 MB below the data tags. No block of external memory has the number of one there
+    static_assert((MPE_ADDR_SPACE_BASE >> 22) + 1 == MPE_DTAGS_BASE >> 22, "data tags");
+    a.lsr(kT0, w, 22);
+    a.cmp(kT0, MPE_ADDR_SPACE_BASE >> 22);
+    a.b_ls(stub.back);
+  }
+  else
+  {
+    static_assert(MAIN_BUS_BASE == 1u << 30, "external memory");
+    a.lsr(kT0, w, 30);
+    a.cbz(kT0, stub.back);
+  }
+  a.ldr(kAddr, WaitVar(&cache.lastTags));
+  a.ubfx(kT0, w, cache.blockShift, cache.setShift);
+  a.ldr(kT1, a64::ptr(kAddr, kT0.x(), a64::lsl(2)));
+  a.cmp(kT1, w, a64::lsr(cache.blockShift));
+  a.b_ne(stub.entry);
+  a.bind(stub.back);
+  g_waitStubs.push_back(stub);
+  FlagsUnknown();
+}
+
 // --- Block management ---
 
 void NativeCodeCache::A64_BeginBlock()
@@ -775,6 +908,7 @@ void NativeCodeCache::A64_BeginBlock()
   a64Failure = A64_EMIT_OK;
   a64FailReason = nullptr;
   g_mpe = nullptr;
+  g_waitStubs.clear();
   FlagsUnknown();
 }
 
@@ -799,6 +933,9 @@ uint32 NativeCodeCache::A64_EndBlock()
     a64Failure = A64_EMIT_UNSUPPORTED;
     a64FailReason = g_errorHandler.reason;
   }
+
+  if(!a64Failure)
+    EmitWaitStubs(*a64As);
 
   // A jump to a label that was never bound would be emitted as a jump to
   // itself: generated code that spins forever.

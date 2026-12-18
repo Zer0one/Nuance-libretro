@@ -36,6 +36,7 @@
 
 #include "basetypes.h"
 #include "InstructionCache.h"
+#include "MemoryWaits.h"
 #include "NativeCodeCache.h"
 #include "NuonMemoryMap.h"
 #include <array>
@@ -409,6 +410,32 @@ public:
   // (NativeCodeCache::A64_LinkTo): each takes its own off. 0 otherwise, and then blocks return
   int32 a64LinkLeft = 0;
 #endif
+
+  // What external memory costs (MemoryWaits.h). Within reach of the same register as a64Banks
+  uint32 waitCycles = 0;           // of the present turn, beyond its packets
+  bool bCacheShapeChanged = false; // compiled code has the old shape in it: to be dropped before the next turn
+  MpeCache dataCache = {}, codeCache = {};
+
+  bool HasCaches() const;
+  bool HasVisibleDataTags() const;
+  void CachesFromRegisters(); // after a change of dcachectl or icachectl
+  void ConfigureCaches(const uint32 dcache, const uint32 icache); // what the BIOS call CacheConfigX does
+  void WaitedAccess(const uint32 address, const MemoryAccess access); // external memory, or the data tags
+  void InstructionTagWritten(const uint32 address);
+  void InvalidateDataCache(const uint32 start, const uint32 end);
+  // The interpreter's: before an access to data, and for the code of the packet at pc
+  void WaitForData(const uint32 address, const MemoryAccess access)
+  {
+    if(address >= MPE_DTAGS_BASE && dataCache.ways)
+      WaitedAccess(address, access);
+  }
+  void WaitForCode(const uint32 pc, const uint32 nextPc)
+  {
+    if(pc < MAIN_BUS_BASE || !codeCache.ways)
+      return;
+    for(uint32 block = pc >> codeCache.blockShift; block <= (nextPc - 1) >> codeCache.blockShift; block++)
+      WaitedAccess(block << codeCache.blockShift, MemoryAccess::Code);
+  }
 
   InstructionCache *instructionCache;
   SuperBlock superBlock;
