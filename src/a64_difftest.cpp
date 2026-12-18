@@ -7,6 +7,8 @@
 // in where execution ended up, or in the memory the run touched - is a bug in
 // the backend, or now and then a place where the emitters and the interpreter
 // disagree by design, which shows up on x86 too and is for a person to judge.
+// The cycles spent waiting for external memory and the caches that decide them
+// (MemoryWaits.h) are compared too: code and data are both in main-bus RAM.
 //
 // Covered: ALU, MUL and RCU instructions, memory instructions on main-bus RAM
 // (loads, stores, pixel and bilinear addressing, push and pop), branches with
@@ -69,6 +71,9 @@ constexpr uint32 kTraceBefore = 64;
 constexpr uint32 kRejectMask =
   PACKETINFO_NEVERCOMPILE | PACKETINFO_EXCEPTION | PACKETINFO_BREAKPOINT;
 
+// NUANCE_A64_DIFFTEST_TAGS=1: the data tags can be read and written, as the player's own firmware does
+bool g_tags = false;
+
 constexpr uint32 kBranchMask = PACKETINFO_BRANCH_ALWAYS | PACKETINFO_BRANCH_CONDITIONAL | PACKETINFO_BRANCH_NOP;
 
 struct Rng
@@ -91,6 +96,7 @@ struct Rng
   uint32 Value()
   {
     static const uint32 edges[] = { 0, 1, 2, 0xFFFFFFFFU, 0x80000000U, 0x7FFFFFFFU, 0x0000FFFFU, 0xFFFF0000U, 0x00008000U, 0x00010000U, 31, 32, 33 };
+    if(g_tags && Below(10) == 0) return MPE_DTAGS_BASE + 4 * Below(MpeCache::MAX_TAGS);
     const uint32 pick = Below(10);
     if(pick == 0) return edges[Below(sizeof(edges)/sizeof(edges[0]))];
     if(pick == 1) return Below(64);
@@ -120,7 +126,43 @@ struct MachineState
   uint32 pcexec;
   uint32 sp;
   uint32 xybase, uvbase, linpixctl, clutbase;
+  uint32 dcachectl, icachectl, waits;
+  MpeCache data, code;
 };
+
+void CopyCache(MpeCache &to, const MpeCache &from)
+{
+  to = from;
+  to.SetLastWay(from.lastWay);
+}
+
+// What differs between two caches
+std::string CacheDifference(const char * const name, const MpeCache &native, const MpeCache &interpreted)
+{
+  std::string diff;
+  char buf[128];
+  if(native.lastWay != interpreted.lastWay)
+  {
+    snprintf(buf, sizeof(buf), " %s last way native %u interp %u;", name, native.lastWay, interpreted.lastWay);
+    diff += buf;
+  }
+  for(uint32 i = 0; i < MpeCache::MAX_TAGS; i++)
+    if(native.tags[i] != interpreted.tags[i])
+    {
+      snprintf(buf, sizeof(buf), " %s tag %u native %X interp %X (%u ways, %u sets);", name, i, native.tags[i], interpreted.tags[i], native.ways, native.Sets());
+      diff += buf;
+      break;
+    }
+  return diff;
+}
+
+std::string WaitDifference(const MachineState &native, const MachineState &interpreted)
+{
+  std::string diff = CacheDifference("data cache", native.data, interpreted.data) + CacheDifference("code cache", native.code, interpreted.code);
+  if(native.waits != interpreted.waits)
+    diff += " waits native " + std::to_string(native.waits) + " interp " + std::to_string(interpreted.waits) + ";";
+  return diff;
+}
 
 void RandomState(Rng &rng, MachineState &state)
 {
@@ -157,6 +199,20 @@ void RandomState(Rng &rng, MachineState &state)
   state.uvbase = rng.DataAddress() & ~3U;
   state.clutbase = rng.DataAddress() & ~0x3FFU;
   state.linpixctl = rng.Next();
+
+  // Caches of any shape that hold some of what the run will reach
+  const bool bBios = rng.Below(3) == 0;
+  state.dcachectl = bBios ? BIOS_DCACHECTL : rng.Next();
+  state.icachectl = bBios ? BIOS_ICACHECTL : rng.Next();
+  state.waits = 0;
+  state.data = state.code = {};
+  state.data.SetShape(state.dcachectl, MpeCache::MAX_TAGS);
+  state.code.SetShape(state.icachectl, MpeCache::MAX_TAGS);
+  for(int i = 0; i < 32; i++)
+    if(state.regs[i] >= MAIN_BUS_BASE && rng.Below(3))
+      state.data.Access(state.regs[i]);
+  for(int i = rng.Below(8); i > 0; i--)
+    state.code.Access(kCodeBase + rng.Below(kCodeBytes));
 }
 
 void ApplyState(MPE &mpe, const MachineState &state)
@@ -169,6 +225,12 @@ void ApplyState(MPE &mpe, const MachineState &state)
   mpe.uvbase = state.uvbase;
   mpe.clutbase = state.clutbase;
   mpe.linpixctl = state.linpixctl;
+  mpe.dcachectl = state.dcachectl;
+  mpe.icachectl = state.icachectl;
+  CopyCache(mpe.dataCache, state.data);
+  CopyCache(mpe.codeCache, state.code);
+  mpe.waitCycles = 0;
+  mpe.bCacheShapeChanged = false; // the caller has no compiled code from before
   // Left behind by the last bilinear address calculation and read by the
   // pixel loads and stores; an absolute-address pixel access sees whatever
   // was there, so make that the same thing for both executions.
@@ -198,6 +260,11 @@ void CaptureState(const MPE &mpe, MachineState &state)
   state.uvbase = mpe.uvbase;
   state.clutbase = mpe.clutbase;
   state.linpixctl = mpe.linpixctl;
+  state.dcachectl = mpe.dcachectl;
+  state.icachectl = mpe.icachectl;
+  state.waits = mpe.waitCycles;
+  CopyCache(state.data, mpe.dataCache);
+  CopyCache(state.code, mpe.codeCache);
 }
 
 // Memory the interpreter reached, recorded as it goes: where, and what was
@@ -234,6 +301,8 @@ void TracePointer(uint8 * const pointer)
 bool IsTestMemory(const uint32 address)
 {
   if(address >= kDataBase + kDataMargin && address < kDataBase + kDataBytes - kDataMargin)
+    return true;
+  if(g_tags && address >= MPE_DTAGS_BASE && address < MPE_DTAGS_BASE + 4 * MpeCache::MAX_TAGS)
     return true;
   return address >= MPE_DTRAM_BASE + kDataMargin && address < MPE_DTAGS_BASE - kDataMargin;
 }
@@ -533,10 +602,21 @@ bool IsTestableControlRegisterAccess(const InstructionCacheEntry &entry)
   return bFound || !(entry.packetInfo & PACKETINFO_MEMORY_IO);
 }
 
+// A packet that does nothing, found by A64_DiffTest. Blocks leave these out of their code, but
+// fetching them may take time. One packet in ten is one, from a generator of its own.
+uint8 g_nop[2];
+Rng g_nopRng;
+
 // Tries to place one acceptable packet at 'cursor'. Returns its length, or 0.
 // For TestPackets: bPacketTest, and a 32-bit instruction that is to be in it.
 uint32 PlacePacket(Rng &rng, MPE &mpe, uint8 * const mem, const uint32 cursor, const bool bAllowBranch, uint32 &packetInfo, const bool bPacketTest = false, const uint8 * const wanted = nullptr)
 {
+  if(!wanted && g_nop[0] && g_nopRng.Below(10) == 0)
+  {
+    memcpy(mem + (cursor - kCodeBase), g_nop, sizeof(g_nop));
+    packetInfo = PACKETINFO_NOP;
+    return sizeof(g_nop);
+  }
   for(int attempt = 0; attempt < 2000; attempt++)
   {
     uint32 numInstructions = 0, length = 0;
@@ -704,8 +784,8 @@ void RandomFullState(Rng &rng, MPE &mpe, const uint32 * const control)
     mpe.commxmit[i] = rng.Value();
     mpe.commrecv[i] = rng.Value();
   }
-  mpe.dcachectl = rng.Next();
-  mpe.icachectl = rng.Next();
+  mpe.dcachectl = s.machine.dcachectl; // not those of 'control'
+  mpe.icachectl = s.machine.icachectl;
 }
 
 // What differs between two states, and between the memory the interpreter left and what is there now
@@ -730,6 +810,7 @@ std::string FullDifference(const FullState &initial, const FullState &native, co
     compare("pcfetchnext", initial.pcfetchnext, native.pcfetchnext, interpreted.pcfetchnext);
   compare("pcfetchWritten", initial.pcfetchWritten, native.pcfetchWritten, interpreted.pcfetchWritten);
   compare("comm requests", 0, native.commRequests, interpreted.commRequests);
+  diff += WaitDifference(native.machine, interpreted.machine);
   for(const TraceEntry &traced : g_trace)
     if(memcmp(traced.start, traced.afterInterpreter, kTraceBytes))
     {
@@ -1007,6 +1088,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
   constexpr uint32 kMaxSteps = 96;
   unsigned numTurns = 0, numMismatched = 0, numOutside = 0, numUndefined = 0, numNone = 0, numLogged = 0, longest = 0, numTaken = 0;
   unsigned byLength[6] = {}, byKinds[3] = {};
+  unsigned long long totalWaits = 0;
   for(unsigned trial = 0; trial < trials; trial++)
   {
     nuonEnv.compilerOptions.bArm64NativeCode = true;
@@ -1065,9 +1147,10 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
 
     // --- Interpreter, as far as a turn could get, for the memory it reaches
     uint32 effectsAt = 0; // the last packet, counted from 0, that does something outside its MPE
+    uint32 waits = 0; // of all the packets
     const auto interpret = [&](const uint32 steps, const bool bTrace, bool &bUndefined)
     {
-      effectsAt = 0;
+      effectsAt = waits = 0;
       nuonEnv.compilerOptions.bArm64NativeCode = false;
       mpe.nativeCodeCache.Flush();
       mpe.instructionCache->Invalidate();
@@ -1098,6 +1181,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
           numEffects += !bTrace;
         }
         mpe.FetchDecodeExecute();
+        waits += mpe.waitCycles;
         done++;
         if(bTrace && g_traceOutsideWindow)
           break;
@@ -1158,6 +1242,8 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
     const uint32 steps = interpret(packets, false, bUndefined);
     FullState interpreted;
     CaptureFullState(mpe, interpreted);
+    interpreted.machine.waits = waits;
+    totalWaits += waits;
     for(TraceEntry &traced : g_trace) // the two sides in their places
     {
       uint8 now[kTraceBytes];
@@ -1188,7 +1274,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
     if(numLogged++ < 12)
       Log("Arm64 JIT difftest: MISMATCH turn %u (%u packets): %s->%s", trial, packets, Disassemble(mpe, mem, kCodeBase, endAddress).c_str(), diff.c_str());
   }
-  Log("Arm64 JIT difftest: whole turns: %u compared, %u mismatched; %u reached outside the test's memory, %u undefined, %u without a compiled turn; %u packets that act on more than their MPE; blocks went straight on to one another in %u", numTurns, numMismatched, numOutside, numUndefined, numNone, numEffects, numLinked);
+  Log("Arm64 JIT difftest: whole turns: %u compared, %u mismatched; %u reached outside the test's memory, %u undefined, %u without a compiled turn; %u packets that act on more than their MPE; blocks went straight on to one another in %u; %llu cycles of waiting", numTurns, numMismatched, numOutside, numUndefined, numNone, numEffects, numLinked, totalWaits);
   Log("Arm64 JIT difftest: whole turns, packets 1: %u, 2-3: %u, 4-7: %u, 8-15: %u, 16-31: %u, 32 and more: %u, longest %u; %u with more packets than the program has; programs with blocks only %u, packets of their own only %u, both %u",
     byLength[0], byLength[1], byLength[2], byLength[3], byLength[4], byLength[5], longest, numTaken, byKinds[0], byKinds[1], byKinds[2]);
   memcpy(&mpe.mpectl, savedControl, sizeof(savedControl));
@@ -1232,11 +1318,34 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
     return;
   }
 
+  // NUANCE_A64_DIFFTEST_NOPS=0 leaves the NOPs out
+  g_nop[0] = 0;
+  g_nopRng = { 0xBB67AE8584CAA73BULL ^ ((uint64)seed << 9) ^ 1 };
+  for(uint32 word = 0x8000; word < 0x8800 && !g_nop[0] && !(getenv("NUANCE_A64_DIFFTEST_NOPS") && atoi(getenv("NUANCE_A64_DIFFTEST_NOPS")) == 0); word++)
+  {
+    mem[0] = (uint8)(word >> 8);
+    mem[1] = (uint8)word;
+    InstructionCacheEntry entry;
+    DecodeAt(mpe, mem, kCodeBase, entry, DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
+    if((entry.packetInfo & PACKETINFO_NOP) && !(entry.packetInfo & kRejectMask) && entry.nuanceCount == 0 && entry.pcroute == kCodeBase + 2)
+      memcpy(g_nop, mem, sizeof(g_nop));
+  }
+
   // Each trial compares one block against the packets it covers. Chaining
   // would let the native side run on into whatever block a taken branch leads
   // to - the run itself, when the branch goes back to its start.
   const unsigned savedChainPackets = a64ChainPackets;
   a64ChainPackets = 0;
+  const bool savedFlash = nuonEnv.executePlayerFlash;
+  g_tags = getenv("NUANCE_A64_DIFFTEST_TAGS") && atoi(getenv("NUANCE_A64_DIFFTEST_TAGS"));
+  if(g_tags)
+    nuonEnv.executePlayerFlash = true;
+  // NUANCE_A64_DIFFTEST_OPTIMISE: 1 constant propagation, 2 dead-code elimination, 3 both (a game has neither)
+  if(const char * const optimise = getenv("NUANCE_A64_DIFFTEST_OPTIMISE"))
+  {
+    nuonEnv.compilerOptions.bConstantPropagation = (atoi(optimise) & 1) != 0;
+    nuonEnv.compilerOptions.bDeadCodeElimination = (atoi(optimise) & 2) != 0;
+  }
 
   Rng rng = { 0x9E3779B97F4A7C15ULL ^ ((uint64)seed << 1) ^ 1 };
   for(uint32 i = 0; i < kDataBytes; i++)
@@ -1270,7 +1379,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
   scrub(local, MPE_DTAGS_BASE - MPE_DTRAM_BASE);
 
   unsigned numCompared = 0, numNotCompiled = 0, numOutside = 0, numMismatched = 0, numUndefined = 0, numLogged = 0;
-  unsigned numWithMemory = 0, numWithBranch = 0, numBranchTaken = 0;
+  unsigned numWithMemory = 0, numWithBranch = 0, numBranchTaken = 0, numWithWaits = 0;
   // Runs whose first delay slot holds a ",nop" branch (the case S1.2 of docs/speed-plan.md
   // compiles), by what the interpreter did with them: [outer branch taken][the
   // inner branch's condition true]. Class 4 is a run the interpreter did not get
@@ -1537,7 +1646,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
     a64MemoryTraceHook = TraceHook;
     bool bUndefinedInput = false;
     bool bOuterTaken = false, bInnerTrue = false, bInnerReached = false;
-    uint32 nestedTaken = 4, nestedTarget = 0, interpreterSteps = 0;
+    uint32 nestedTaken = 4, nestedTarget = 0, interpreterSteps = 0, interpreterWaits = 0;
     if(bSlot1Branch)
       s1Generated++;
     for(int step = 0; step < 16; step++)
@@ -1597,6 +1706,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
       const uint32 skipBefore = mpe.ecuSkipCounter;
       mpe.FetchDecodeExecute();
       interpreterSteps++;
+      interpreterWaits += mpe.waitCycles;
       if(bSlot1Branch && pcBeforeStep == outerPc)
         bOuterTaken = (mpe.ecuSkipCounter != 0);
       if(bNested && nestedTaken == 4 && skipBefore == 0)
@@ -1626,6 +1736,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
     const unsigned nK1 = nestedKind[0], nK2 = nestedKind[1];
     MachineState interpreted;
     CaptureState(mpe, interpreted);
+    interpreted.waits = interpreterWaits;
     for(TraceEntry &entry : g_trace)
       memcpy(entry.afterInterpreter, entry.start, kTraceBytes);
     RestoreTracedMemory();
@@ -1694,6 +1805,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
     mpe.FetchDecodeExecute();
     const bool bRanNatively = (a64DebugBlockPc == kCodeBase);
     const uint64 nativeCycles = mpe.cycleCounter;
+    uint32 nativeWaits = mpe.waitCycles;
     const bool bNativeBailed = (mpe.interpretNextPacket != 0);
 
     // A block may end before the run does (the fetcher stops where it must);
@@ -1721,13 +1833,16 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
         sequentialNext = entry.pcroute;
       }
       mpe.FetchDecodeExecute();
+      nativeWaits += mpe.waitCycles;
       bBranched = (mpe.ecuSkipCounter == 0 && mpe.pcexec != sequentialNext);
     }
 
     MachineState native;
     CaptureState(mpe, native);
+    native.waits = nativeWaits;
 
     numCompared++;
+    if(interpreterWaits) numWithWaits++;
     if(s1Class < 5)
     {
       s1Compared[s1Class]++;
@@ -1780,6 +1895,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
     std::string diff;
     if(!bRanNatively)
       diff += " the block was compiled but the dispatcher did not run it;";
+    diff += WaitDifference(native, interpreted);
     if(native.pcexec != interpreted.pcexec)
     {
       char buf[96];
@@ -1873,8 +1989,8 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
 
   char stats[1024];
   A64_FormatStats(stats, sizeof(stats));
-  Log("Arm64 JIT difftest: %u trials, seed %u: %u compared (%u with memory access, %u with a branch, %u of those taken), %u mismatched%s%s",
-    trials, seed, numCompared, numWithMemory, numWithBranch, numBranchTaken, numMismatched, tally.empty() ? "" : " -", tally.c_str());
+  Log("Arm64 JIT difftest: %u trials, seed %u: %u compared (%u with memory access, %u that waited for it, %u with a branch, %u of those taken), %u mismatched%s%s",
+    trials, seed, numCompared, numWithMemory, numWithWaits, numWithBranch, numBranchTaken, numMismatched, tally.empty() ? "" : " -", tally.c_str());
   Log("Arm64 JIT difftest: not compared: %u not compiled natively, %u reached outside the test's memory or did not finish; %u differed only where the instruction set leaves the result undefined",
     numNotCompiled, numOutside, numUndefined);
   Log("Arm64 JIT difftest: %s", stats);
@@ -1946,6 +2062,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
   // exits afterwards (tools/a64_difftest_host.c), not for a game session.
   nuonEnv.compilerOptions.bArm64NativeCode = true;
   a64ChainPackets = savedChainPackets;
+  nuonEnv.executePlayerFlash = savedFlash;
   mpe.nativeCodeCache.Flush();
   mpe.instructionCache->Invalidate();
 }

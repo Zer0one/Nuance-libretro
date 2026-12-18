@@ -410,7 +410,11 @@ seconds, `NUANCE_AUTOPRESS=<frames>[,<buttons>]` presses START (or the named
 buttons) periodically so an unattended run gets past prompts, `NUANCE_A64_DIFFTEST_TRACE=1` names each
 block before the differential test runs it, and
 `NUANCE_A64_DIFFTEST_DUMP=<trial>` prints that trial's generated code as hex
-for a disassembler.
+for a disassembler. The test compares the memory waits and the caches too
+(`src/MemoryWaits.h`): `NUANCE_A64_DIFFTEST_NOPS=0` leaves out the packets that
+do nothing, `NUANCE_A64_DIFFTEST_TAGS=1` adds accesses to the data tags, as the
+Samsung firmware makes, and `NUANCE_A64_DIFFTEST_OPTIMISE=1`, `2` or `3` turns
+on constant propagation, dead-code elimination or both.
 
 One thing to know when testing from a shell on macOS: RetroArch started as a
 background process stops being given frames after a few seconds. Start it
