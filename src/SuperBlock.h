@@ -162,6 +162,7 @@ private:
   bool bSinglePacket = false;    // EmitCodeBlock works for CompilePacket
   bool A64GuardFor(const uint32 pc, uint32 &notRun) const;
   void A64EmitChainPacketEnd(NativeCodeCache &codeCache, const uint32 pc);
+  bool A64IsLinkable() const;
 #endif
   static constexpr bool bAllowBlockCompile = (COMPILE_TYPE != SuperBlockCompileType::SUPERBLOCKCOMPILETYPE_IL_SINGLE);
 };

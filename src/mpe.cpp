@@ -2040,7 +2040,8 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
     if(breakpointAddress && pc == breakpointAddress)
       return A64END_BREAKPOINT;
     uint32 lookup = pc;
-    if((pc < (MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex])) && (pc >= MPE_IRAM_BASE))
+    const bool bInIram = (pc < (MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex])) && (pc >= MPE_IRAM_BASE);
+    if(bInIram)
     {
       // (Only a turn's first packet makes the whole IRAM count as code: UseWholeIramAsCode.)
       if((!packetsRun && pc >= MPE_IRAM_BASE + iramCodeLength) || ((pc <= invalidateRegionEnd) && (pc >= invalidateRegionStart)))
@@ -2066,7 +2067,17 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
       pcexec = pc;
       cycleCounter += pBlock->numPackets;
       packetsRun += pBlock->numPackets;
+      // The block goes on to the next ones by itself where it can (NativeCodeCache::A64_LinkTo), within the
+      // budget, unless something is there that has to be looked at before each of them: a breakpoint, or in the
+      // IRAM a part that has been written to. MPE3 has such a part for as long as it runs code in main memory.
+      const int32 left = (breakpointAddress || A64_COUNTING || (bInIram && invalidateRegionStart <= invalidateRegionEnd)) ? 0 : (int32)(budget - packetsRun);
+      a64LinkLeft = left;
       RunBlock(*pBlock);
+      const uint32 linked = (uint32)(left - a64LinkLeft);
+      packetsRun += linked;
+      if(a64PerfSampleInterpreted)
+        a64PerfLinkedPackets[mpeIndex & 3] += linked;
+      a64LinkLeft = 0;
       continue;
     }
 
@@ -2096,7 +2107,7 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
 inline void MPE::RunBlock(const NativeCodeCacheEntry &block)
 {
   // Where the emulation is, for the NUANCE_A64_WATCHDOG report (libretro.cpp)
-  a64DebugBlockPc = pcexec;
+  a64DebugBlockPc = pcexec; // the first of the blocks that go on to one another
   a64DebugBlockRunning = 1;
   if(a64PerfSampleInterpreted)
     a64PerfNativeBlocks[mpeIndex & 3]++;

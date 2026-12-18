@@ -1140,6 +1140,8 @@ static void InitGuestWithSelectedEngine(bool bootMiniBios)
         a64CompileNested = (unsigned)atoi(v);
     if (const char* const v = getenv("NUANCE_A64_SLOT_MEMORY"))
         a64CompileSlotMemory = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_LINK_BLOCKS"))
+        a64LinkBlocks = (unsigned)atoi(v);
     a64PerfSampleInterpreted = getenv("NUANCE_PERF") != nullptr;
     if (const char* const v = getenv("NUANCE_A64_RECOMPILE_MARKED"))
         a64RecompileMarked = (unsigned)atoi(v);
@@ -2199,10 +2201,10 @@ void retro_run(void)
                 }
             }
             for (int i = 0; i < 4; i++) {
-                log_printf("libretro: perf: MPE%d per second: %.0f native blocks (%.1f packets each), %.0f packets interpreted, %.0f of them never compilable\n", i,
+                log_printf("libretro: perf: MPE%d per second: %.0f runs of native blocks (%.1f packets each), %.0f packets in blocks that another went on to, %.0f packets interpreted, %.0f of them never compilable\n", i,
                     a64PerfNativeBlocks[i] / secs,
                     a64PerfNativeBlocks[i] ? (double)(perf_packets[i] - a64PerfInterpreted[i]) / a64PerfNativeBlocks[i] : 0.0,
-                    a64PerfInterpreted[i] / secs, a64PerfNeverCompile[i] / secs);
+                    a64PerfLinkedPackets[i] / secs, a64PerfInterpreted[i] / secs, a64PerfNeverCompile[i] / secs);
                 log_printf("libretro: perf: MPE%d compilable but interpreted, per second: %.0f in a delay slot, %.0f newly decoded, %.0f compiled for another overlay, %.0f below the threshold\n", i,
                     a64PerfWhy[i][0] / secs, a64PerfWhy[i][1] / secs, a64PerfWhy[i][2] / secs, a64PerfWhy[i][3] / secs);
                 {
@@ -2213,7 +2215,7 @@ void retro_run(void)
                     lastFind[i] = m.a64OverlayLookups; lastNative[i] = m.numNativeCodeCacheFlushes; lastInterp[i] = m.numInterpreterCacheFlushes;
                 }
                 a64PerfWhy[i][0] = a64PerfWhy[i][1] = a64PerfWhy[i][2] = a64PerfWhy[i][3] = 0;
-                a64PerfNativeBlocks[i] = a64PerfInterpreted[i] = a64PerfNeverCompile[i] = 0;
+                a64PerfNativeBlocks[i] = a64PerfLinkedPackets[i] = a64PerfInterpreted[i] = a64PerfNeverCompile[i] = 0;
             }
 #if NUANCE_PERF_COUNTERS
             A64ReportWaitLoops(secs);

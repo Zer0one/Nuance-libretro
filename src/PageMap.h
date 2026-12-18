@@ -47,6 +47,7 @@ public:
   ~PageMap();
 
   NativeCodeCacheEntry *AllocatePage(const uint32 address);
+  const RootPageNode *Root() const { return &root; }
   void UpdateEntry(const NativeCodeCacheEntry &entry)
   {
     AllocatePage(entry.virtualAddress)[entry.virtualAddress & 0x3FFU] = entry;

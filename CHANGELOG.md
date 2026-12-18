@@ -61,6 +61,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   without an image of the folder. Save states are unchanged.
 
 ### Changed
+- Arm64 JIT: a block goes straight on to the next one instead of returning to
+  the C++ loop in between, with every check that ends a turn kept. The machine's
+  state is the same, field by field. On top of the shorter code below, over the
+  same stretches: Space Invaders XL from 179% to 203% of real time, Tempest
+  3000 from 232% to 270%, the Iron Soldier 3 mission from 281% to 328%.
 - Arm64 JIT: shorter code for addresses and flags. A block keeps the base
   addresses of the machine in host registers, writes the condition codes from
   the host's own flags, and leaves out the flags that a later packet of the

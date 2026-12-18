@@ -657,6 +657,7 @@ public:
   asmjit::Label a64Labels[MAX_A64_LABELS];
   bool a64LabelBound[MAX_A64_LABELS] = {};
   uint32 a64Failure = A64_EMIT_OK;
+  uint32 a64PrologueSize = 0; // bytes, the same in every block of an MPE
   const char* a64FailReason = nullptr;
 
   void A64_BeginBlock();
@@ -678,6 +679,11 @@ public:
   void A64_MulShiftImmediate(uint32 outDep, x86BaseReg src2Base, int32 src2Disp, int32 destDisp, int32 rightShift);
   void A64_MulShiftRegister(uint32 outDep, x86BaseReg src2Base, int32 src2Disp, int32 destDisp, x86BaseReg shiftBase, int32 shiftDisp);
   void A64_Range(uint32 outDep);
+  // At a way out of a block: goes to the block at 'target' (A64_LINK_DYNAMIC: at pcfetchnext) if
+  // there is one and the turn has packets left, and falls through if not. See the definition.
+  void A64_LinkTo(uint32 target, bool bBranchTaken);
+  // At the end of a block that may have taken a branch: both ways on
+  void A64_LinkEnd(uint32 nextAddress, uint32 branchTarget);
 #endif
 
 private:

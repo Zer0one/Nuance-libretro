@@ -723,6 +723,44 @@ machine fields, and turning the host's flags into the NUON's `cc` bit by bit.
 State identical to the previous core, field by field; the measurements are in
 ROADMAP.md, **MPE speed**.
 
+### From one block straight to the next (2026-12-18)
+
+A block that ends used to return to `MPE::RunCompiledCode`, which looked for
+the next one. Now the block does it (`NativeCodeCache::A64_LinkTo`): it reads
+the next block's entry in the same table, compares its address, takes its
+packets off what the turn has left (`MPE::a64LinkLeft`) and jumps past its
+prologue. Nothing is patched into the code, so nothing has to be undone when a
+block is replaced or dropped.
+
+- A target known at compile time has a constant entry address. The others (a
+  return, an indirect jump) walk the table. So does a target more than 256 KB
+  away that has no page in the table yet: allocating one for each made every
+  flush of the cache longer.
+- A block returns as before when the budget of 32 packets is over, when there
+  is no native block at the target (a packet with code of its own included),
+  when it hands a packet to the interpreter, and when a flush of the code is
+  pending. A block with a return from an interrupt, or a store to `intclr` or
+  the exception registers, never goes on by itself (`SuperBlock::A64IsLinkable`).
+- In the IRAM a chain runs only while no part of it has been written to since it
+  was last looked at. This rule rests on reasoning alone: with the test taken
+  out, three discs of 600 fields still gave the same state.
+
+Turns end where they ended before, so the state is the same to the bit.
+`NUANCE_A64_LINK_BLOCKS=0` turns the links off. A `NUANCE_PERF_COUNTERS` build
+does not use them while it counts. The difftest's programs now branch more
+among their own packets: one turn in ten goes through a link, 2% before.
+
+Tried and left out: delayed branches that are always taken (`rts`, `bra`) in
+the delay slots of a conditional branch, inside blocks. The pixel loops of Space
+Invaders XL, Merlin Racing and Tempest 3000 have them, and run packet by packet.
+With them in blocks turns end elsewhere; 900 fields took 7% less time in Space
+Invaders XL, but 14% more in Iron Soldier 3, 5% more in the Riddick film and
+about 2% more in Merlin Racing and Tempest 3000.
+
+When comparing states between cores: a field also ends after 300 ms of host
+time (`src/MachineScheduler.cpp`), so a busy host can make two runs of the same
+core differ.
+
 ## Scope
 
 - In: macOS Arm64 (libretro core). Linux and Android Arm64 should come along

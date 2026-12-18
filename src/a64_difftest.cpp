@@ -998,6 +998,8 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
   uint32 savedControl[kNumControl];
   memcpy(savedControl, &mpe.mpectl, sizeof(savedControl));
   const unsigned savedChain = a64ChainPackets;
+  const bool bSavedSample = a64PerfSampleInterpreted;
+  unsigned numLinked = 0; // turns in which a block went on to another by itself
   uint32 numEffects = 0; // packets that act on more than their MPE: each begins its turn
   Rng rng = { 0x510E527FADE682D1ULL ^ ((uint64)seed << 5) ^ 1 };
   std::vector<Word> vectors[2];
@@ -1012,7 +1014,8 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
     uint32 pcs[32], infos[32], count = 0, cursor = kCodeBase;
     const uint32 wanted = 3 + rng.Below(10);
     uint32 slots = 0; // packets that must be there for the delayed branch before them
-    for(int attempt = 0; attempt < 3000 && (count < wanted || slots) && count < 30 && cursor < kCodeBase + kCodeBytes - 32; attempt++)
+    int branchTries = 0; // one packet in three is to be a branch to another packet, if one turns up soon enough
+    for(int attempt = 0; attempt < 6000 && (count < wanted || slots) && count < 30 && cursor < kCodeBase + kCodeBytes - 32; attempt++)
     {
       const size_t pointersBefore = g_runPointers.size();
       const uint32 pick = rng.Below(10);
@@ -1020,7 +1023,12 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
       uint32 info = 0;
       const bool bVector = pick == 0 && !words.empty();
       const uint32 length = PlacePacket(rng, mpe, mem, cursor, count < wanted, info, true, bVector ? words[rng.Below((uint32)words.size())].bytes : nullptr);
-      bool bKeep = length != 0 && (pick < 2 || pick > 4 || (info & PACKETINFO_MEMORY_IO)); // three in ten: a control register
+      if(branchTries && --branchTries && !(length && (info & kBranchMask)))
+      {
+        g_runPointers.resize(pointersBefore);
+        continue;
+      }
+      bool bKeep = length != 0 && ((info & kBranchMask) || pick < 2 || pick > 4 || (info & PACKETINFO_MEMORY_IO)); // three in ten: a control register
       if(bKeep && (info & kBranchMask))
       {
         // Mostly branches to a packet of the program: others end the trial
@@ -1030,7 +1038,8 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
         bool bInside = false;
         for(uint32 i = 0; i < count; i++)
           bInside |= pcs[i] == target;
-        bKeep = bInside || rng.Below(12) == 0;
+        // (A little further on there will be a packet, or the trial ends there.)
+        bKeep = bInside || (target > cursor && target < cursor + 64 && rng.Below(2)) || rng.Below(12) == 0;
       }
       if(!bKeep)
       {
@@ -1040,6 +1049,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
       pcs[count] = cursor;
       infos[count++] = info;
       cursor += length;
+      branchTries = (count < wanted && !rng.Below(3)) ? 400 : 0;
       slots = ((info & kBranchMask) && !(info & PACKETINFO_BRANCH_NOP)) ? 2 : slots ? slots - 1 : 0;
     }
     const uint32 endAddress = cursor;
@@ -1126,7 +1136,11 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
     }
     ApplyFullState(mpe, initial);
     a64ChainPackets = rng.Below(3) ? 32 : 1 + rng.Below(12);
+    const unsigned long long linkedBefore = a64PerfLinkedPackets[0];
+    a64PerfSampleInterpreted = true;
     const MPE::CompiledTurn turn = mpe.RunCompiledTurn();
+    a64PerfSampleInterpreted = bSavedSample;
+    const bool bLinked = a64PerfLinkedPackets[0] != linkedBefore;
     a64ChainPackets = savedChain;
     if(turn == MPE::CompiledTurn::None)
     {
@@ -1160,6 +1174,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
       diff += " packet " + std::to_string(effectsAt) + " of the turn acts on more than its MPE, too early;";
     RestoreTracedMemory();
     numTurns++;
+    numLinked += bLinked;
     longest = std::max(longest, packets);
     byLength[packets < 2 ? 0 : packets < 4 ? 1 : packets < 8 ? 2 : packets < 16 ? 3 : packets < 32 ? 4 : 5]++;
     bool bOwn = false, bBlocks = false;
@@ -1173,7 +1188,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
     if(numLogged++ < 12)
       Log("Arm64 JIT difftest: MISMATCH turn %u (%u packets): %s->%s", trial, packets, Disassemble(mpe, mem, kCodeBase, endAddress).c_str(), diff.c_str());
   }
-  Log("Arm64 JIT difftest: whole turns: %u compared, %u mismatched; %u reached outside the test's memory, %u undefined, %u without a compiled turn; %u packets that act on more than their MPE", numTurns, numMismatched, numOutside, numUndefined, numNone, numEffects);
+  Log("Arm64 JIT difftest: whole turns: %u compared, %u mismatched; %u reached outside the test's memory, %u undefined, %u without a compiled turn; %u packets that act on more than their MPE; blocks went straight on to one another in %u", numTurns, numMismatched, numOutside, numUndefined, numNone, numEffects, numLinked);
   Log("Arm64 JIT difftest: whole turns, packets 1: %u, 2-3: %u, 4-7: %u, 8-15: %u, 16-31: %u, 32 and more: %u, longest %u; %u with more packets than the program has; programs with blocks only %u, packets of their own only %u, both %u",
     byLength[0], byLength[1], byLength[2], byLength[3], byLength[4], byLength[5], longest, numTaken, byKinds[0], byKinds[1], byKinds[2]);
   memcpy(&mpe.mpectl, savedControl, sizeof(savedControl));

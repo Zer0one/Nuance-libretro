@@ -270,6 +270,85 @@ static void GetIFlagsString(char *buffer, int bufferSize, const uint32 dep)
 
 extern NuancePrintHandler printHandlers[];
 
+#ifdef USE_A64_JIT
+// The target of a branch instruction, for NativeCodeCache::A64_LinkTo; A64_LINK_NONE for any other
+static uint32 A64BranchTarget(const Nuance &nuance, bool &bDelayed, bool &bAlways)
+{
+  bDelayed = bAlways = false;
+  switch(nuance.fields[0])
+  {
+    case Handler_BRAAlways:
+    case Handler_JSRAlways:
+      bAlways = true;
+    case Handler_BRAConditional:
+    case Handler_JSRConditional:
+      bDelayed = true;
+      return (uint32)nuance.fields[FIELD_ECU_ADDRESS] & ~0x01U;
+    case Handler_BRAAlways_NOP:
+    case Handler_JSRAlways_NOP:
+      bAlways = true;
+    case Handler_BRAConditional_NOP:
+    case Handler_JSRConditional_NOP:
+      return (uint32)nuance.fields[FIELD_ECU_ADDRESS] & ~0x01U;
+    case Handler_JMPAlwaysIndirect:
+    case Handler_JSRAlwaysIndirect:
+    case Handler_RTSAlways:
+      bAlways = true;
+    case Handler_JMPConditionalIndirect:
+    case Handler_JSRConditionalIndirect:
+    case Handler_RTSConditional:
+      bDelayed = true;
+      return A64_LINK_DYNAMIC;
+    case Handler_JMPAlwaysIndirect_NOP:
+    case Handler_JSRAlwaysIndirect_NOP:
+    case Handler_RTSAlways_NOP:
+      bAlways = true;
+    case Handler_JMPConditionalIndirect_NOP:
+    case Handler_JSRConditionalIndirect_NOP:
+    case Handler_RTSConditional_NOP:
+      return A64_LINK_DYNAMIC;
+    default:
+      return A64_LINK_NONE;
+  }
+}
+
+// Whether the block may go on to the next one by itself. Not if it has an instruction that can
+// change what MPE::RunCompiledCode looks at between two blocks: a return from an interrupt (intctl),
+// a store to intclr, after which a lower interrupt may be due, or to excepclr. Nothing else in a
+// block writes the registers of interrupts, exceptions and mpectl: those packets are not for blocks.
+bool SuperBlock::A64IsLinkable() const
+{
+  if(!a64LinkBlocks || bSinglePacket)
+    return false;
+  for(uint32 i = 0; i < numInstructions; i++)
+  {
+    if(instructions[i].flags & (SUPERBLOCKINFO_PACKETSTART | SUPERBLOCKINFO_PACKETEND))
+      continue;
+    const Nuance &nuance = instructions[i].instruction;
+    switch(nuance.fields[0])
+    {
+      case Handler_RTI1Conditional:
+      case Handler_RTI1Conditional_NOP:
+      case Handler_RTI2Conditional:
+      case Handler_RTI2Conditional_NOP:
+        return false;
+      case Handler_StoreScalarControlRegisterAbsolute:
+      case Handler_StoreScalarControlRegisterImmediate:
+      case Handler_StoreVectorControlRegisterAbsolute:
+      {
+        const uint32 reg = (uint32)nuance.fields[FIELD_MEM_TO] & 0x1FF0U;
+        if(reg < 0x40U || (reg >= 0xD0U && reg < 0x1E0U))
+          return false;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return true;
+}
+#endif
+
 bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsBranch)
 {
   // bCheckECUSkipCounter is forced to always false for now. Per NUON spec:
@@ -409,6 +488,12 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
       }
     }
 
+#ifdef USE_A64_JIT
+    codeCache.emitVars.a64Linkable = A64IsLinkable();
+    uint32 numDelayedBranches = 0, branchTarget = A64_LINK_NONE;
+    bool bAlwaysTaken = false;
+#endif
+
     for(uint32 i = numInstructions; i > 0; i--)
     {
       codeCache.emitVars.pInstructionEntry = pInstruction;
@@ -440,6 +525,14 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
               codeCache.emitVars.a64ExitNotRun = slotBump; // the packet itself and what follows it do not run
               codeCache.emitVars.a64ExitSlotBump = slotBump;
             }
+          }
+          {
+            bool bDelayed, bAlways;
+            const uint32 target = A64BranchTarget(pInstruction->instruction, bDelayed, bAlways);
+            codeCache.emitVars.a64LinkTarget = bDelayed ? A64_LINK_NONE : target;
+            bAlwaysTaken = bAlwaysTaken || (bAlways && !codeCache.emitVars.bCheckECUSkipCounter);
+            if(bDelayed)
+              branchTarget = numDelayedBranches++ ? A64_LINK_DYNAMIC : target;
           }
 
           if(bSinglePacket && A64PacketPathOf(pInstruction->instruction, true, true) == A64PacketPath::Reference)
@@ -478,6 +571,7 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
 #ifdef USE_A64_JIT
       else if((flags & SUPERBLOCKINFO_PACKETEND) && a64Chain.numActions)
       {
+        codeCache.emitVars.a64LinkTarget = A64_LINK_DYNAMIC;
         A64EmitChainPacketEnd(codeCache, pInstruction->packet->pcexec);
       }
 #endif
@@ -507,6 +601,12 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
 #endif
     codeCache.X86Emit_MOVIM(exitAddress, x86MemPtr::x86MemPtr_dword,(uintptr_t)&(codeCache.emitVars.mpe->pcexec));
 
+#ifdef USE_A64_JIT
+    // (After a ",nop" branch that is always taken, nothing gets here.)
+    if(codeCache.emitVars.a64Linkable && (numDelayedBranches || !bAlwaysTaken))
+      codeCache.A64_LinkEnd(bAlwaysTaken ? A64_LINK_NONE : exitAddress, branchTarget);
+    codeCache.emitVars.a64Linkable = false;
+#endif
     codeCache.X86Emit_POPAD();
 
     codeCache.X86Emit_RETN();

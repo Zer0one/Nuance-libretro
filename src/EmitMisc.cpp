@@ -31,6 +31,8 @@ void Emit_ExitBlock(const EmitterVariables * const vars)
       (vars->a64ExitSlotBump == 2) ? x86ScaleVal::x86Scale_2 : x86ScaleVal::x86Scale_1, 0);
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, counter);
   }
+  if(vars->a64Linkable && vars->a64LinkTarget != A64_LINK_NONE)
+    vars->mpe->nativeCodeCache.A64_LinkTo(vars->a64LinkTarget, true);
 #endif
   vars->mpe->nativeCodeCache.X86Emit_POPAD();
   vars->mpe->nativeCodeCache.X86Emit_RETN();

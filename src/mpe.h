@@ -405,6 +405,9 @@ public:
   // bankPtrTable and bankOffsetMasks side by side, within reach of the register that compiled
   // code keeps on pcfetchnext (NativeCodeCache::A64_MapBank)
   struct { uint8 *ptr; uint64 mask; } a64Banks[16];
+  // Packets that the turn may still run, while a block runs that may go on to the next block by itself
+  // (NativeCodeCache::A64_LinkTo): each takes its own off. 0 otherwise, and then blocks return
+  int32 a64LinkLeft = 0;
 #endif
 
   InstructionCache *instructionCache;

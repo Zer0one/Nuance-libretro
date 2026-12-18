@@ -10,6 +10,11 @@ struct InstructionEntry;
 struct Nuance;
 class NativeCodeCache;
 
+#ifdef USE_A64_JIT
+#define A64_LINK_NONE (1U)    // no branch: instruction addresses are even
+#define A64_LINK_DYNAMIC (3U) // a branch to an address that only pcfetchnext has
+#endif
+
 struct EmitterVariables
 {
   MPE *mpe;
@@ -43,6 +48,10 @@ struct EmitterVariables
   // pending for as many packets as are still to run, plus the one the dispatcher takes off
   // at the end of this turn. Emit_ExitBlock does the multiplication: 1 becomes 3 or 2.
   uint32 a64ExitSlotBump = 0;
+  // Set by SuperBlock::EmitCodeBlock where a block that leaves may go straight on to the next one:
+  // for a block that can do so (a64Linkable), the target of the instruction's branch, if it has one.
+  bool a64Linkable = false;
+  uint32 a64LinkTarget = A64_LINK_NONE;
 #else
   static constexpr bool bCheckECUSkipCounter = false;
 #endif

@@ -1130,6 +1130,137 @@ void NativeCodeCache::A64_Range(const uint32 outDep)
   FlagsUnknown();
 }
 
+// --- From one block to the next ---
+//
+// What MPE::RunCompiledCode does between two blocks, in the block that ends: the next block is
+// looked up in the same table at the same time, so that a block that was replaced or dropped is
+// never run, and nothing has to be undone when that happens. The other things that end a turn
+// (an interrupt, a halt, a pending invalidation of code, a breakpoint) have been looked at by
+// RunCompiledCode before the first block, and the blocks that could change them do not come here
+// (SuperBlock::A64IsLinkable). The state is as RunCompiledCode would leave it, to the bit.
+
+namespace {
+
+const a64::Gp kLinkPc = a64::w9, kLinkKey = a64::w10, kLinkTemp = a64::w11; // eax, ecx, edx: free at the end of a block
+
+// x16 (kAddr): the table's entry for kLinkKey. Leaves for 'no' if it is of another address.
+void GoToEntry(a64::Assembler &a, MPE &mpe, const Label &no, const bool bBranchTaken, const uint32 prologueSize)
+{
+  static_assert(sizeof(NativeCodeCacheEntry) == 32, "A64_LinkTo");
+  const auto Var = [](const void * const p) { return a64::ptr(kVarBase, (int32_t)((intptr_t)p - (intptr_t)&g_mpe->pcfetchnext)); };
+  a.ldr(kT1, a64::ptr(kAddr, offsetof(NativeCodeCacheEntry, virtualAddress)));
+  a.cmp(kT1, kLinkKey);
+  a.b_ne(no);
+  a.ldr(kT1, a64::ptr(kAddr, offsetof(NativeCodeCacheEntry, numPackets)));
+  a.ldr(kImm, a64::ptr(kAddr, offsetof(NativeCodeCacheEntry, entryPoint)));
+  a.sub(kT0, kT0, kT1);
+  a.str(kT0, Var(&mpe.a64LinkLeft));
+  a.ldr(kT2.x(), Var(&mpe.cycleCounter));
+  a.add(kT2.x(), kT2.x(), kT1.x());
+  a.str(kT2.x(), Var(&mpe.cycleCounter));
+  a.str(kLinkPc, a64::ptr(kCcBase, (int32_t)((intptr_t)&mpe.pcexec - (intptr_t)&mpe.cc)));
+  if(bBranchTaken)
+    a.str(a64::wzr, Var(&mpe.ecuSkipCounter));
+  a.add(kImm, kImm, prologueSize);
+  a.br(kImm);
+}
+
+} // namespace
+
+void NativeCodeCache::A64_LinkTo(const uint32 target, const bool bBranchTaken)
+{
+  if(!g_mpe || !a64PrologueSize) { A64_Unsupported("link"); return; }
+  a64::Assembler &a = *a64As;
+  MPE &mpe = *emitVars.mpe;
+  const auto Var = [](const void * const p) { return a64::ptr(kVarBase, (int32_t)((intptr_t)p - (intptr_t)&g_mpe->pcfetchnext)); };
+  const uint32 iramLength = MPE::overlayLengths[mpe.mpeIndex];
+  const auto InIram = [&](const uint32 pc) { return pc - MPE_IRAM_BASE < iramLength; };
+  const bool bFromIram = InIram(emitVars.pInstructionEntry->packet->pcexec);
+  const Label no = a.new_label();
+
+  a.ldr(kT0, Var(&mpe.a64LinkLeft));
+  a.cmp(kT0, 0);
+  a.b_le(no);
+  const uint32 pc = target & ~0x01U, key = InIram(pc) ? (pc | mpe.overlayMask) : pc;
+  // The address of the target's entry never changes, but it needs a page in the table. Not for a far target that
+  // has none yet: every page makes a flush of the cache longer.
+  const bool bHasEntry = target != A64_LINK_DYNAMIC && (InIram(pc) || emitVars.pInstructionEntry->packet->pcexec - pc + 0x40000U < 0x80000U || pageMap.FindEntry(key));
+  if(bHasEntry && (bFromIram || !InIram(pc)))
+  {
+    if(bFromIram && !InIram(pc))
+    {
+      a.ldrb(kT1, Var(&mpe.bInvalidateInstructionCaches));
+      a.cbnz(kT1, no);
+    }
+    LoadImm64(a, kAddr, (uint64_t)(uintptr_t)(pageMap.AllocatePage(key) + (key & (NUM_LEVEL2_PAGENODE_ENTRIES - 1))));
+    LoadImm32(a, kLinkPc, pc);
+    if(key != pc)
+      LoadImm32(a, kLinkKey, key);
+    else
+      a.mov(kLinkKey, kLinkPc);
+  }
+  else
+  {
+    const Label outside = a.new_label(), known = a.new_label();
+    if(target == A64_LINK_DYNAMIC)
+    {
+      a.ldr(kLinkPc, Var(&mpe.pcfetchnext));
+      a.and_(kLinkPc, kLinkPc, 0xFFFFFFFEU);
+    }
+    else
+      LoadImm32(a, kLinkPc, pc);
+    a.mov(kLinkKey, kLinkPc);
+    LoadImm32(a, kLinkTemp, MPE_IRAM_BASE);
+    a.sub(kLinkTemp, kLinkPc, kLinkTemp);
+    a.cmp(kLinkTemp, iramLength);
+    a.b_hs(outside);
+    // A chain is in the IRAM only while no part of it waits to be looked at again (MPE::RunCompiledCode)
+    a.ldr(kLinkTemp, Var(&mpe.invalidateRegionStart));
+    a.ldr(kT1, Var(&mpe.invalidateRegionEnd));
+    a.cmp(kLinkTemp, kT1);
+    a.b_ls(no);
+    a.ldr(kLinkTemp, Var(&mpe.overlayMask));
+    a.orr(kLinkKey, kLinkKey, kLinkTemp);
+    a.b(known);
+    a.bind(outside);
+    a.ldrb(kLinkTemp, Var(&mpe.bInvalidateInstructionCaches));
+    a.cbnz(kLinkTemp, no);
+    a.bind(known);
+    LoadAddress(a, kAddr, (uint64_t)(uintptr_t)pageMap.Root());
+    a.lsr(kLinkTemp, kLinkKey, 23);
+    a.ldr(kAddr, a64::ptr(kAddr, kLinkTemp.x(), a64::lsl(3)));
+    a.cbz(kAddr, no);
+    a.ubfx(kLinkTemp, kLinkKey, 10, 13);
+    a.ldr(kAddr, a64::ptr(kAddr, kLinkTemp.x(), a64::lsl(3)));
+    a.cbz(kAddr, no);
+    a.and_(kLinkTemp, kLinkKey, NUM_LEVEL2_PAGENODE_ENTRIES - 1);
+    a.add(kAddr, kAddr, kLinkTemp.x(), a64::lsl(5));
+  }
+  GoToEntry(a, mpe, no, bBranchTaken, a64PrologueSize);
+  a.bind(no);
+  FlagsUnknown();
+}
+
+void NativeCodeCache::A64_LinkEnd(const uint32 nextAddress, const uint32 branchTarget)
+{
+  a64::Assembler &a = *a64As;
+  if(!g_mpe) { A64_Unsupported("link"); return; }
+  if(branchTarget == A64_LINK_NONE)
+  {
+    A64_LinkTo(nextAddress, false);
+    return;
+  }
+  const Label notTaken = a.new_label(), done = a.new_label();
+  a.ldr(kT0, a64::ptr(kVarBase, (int32_t)((intptr_t)&g_mpe->ecuSkipCounter - (intptr_t)&g_mpe->pcfetchnext)));
+  a.cbz(kT0, notTaken);
+  A64_LinkTo(branchTarget, true);
+  a.b(done);
+  a.bind(notTaken);
+  if(nextAddress != A64_LINK_NONE)
+    A64_LinkTo(nextAddress, false);
+  a.bind(done);
+}
+
 // PUSHAD/POPAD bracket every block. On Arm64 they are the prologue and epilogue:
 // only the callee-saved registers the mapping uses need saving, plus the frame
 // and link registers so helper calls can be made from inside the block. The
@@ -1147,6 +1278,10 @@ void NativeCodeCache::X86Emit_PUSHAD()
   {
     LoadImm64(a, kCcBase, (uint64_t)(uintptr_t)&g_mpe->cc);
     AddDistance(a, kVarBase, kCcBase, (int64_t)((uintptr_t)&g_mpe->pcfetchnext - (uintptr_t)&g_mpe->cc));
+    // Blocks that go on to this one come in after this, with the same frame and registers
+    if(a64PrologueSize && a64PrologueSize != a.offset())
+      A64_Unsupported("prologue");
+    a64PrologueSize = (uint32)a.offset();
   }
 }
 
@@ -2111,12 +2246,12 @@ volatile unsigned a64DebugBlockPc = 0;
 volatile unsigned a64DebugBlockMpe = 0;
 volatile unsigned a64DebugBlockRunning = 0;
 unsigned a64ChainPackets = 32;
-unsigned long long a64PerfNativeBlocks[4], a64PerfInterpreted[4], a64PerfNeverCompile[4], a64PerfWhy[4][4];
+unsigned long long a64PerfNativeBlocks[4], a64PerfLinkedPackets[4], a64PerfInterpreted[4], a64PerfNeverCompile[4], a64PerfWhy[4][4];
 unsigned long long a64PerfTurnEnd[4][A64END_COUNT], a64PerfPackets[4], a64PerfPolling[4], a64PerfNoBlock[4][A64NOBLOCK_COUNT], a64PerfIntReason[4][A64INT_COUNT], a64PerfPacketsPerTurn[4][7];
 unsigned long long a64PerfFlushEvents[4][4], a64PerfFlushCalls[4], a64PerfFlushAddresses[4];
 unsigned long long a64PerfRounds, a64PerfEmptyRounds, a64PerfIdleRounds;
 unsigned a64PerfLastTurnPc[4];
-unsigned a64IramThreshold = 3, a64RecompileMarked = 1, a64CompileSlotBranches = 1, a64CompileNested = 1, a64CompileSlotMemory = 1;
+unsigned a64IramThreshold = 3, a64RecompileMarked = 1, a64CompileSlotBranches = 1, a64CompileNested = 1, a64CompileSlotMemory = 1, a64LinkBlocks = 1;
 
 // --- Which packets the interpreter still runs ---
 
