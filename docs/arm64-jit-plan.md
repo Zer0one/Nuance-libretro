@@ -233,6 +233,12 @@ Emitter bugs the test found, present on x86 too and fixed here:
   `EmitMUL.cpp`).
 - `butt` wrote its second result before reading its first source for the last
   time, so `butt r9, r21, r8` computed with the wrong r9 (`EmitALU.cpp`).
+- `add_sv` and `sub_sv` took the four lanes together when lanes 0 and 1 came
+  from one copy of the register file and lanes 2 and 3 from the other, so two
+  of them read a value that the packet had already replaced (`EmitALU.cpp`).
+- A block cleared `intsrc` through `intclr` without raising the DMA ready
+  interrupts again (`MPE::AssertDMAReady`), as the interpreter does. A write to
+  `intclr` now stays out of blocks (`DecodeMEM.cpp`).
 - `DecompressPacket` used uninitialised stack as a handler index for encodings
   the decoders do not recognise. It now zeroes its scratch entry.
 

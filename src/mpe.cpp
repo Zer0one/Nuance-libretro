@@ -1912,6 +1912,16 @@ void MPE::UpdateInvalidateRegion(const uint32 start, const uint32 length)
   if(end > interpreterInvalidateRegionEnd) interpreterInvalidateRegionEnd = end;
 }
 
+// Whether a turn that begins now would begin with an interrupt (see the top of FetchDecodeExecute)
+bool MPE::InterruptDue() const
+{
+  if(!intsrc || (intctl & (1U << 5)))
+    return false;
+  if(intsrc & (1U << inten2sel))
+    return (intctl & (1U << 7)) == 0;
+  return ((intctl & ((1U << 3) | (1U << 1))) == 0) && (intsrc & inten1);
+}
+
 #ifdef USE_A64_JIT
 // NUANCE_PERF: one FlushRegion call and the number of addresses its loop walks.
 #define A64_PERF_FLUSH_REGION(first, last) do { const uint32 a64FlushFirst = (first), a64FlushLast = (last); if(a64FlushLast >= a64FlushFirst) { a64PerfFlushCalls[mpeIndex & 3]++; a64PerfFlushAddresses[mpeIndex & 3] += (unsigned long long)a64FlushLast - a64FlushFirst + 1; } } while(0)

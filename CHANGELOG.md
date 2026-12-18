@@ -326,6 +326,20 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Wait loops: an MPE in an idle loop was parked although an interrupt was
+  about to be taken, so the handler's work was skipped with the loop. Not seen
+  in a game with the turns of that version; with longer turns Tempest 3000
+  crashed while it started.
+- Standalone app (macOS): the JIT did not compile packets again for another
+  program in an MPE's local memory, as the core does, and interpreted them.
+  The Riddick film (LLE) ran at about 40% of real time on an Apple M4, now at
+  92 to 100%.
+- JIT: `add_sv` and `sub_sv` could read two of their four lanes after another
+  instruction of the packet had replaced them.
+- JIT: a block that cleared interrupts through `intclr` did not raise the DMA
+  ready interrupts again, as the interpreter does.
+- JIT: reading `mdmactl` hid the two DMA error bits that the interpreter
+  returns.
 - Nuance BIOS: a presentation engine (`[PresentationEngine]`) plays a
   program's clips from its disc image. Freefall 3050 A.D.'s intro clips play
   from the CHD; they stayed black with andkrau's reader, which opened the clip

@@ -2455,7 +2455,7 @@ void EmitControlRegisterLoad(EmitterVariables * const vars, const uint32 address
     case (0x600 >> 4):
       //mdmactl
       vars->mpe->nativeCodeCache.X86Emit_MOVMR(destReg, ((uintptr_t)&(vars->mpe->mdmactl)));
-      vars->mpe->nativeCodeCache.X86Emit_ANDIR(~((3U << 14) | (1U << 8) | 0xFU), destReg);
+      vars->mpe->nativeCodeCache.X86Emit_ANDIR(~((1U << 8) | 0xFU), destReg);
       break;
     case (0x610 >> 4):
       //mdmacptr

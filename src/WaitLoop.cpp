@@ -290,6 +290,8 @@ const DecodedPacket *Decode(Loop &l, MPE &m, uint32 pc)
 bool Interpret(Loop &l, MPE &m, const MpeState &first)
 {
     for (uint32 n = 0; n < l.packets; ++n) {
+        // The program goes to the handler, and back to the same state: its work must be done.
+        if (!m.ecuSkipCounter && m.InterruptDue()) return false;
         // Back at the start before the end: a shorter loop, which a turn runs through several times.
         if (n && m.pcexec == first.pcexec && SameProgramState(m, first)) {
             bool same = true;

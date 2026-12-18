@@ -1186,7 +1186,8 @@ uint32 MPE::GetControlRegisterOutputDependencies(const uint32 address, bool &bEx
       bException = true;
       return 0;
     case (0xE0 >> 4):
-      //intclr
+      //intclr: may raise the DMA ready interrupts again (MPE::AssertDMAReady), which blocks do not do
+      bException = true;
       return 0;
     case (0xF0 >> 4):
       //intctl

@@ -1140,9 +1140,6 @@ static void InitGuestWithSelectedEngine(bool bootMiniBios)
         a64CompileNested = (unsigned)atoi(v);
     if (const char* const v = getenv("NUANCE_A64_SLOT_MEMORY"))
         a64CompileSlotMemory = (unsigned)atoi(v);
-    // The libretro scheduler charges each block its retired packets. A hot
-    // packet compiled for another IRAM overlay still needs its own native entry.
-    a64RecompileMarked = 1;
     a64PerfSampleInterpreted = getenv("NUANCE_PERF") != nullptr;
     if (const char* const v = getenv("NUANCE_A64_RECOMPILE_MARKED"))
         a64RecompileMarked = (unsigned)atoi(v);

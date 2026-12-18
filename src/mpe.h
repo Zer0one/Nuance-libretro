@@ -429,6 +429,7 @@ public:
   bool FetchDecodeExecute();
   void ExecuteSingleStep();
 
+  bool InterruptDue() const;
   void ExecuteNuances(const InstructionCacheEntry& entry)
   {
     if(entry.packetInfo & PACKETINFO_BREAKPOINT)
