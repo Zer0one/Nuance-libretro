@@ -39,10 +39,10 @@ Deliberate differences from the official behaviour, in this fork's frontends
 - **Video discs with the Nuance BIOS.** The official project starts the DVD
   player for a video disc when `[PlayerROM]` is set, and without it starts a
   NUON enhanced DVD's own program (`NUON/nuon.run`) on the Nuance BIOS
-  (`ResolveGameFile`, `src/archive.cpp`). Here System NUON (Nuance BIOS) plays
+  (`ResolveGameFile`, `src/archive.cpp`). Here Nuance BIOS (Game Only) plays
   NUON games only: DVD-Video discs, Video CDs, audio CDs and NUON enhanced DVDs
-  are refused with a notice ("... Playback not supported with System: NUON
-  (Nuance BIOS)"), and System Samsung DVD-N501 plays them. Andrea's decision,
+  are refused with a notice ("... Playback not supported with BIOS: Nuance
+  BIOS (Game Only)"), and the other two BIOS values play them. Andrea's decision,
   2026-12-17. The core and the macOS app recognise the disc themselves
   (`src/PlayerDisc.h`).
 - **The player's settings file.** The official HAL model keeps the player's

@@ -54,6 +54,14 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- Core options: one **BIOS (Restart)** option replaces **System** and
+  **Samsung DVD-N501: Firmware Emulation**: **Nuance BIOS (Game Only)**
+  (default), **Nuance BIOS + Samsung Player** (the former HLE) and **Samsung
+  DVD-N501 (Full Player Experience)** (the former LLE, the original firmware from reset). Saved values
+  of the two options are converted when content loads. Notices name the option:
+  "... not supported with BIOS: Nuance BIOS (Game Only)".
+- macOS app: `[System]` takes `NUON`, `NUON_PLAYER` or `N501`. The former
+  `[FirmwareEmulation]` is still read: `HLE` with `N501` is `NUON_PLAYER`.
 - Games on the Nuance BIOS run on the machine clock too: their timers, video
   fields, audio, the BIOS's time calls and `MediaRead` follow the scheduler's
   54 MHz cycles, as the DVD player, the PE and the disc drives already did.
@@ -155,8 +163,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   the former Full start mode) or **HLE** (the former Fast). The options that
   apply only to the player are named "Samsung DVD-N501: ..." and are always
   shown. No selector falls back to another mode by itself. The old keys
-  `nuance_bios` and `nuance_start_mode` are ignored: select System Samsung
-  DVD-N501 again, and HLE if Fast was wanted. HLE checks the NIC11 image by
+  `nuance_bios` and `nuance_start_mode` are ignored: select Samsung DVD-N501
+  again in BIOS, or Nuance BIOS + Samsung Player if Fast was wanted. HLE checks the NIC11 image by
   its CRC, as LLE does. Notices use RetroArch's extended message interface.
 - macOS app: `[System]` (`NUON` or `N501`) and `[FirmwareEmulation]` (`LLE` or
   `HLE`) replace `[PlayerStartMode]`. With `N501` every disc, games too, goes

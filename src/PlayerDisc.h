@@ -6,8 +6,8 @@
 #include "CdMedium.h"
 #include "DiscSource.h"
 
-// What System NUON (the Nuance BIOS, games only) tells about a disc it does not play. The core and the
-// macOS app show "<kind> Playback not supported with System: NUON (Nuance BIOS)".
+// What Nuance BIOS (Game Only) tells about a disc it does not play. The core and the
+// macOS app show "<kind> Playback not supported with BIOS: Nuance BIOS (Game Only)".
 
 // A disc without a NUON program that only the DVD player plays: "Audio-CD", "Video-CD", "DVD-Video";
 // nullptr for anything else.

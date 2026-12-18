@@ -5,12 +5,12 @@ DVD-N501: the player's own application draws its menus, its presentation engine 
 disc, and Nuance models the hardware below them. This document describes how to use it and what
 was learned about the firmware and the hardware it drives.
 
-In the libretro core and the macOS app the player is **System: Samsung DVD-N501** (`[System] N501`),
-and **System: NUON (Nuance BIOS)**, the default, plays NUON games only. The player's firmware runs in
-one of two ways, **Samsung DVD-N501: Firmware Emulation** (`[FirmwareEmulation]`): **LLE** (the
-default; earlier called the Full start mode) boots the whole firmware from reset on the board model;
-**HLE** (earlier called Fast) runs the player's presentation engine and application on the emulator's
-BIOS and HAL. Neither falls back to the other: what the selected mode lacks is refused with a notice.
+In the libretro core and the macOS app the **BIOS** option (`[System]` in the app) chooses how the
+player runs. **Nuance BIOS (Game Only)** (`NUON`), the default, plays NUON games only. **Nuance BIOS +
+Samsung Player** (`NUON_PLAYER`), called **HLE** in this document (earlier Fast), runs the player's
+presentation engine and application on the emulator's BIOS and HAL. **Samsung DVD-N501 (Full Player
+Experience)** (`N501`), called **LLE** (earlier Full), boots the whole firmware from reset on the board model. None falls back
+to another: what the selected one lacks is refused with a notice.
 
 ## Using it
 
@@ -83,7 +83,7 @@ first, over bytes `$14`-`$9B`); with a wrong CRC the player puts back some defau
 them. With PAL stored and the HAL unchanged, the player refuses a PAL disc ("This disc cannot be
 played").
 
-With Samsung DVD-N501 selected in RetroArch, **System → DVD Region (Restart)** and **DVD Video
+With Nuance BIOS + Samsung Player or Samsung DVD-N501 (Full Player Experience) selected in RetroArch, **System → DVD Region (Restart)** and **DVD Video
 System (Restart)** change the player as a region free firmware does. At the start the emulator
 patches its copy of the flash: the HAL loads the chosen region mask (one region, or all eight for
 **Region Free**) and, with **PAL (50 Hz)**, ORs NTSC and PAL into the supported material and
@@ -315,7 +315,7 @@ Every other entry answers 0 and is reported once on stderr.
 
 ### Compact Discs in RetroArch
 
-Select **Samsung DVD-N501** and open the CHD directly. Both HLE and LLE accept
+Select **Nuance BIOS + Samsung Player** (HLE) or **Samsung DVD-N501 (Full Player Experience)** (LLE) and open the CHD directly. Both accept
 Red Book CD audio and White Book Video CD images with raw Mode 2 tracks.
 The drive exposes the track table, pregaps, lead-out and Q-channel position.
 It sends CD audio as stereo PCM through Aries AIN2. For Video CD it feeds the

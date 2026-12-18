@@ -136,6 +136,7 @@ struct retro_core_options_update_display_callback { bool (*callback)(void); };
 #define RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION    52
 #define RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER      56
 #define RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2        67
+#define RETRO_ENVIRONMENT_SET_VARIABLE               70
 
 typedef bool (*retro_environment_t)(unsigned cmd, void *data);
 typedef void (*retro_video_refresh_t)(const void *data, unsigned width, unsigned height, size_t pitch);

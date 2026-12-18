@@ -1509,6 +1509,7 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
 
 
   bool useExistingLine = false;
+  bool formerHle = false, nuonPlayer = false; // [FirmwareEmulation] HLE, the former setting; [System] NUON_PLAYER
   ConfigTokenType tokenType;
 
   while(!feof(configFile))
@@ -1689,13 +1690,14 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
         {
           tokenType = ReadConfigLine(configFile,line);
           ReplaceNewline(line, 0, 1024);
-          samsungSystem = !_stricmp(line,"N501");
+          nuonPlayer = !_stricmp(line,"NUON_PLAYER");
+          samsungSystem = nuonPlayer || !_stricmp(line,"N501");
         }
         else if (_strnicmp(&line[1],"FirmwareEmulation]",sizeof("FirmwareEmulation]")) == 0)
         {
           tokenType = ReadConfigLine(configFile,line);
           ReplaceNewline(line, 0, 1024);
-          samsungHle = !_stricmp(line,"HLE");
+          formerHle = !_stricmp(line,"HLE");
         }
         else if (_strnicmp(&line[1],"DVDRegion]",sizeof("DVDRegion]")) == 0)
         {
@@ -1779,6 +1781,7 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
   }
 
   fclose(configFile);
+  samsungHle = nuonPlayer || formerHle; // [System] N501 with the former HLE is NUON_PLAYER
   return true;
 }
 

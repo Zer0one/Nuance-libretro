@@ -154,8 +154,8 @@ static void Run()
 }
 
 #ifdef NUANCE_MAC_STANDALONE
-// [FirmwareEmulation] LLE: the Samsung DVD-N501 board boots the NIC11 flash itself, as the libretro
-// core's LLE firmware emulation does (AriesBoard.h).
+// [System] N501 (LLE): the Samsung DVD-N501 board boots the NIC11 flash itself, as the libretro
+// core's BIOS Samsung DVD-N501 does (AriesBoard.h).
 static std::vector<uint8> playerFlash;
 
 static void ResetGuest(const bool bootMiniBios, const bool preserveExternalRam)
@@ -269,7 +269,7 @@ bool Load(const char* file)
   const std::string& playerROM = nuonEnv.playerROMFile;
   std::string actualFile;
   if (nuonEnv.samsungSystem) {
-    // System Samsung DVD-N501: every disc goes to the player, games too, as in the core
+    // [System] NUON_PLAYER or N501: every disc goes to the player, games too, as in the core
     std::vector<uint8> flash;
     if (!ReadPlayerFlash(flash))
       return false;
@@ -294,13 +294,13 @@ bool Load(const char* file)
       actualFile = playerROM;
     }
   } else {
-    // System NUON plays NUON games only, on the Nuance BIOS: the official [PlayerROM] routing is off
+    // [System] NUON, Nuance BIOS (Game Only), plays NUON games only: the official [PlayerROM] routing is off
     nuonEnv.playerROMFile.clear();
     actualFile = ResolveGameFile(file);
     const char *kind = actualFile.empty() ? PlayerOnlyDiscKind(file)
                      : IsEnhancedMovieProgram(actualFile) ? "NUON Enhanced DVD" : nullptr;
     if (kind) {
-      fprintf(stderr, "%s Playback not supported with System: NUON (Nuance BIOS)\n", kind);
+      fprintf(stderr, "%s Playback not supported with BIOS: Nuance BIOS (Game Only)\n", kind);
       return false;
     }
   }
