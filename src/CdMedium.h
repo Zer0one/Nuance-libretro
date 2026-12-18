@@ -74,7 +74,7 @@ public:
         if (!track) return false;
         const unsigned pairs = throughCdi ? 4 : 1;
         // Audio plays at 1x, data comes at 2x or the Disc Drive Speed (DiscSpeed.h)
-        const unsigned sectorCycles = track->audio ? 720000 : unsigned(DiscDataCycles(360000));
+        const unsigned sectorCycles = track->audio ? 720000 : unsigned(DiscDataCycles(CdDataCyclesPerSector));
         tag = 0;
         for (unsigned i = 0; i < pairs; ++i) {
             if (offset == 0) {

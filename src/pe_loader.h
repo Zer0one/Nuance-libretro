@@ -8,6 +8,7 @@
 
 class MPE;
 class CdMedium;
+class DiscSource;
 
 // Presentation engine (PE) from a player firmware image.
 //
@@ -76,6 +77,9 @@ void PE_SetDiscFile(const std::string& file);
 // The disc sector (DVD physical sector number) of the first block of that file; PE_DISC_FILE_SECTOR
 // for the built-in PE stubs and while the player runs
 uint32 PE_DiscFileSector();
+// A file without a disc image (a game's folder) as a disc: its sectors from PE_DISC_FILE_SECTOR on.
+// nullptr if it can't be opened.
+std::shared_ptr<DiscSource> PE_OpenFileDisc(const std::string& file);
 // A clip's file without a disc image. DVD data starts at $30000. The PE works in these numbers, and
 // at the end of a clip it may seek to $30000 plus a sector number of the next clip's own navigation
 // data (relative to that clip): on a disc that lands before the file, where there is no video, and

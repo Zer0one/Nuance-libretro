@@ -1406,6 +1406,14 @@ void PE_SetDiscImage(const std::string& file)
   SamsungDriveMediaLoaded();
 }
 
+std::shared_ptr<DiscSource> PE_OpenFileDisc(const std::string& file)
+{
+  auto source = DiscSource::open(file.c_str());
+  if(!source)
+    return nullptr;
+  return std::make_shared<FileDisc>(std::move(source));
+}
+
 // The drive takes a disc for a presentation engine's clips: a program's disc image, or a clip's file
 static void MountClipDisc(std::shared_ptr<DiscSource> disc, const std::string& file)
 {
@@ -1440,10 +1448,7 @@ void PE_SetDiscFile(const std::string& file)
     return;
   }
   if(!discDrive.disc || driveDiscFile != file)
-  {
-    auto source = DiscSource::open(file.c_str());
-    MountClipDisc(source ? std::make_shared<FileDisc>(std::move(source)) : nullptr, file);
-  }
+    MountClipDisc(PE_OpenFileDisc(file), file);
 }
 
 uint32 PE_DiscFileSector()

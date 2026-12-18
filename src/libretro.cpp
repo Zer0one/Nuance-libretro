@@ -697,10 +697,11 @@ static void CaptureConfigFrameRate()
     configMaxFps = nuonEnv.maxGameFps;
 }
 
-// Every drive model reads it at once; nuance.cfg's [DiscDriveSpeed] is the app's
-static void ApplyDiscDriveSpeed()
+// Every disc reader takes them at once; nuance.cfg's [DiscDriveSpeed] and [DiscAccessMode] are the app's
+static void ApplyDiscOptions()
 {
     discSpeed = DiscSpeedFromName(CoreOption("nuance_disc_drive_speed", "native"));
+    discAccessEmulatedDrive = !strcmp(CoreOption("nuance_disc_access_mode", "emulated_drive"), "emulated_drive");
 }
 
 static void ApplyVideoOptions()
@@ -764,7 +765,7 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
     if (optionsChanged) {
         ApplyInputOptions();
         ApplyVideoOptions();
-        ApplyDiscDriveSpeed();
+        ApplyDiscOptions();
     }
     if (PlayerFirmwareRunning())
         PollRemoteKeys();
@@ -801,6 +802,7 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
 #define BIOS_GAME_ONLY "Nuance BIOS (Game Only)"
 #define BIOS_SAMSUNG_PLAYER "Nuance BIOS + Samsung Player"
 #define BIOS_SAMSUNG_N501 "Samsung DVD-N501 (Full Player Experience)"
+#define DISC_ACCESS_MODE "Nuance BIOS: Disc Access Mode"
 
 static void RegisterCoreOptions(retro_environment_t cb)
 {
@@ -836,6 +838,10 @@ static void RegisterCoreOptions(retro_environment_t cb)
           "How fast the disc drive reads data. Native is the medium's own speed: DVD 1x, CD data 2x; 2x, 4x and 8x multiply it. Immediate delivers data as soon as the game takes it, without seek time. CD audio always plays at 1x.",
           nullptr, "system",
           {{ "native", "Native" }, { "2x", "2x" }, { "4x", "4x" }, { "8x", "8x" }, { "immediate", "Immediate" }}, "native" },
+        { "nuance_disc_access_mode", DISC_ACCESS_MODE, nullptr,
+          "How the Nuance BIOS reads a game's files. Emulated Drive reads their sectors through the emulated disc drive, one request after another, with its waits. Direct takes them from the file or the disc image, each request on its own. Disc Drive Speed applies to both. Not used by Samsung DVD-N501 (Full Player Experience).",
+          nullptr, "system",
+          {{ "emulated_drive", "Emulated Drive" }, { "direct", "Direct (Nuance)" }}, "emulated_drive" },
         { "nuance_t3k_high_scores", "Tempest 3000: High Score Save Hack", nullptr,
           "Keeps Tempest 3000 (USA, Europe) high scores between sessions. Takes effect when content is loaded.",
           nullptr, "system",
@@ -911,6 +917,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
 #endif
         { "nuance_disc_drive_speed", "Disc Drive Speed; native|2x|4x|8x|immediate" },
+        { "nuance_disc_access_mode", DISC_ACCESS_MODE "; emulated_drive|direct" },
         { "nuance_renderer", "Renderer (Reload Content); auto|opengl|software" },
         { "nuance_scanlines", "CRT Filter; config file|enabled|disabled" },
         { "nuance_controller", "Controller Profile Type; d-pad only|analog stick|NUON analog stick (not for Tempest 3000)" },
@@ -1193,7 +1200,7 @@ static void ResetGuest(bool bootMiniBios = true, bool preserveExternalRam = fals
     configScanlines = nuonEnv.bUseCRTshader;
     CaptureConfigFrameRate();
     ApplyFrameRateLimit();
-    ApplyDiscDriveSpeed();
+    ApplyDiscOptions();
 }
 
 static bool LoadMountedProgram()
@@ -1307,6 +1314,8 @@ static const struct { const char *key, *label; } samsungOnlyOptions[] = {
     { "nuance_n501_display", "Front Display" }, { "nuance_n501_display_position", "Display Position" },
     { "nuance_n501_display_opacity", "Display Background Opacity" },
 };
+// The opposite: not used by the original firmware, whose BIOS reads through the drive
+static std::string discAccessModeValue;
 static std::string samsungOnlyValues[sizeof(samsungOnlyOptions) / sizeof(samsungOnlyOptions[0])];
 static bool samsungSystemAtLoad;
 static bool playerStateNoticeShown;
@@ -1315,6 +1324,7 @@ static void CaptureSamsungOnlyOptions()
 {
     for (size_t i = 0; i < std::size(samsungOnlyOptions); ++i)
         samsungOnlyValues[i] = CoreOption(samsungOnlyOptions[i].key, "");
+    discAccessModeValue = CoreOption("nuance_disc_access_mode", "");
 }
 
 static void NoticeSamsungOnlyOptions()
@@ -1326,6 +1336,11 @@ static void NoticeSamsungOnlyOptions()
         if (samsungSystemAtLoad) continue;
         const std::string function = std::string("Samsung DVD-N501: ") + samsungOnlyOptions[i].label;
         NoticeNotSupported(function.c_str(), BIOS_GAME_ONLY);
+    }
+    const char *access = CoreOption("nuance_disc_access_mode", "");
+    if (discAccessModeValue != access) {
+        discAccessModeValue = access;
+        if (nuonEnv.executePlayerFlash) NoticeNotSupported(DISC_ACCESS_MODE, BIOS_SAMSUNG_N501);
     }
 }
 
@@ -1751,7 +1766,7 @@ static bool LoadContent(std::string path, bool restarting)
     configScanlines = nuonEnv.bUseCRTshader;
     CaptureConfigFrameRate();
     SetVideoFrameRateLimit(0);
-    ApplyDiscDriveSpeed(); // after Init, which reads nuance.cfg's [DiscDriveSpeed]
+    ApplyDiscOptions(); // after Init, which reads nuance.cfg
     log_printf("libretro: nuonEnv.Init() done\n"); fflush(stderr);
 
 

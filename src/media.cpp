@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include "basetypes.h"
+#include "DiscDrive.h"
 #include "DiscSpeed.h"
 #include "EngineLog.h"
 #include "MachineScheduler.h"
@@ -55,6 +56,7 @@ static void PerfLog(const char* text)
 // calling MPE instead, 1000 a block, made the pace depend on the host and the CPU engine and stop
 // while the MPE waited outside VidSync: at about 20000 a block, T3K music played only briefly before
 // stalling and some other games hung.)
+// This is the pace of Direct (Nuance); Emulated Drive has the drive's own (MediaBlockRun below).
 static uint64 MediaBlockCycles()
 {
   return DiscDataCycles(DvdCyclesPerSector);
@@ -567,6 +569,88 @@ static uint32 ReadDiscBlocks(const std::string &fileName, const std::string &iso
   return readCount;
 }
 
+// Disc Access Mode Emulated Drive (DiscDrive.h): the disc as the drive reads it. The BIOS half finds the
+// file's first sector in the disc image's file system; without an image (a game's folder) the disc is
+// the file itself, placed as for a presentation engine's clips, so nothing is written or scanned.
+struct DriveFile
+{
+  std::string fileName, isoImage, isoPrefix;
+  std::shared_ptr<DiscSource> disc; // null: the file is not on the disc
+  uint32 first = 0;                 // logical sector of the file's block 0
+};
+static DriveFile g_driveFile; // the file read last
+
+static const DriveFile& FindDriveFile(const std::string &fileName, const std::string &isoImage, const std::string &isoPrefix)
+{
+  DriveFile &f = g_driveFile;
+  if(f.disc && f.fileName == fileName && f.isoImage == isoImage && f.isoPrefix == isoPrefix)
+    return f;
+  std::shared_ptr<DiscSource> disc = (f.isoImage == isoImage && !isoImage.empty()) ? f.disc : nullptr;
+  f = {fileName, isoImage, isoPrefix};
+  if(isoImage.empty())
+  {
+    f.disc = PE_OpenFileDisc(fileName);
+    f.first = PE_DISC_FILE_SECTOR - DvdPhysicalFrame::DataStart;
+    return f;
+  }
+  const std::string name = fileName.substr(fileName.find_last_of("/\\") + 1);
+  const std::string path = isoPrefix.empty() ? name : isoPrefix + '/' + name;
+  ISO9660Reader reader;
+  uint32_t lba, bytes;
+  if(reader.open(isoImage.c_str()) && reader.findFile(path.c_str(), lba, bytes))
+  {
+    f.disc = disc ? disc : DiscSource::open(isoImage.c_str());
+    f.first = lba;
+  }
+  return f;
+}
+
+// blocks read, from sector f.first + startblock on
+static uint32 ReadDriveSectors(const DriveFile &f, const uint32 startblock, const uint32 blockcount, uint8_t * const dst, bool &ioAttempted)
+{
+  ioAttempted = f.disc != nullptr;
+  if(!ioAttempted)
+    return 0;
+  bool eof = false;
+  return (uint32)(f.disc->readAt((uint64_t(f.first) + startblock) * BLOCK_SIZE_DVD, dst, (size_t)blockcount * BLOCK_SIZE_DVD, eof) / BLOCK_SIZE_DVD);
+}
+
+// The drive takes one request at a time, as the BIOS's queue of requests (vmlabs_bios2.dis 8078c4fc)
+// does: a new one starts when the last block of those before it, of any MPE, has been delivered
+static uint64 DriveFreeCycle()
+{
+  uint64 cycle = MediaClock();
+#ifdef MEDIA_ASYNC_CALLBACKS
+  for(const auto &queue : s_cbFifo)
+    for(const PendingMediaCB &e : queue)
+      cycle = std::max(cycle, e.fireAtCycle);
+#endif
+  return cycle;
+}
+
+// When the blocks of a request made now are delivered. Direct: the first one block time from now,
+// whatever else is being read.
+static DiscDrive::SectorRun MediaBlockRun(const bool drive)
+{
+  if(!drive)
+    return {MediaClock() + MediaBlockCycles(), MediaBlockCycles()};
+  const uint64 start = DriveFreeCycle();
+  // a flat image or a folder counts as a DVD, unless the program plays it as its CD (Doom)
+  const bool cd = (g_driveFile.disc && g_driveFile.disc->isCd()) || ProgramCdMounted();
+  const DiscDrive::SectorRun run = DiscDrive::ReadSectors(cd, start);
+  static const bool bEvents = getenv("NUANCE_PERF_EVENTS") != nullptr;
+  if(bEvents)
+  {
+    const uint64 now = MediaClock();
+    char line[192];
+    snprintf(line, sizeof(line), "event: MediaRead by the drive: sector %u, %s, after %.1f ms of other reads, first block after %.1f ms%s",
+      g_driveFile.first, cd ? "CD" : "DVD", (start - now) / 54000.0, (run.first - now) / 54000.0,
+      (discDrive.programDisc && discDrive.nextPacket != DiscDrive::Never) ? ", the drive also streams" : "");
+    PerfLog(line);
+  }
+  return run;
+}
+
 // Read-ahead. A game streaming music asks for the next stretch of the same
 // file every few seconds, and the read used to happen on the emulation thread
 // at that moment: tens of milliseconds from a local disk, up to half a second
@@ -579,6 +663,7 @@ struct ReadAhead
 {
   std::string fileName, isoImage, isoPrefix;
   uint32 start = 0, count = 0, readCount = 0;
+  bool drive = false; // read by sector (Emulated Drive)
   bool ioAttempted = false;
   std::vector<uint8_t> data;
   std::future<void> task;
@@ -661,6 +746,7 @@ void InstallPreparedMediaState(LibretroMediaState &&s)
   // them again. Join the outstanding host read before replacing its storage.
   if (g_readAhead.task.valid()) g_readAhead.task.wait();
   g_readAhead = {};
+  g_driveFile = {};
   for (int i = FIRST_DVD_FD; i <= LAST_DVD_FD; ++i) {
     auto &handle = s.handles[i - FIRST_DVD_FD];
     fileNameArray[i].swap(handle.relativeName);
@@ -700,6 +786,7 @@ void MediaResetForReload()
   if(g_readAhead.task.valid())
     g_readAhead.task.wait();
   g_readAhead = {};
+  g_driveFile = {};
 
   for(int handle = FIRST_DVD_FD; handle <= LAST_DVD_FD; ++handle)
   {
@@ -729,9 +816,9 @@ void MediaRead(MPE &mpe)
     if(bEvents)
     {
       static const auto start = std::chrono::steady_clock::now();
-      char line[160];
-      snprintf(line, sizeof(line), "event: MediaRead block %u count %u at %.2f s, frame %u",
-        (unsigned)mpe.regs[2], (unsigned)mpe.regs[3], std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), perfVidSyncTotal);
+      char line[192];
+      snprintf(line, sizeof(line), "event: MediaRead block %u count %u mode %X callback %X at %.2f s, frame %u",
+        (unsigned)mpe.regs[2], (unsigned)mpe.regs[3], (unsigned)mpe.regs[1], (unsigned)mpe.regs[5], std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), perfVidSyncTotal);
       PerfLog(line);
     }
   }
@@ -813,6 +900,7 @@ void MediaRead(MPE &mpe)
   intermediate.resize((size_t)blockcount * BLOCK_SIZE_DVD);
   uint32 readCount = 0;
   bool   ioAttempted = false;
+  const bool drive = discAccessEmulatedDrive.load(std::memory_order_relaxed);
 
   {
     ReadAhead &ra = g_readAhead;
@@ -820,13 +908,15 @@ void MediaRead(MPE &mpe)
       ra.task.wait(); // normally long finished
     extern std::string g_ISOPath;
     extern std::string g_ISOPrefix;
-    if(ra.task.valid() && ra.fileName == fileNameArray[handle] && ra.isoImage == g_ISOPath && startblock >= ra.start && (startblock + blockcount) <= (ra.start + ra.count)
+    if(ra.task.valid() && ra.drive == drive && ra.fileName == fileNameArray[handle] && ra.isoImage == g_ISOPath && startblock >= ra.start && (startblock + blockcount) <= (ra.start + ra.count)
       && ra.ioAttempted && ra.readCount == ra.count)
     {
       memcpy(intermediate.data(), ra.data.data() + (size_t)(startblock - ra.start) * BLOCK_SIZE_DVD, (size_t)blockcount * BLOCK_SIZE_DVD);
       readCount = blockcount;
       ioAttempted = true;
     }
+    else if(drive)
+      readCount = ReadDriveSectors(FindDriveFile(fileNameArray[handle], g_ISOPath, g_ISOPrefix), startblock, blockcount, intermediate.data(), ioAttempted);
     else
       readCount = ReadDiscBlocks(fileNameArray[handle], g_ISOPath, g_ISOPrefix, startblock, blockcount, intermediate.data(), ioAttempted);
 
@@ -835,10 +925,14 @@ void MediaRead(MPE &mpe)
       ra.fileName = fileNameArray[handle];
       ra.isoImage = g_ISOPath;
       ra.isoPrefix = g_ISOPrefix;
+      ra.drive = drive;
       ra.start = startblock + blockcount;
       ra.count = blockcount;
       ra.data.resize((size_t)ra.count * BLOCK_SIZE_DVD);
-      ra.task = std::async(std::launch::async, [&ra]() { ra.readCount = ReadDiscBlocks(ra.fileName, ra.isoImage, ra.isoPrefix, ra.start, ra.count, ra.data.data(), ra.ioAttempted); });
+      if(drive)
+        ra.task = std::async(std::launch::async, [&ra, file = FindDriveFile(ra.fileName, ra.isoImage, ra.isoPrefix)]() { ra.readCount = ReadDriveSectors(file, ra.start, ra.count, ra.data.data(), ra.ioAttempted); });
+      else
+        ra.task = std::async(std::launch::async, [&ra]() { ra.readCount = ReadDiscBlocks(ra.fileName, ra.isoImage, ra.isoPrefix, ra.start, ra.count, ra.data.data(), ra.ioAttempted); });
     }
   }
 
@@ -880,7 +974,9 @@ void MediaRead(MPE &mpe)
     if(callback && !wantsEvery && !wantsEnd)
       wantsEnd = true;
 
-    if(callback)
+    // Emulated Drive: the blocks of a request without a callback come as the drive reads them too, in
+    // turn with the other requests (the BIOS's queue takes it like any other)
+    if(callback || drive)
     {
       // Caller-visible return must be set now; we won't touch r0/r1
       // again until the callback fires, which the shim takes over
@@ -894,16 +990,15 @@ void MediaRead(MPE &mpe)
       // destination buffer still holds whatever was there before the read.
       // This may be helpful for apps/games that expect that their buffers are intact until
       // they get the notice
-      const uint64 now = MediaClock();
-      const uint64 blockCycles = MediaBlockCycles();
+      const DiscDrive::SectorRun run = MediaBlockRun(drive);
       for(uint32 i = 0; i < blockcount; i++)
       {
         PendingMediaCB e;
-        e.fireAtCycle = now + (uint64)(i + 1) * blockCycles;
+        e.fireAtCycle = run.first + (uint64)i * run.period;
         e.destAddr    = buffer + i * BLOCK_SIZE_DVD;
         e.data.assign(intermediate.begin() + (size_t)i * BLOCK_SIZE_DVD,
                       intermediate.begin() + (size_t)(i + 1) * BLOCK_SIZE_DVD);
-        if(wantsEvery)
+        if(callback && wantsEvery)
         {
           e.callback  = callback;
           e.cbR0      = (uint32)eMedia::MCB_EVERY;
@@ -915,10 +1010,10 @@ void MediaRead(MPE &mpe)
         }
         s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
       }
-      if(wantsEnd)
+      if(callback && wantsEnd)
       {
         PendingMediaCB e;
-        e.fireAtCycle = now + (uint64)blockcount * blockCycles;
+        e.fireAtCycle = run.first + (uint64)(blockcount - 1) * run.period;
         e.destAddr    = 0; // no data; just a notification
         e.callback    = callback;
         e.cbR0        = (uint32)eMedia::MCB_END;
@@ -953,6 +1048,38 @@ void MediaRead(MPE &mpe)
     }
 #endif
   }
+#ifdef MEDIA_ASYNC_CALLBACKS
+  else if(drive)
+  {
+    // Too-short read: the drive delivers the blocks it has, then MCB_ERROR where the next one was due
+    const DiscDrive::SectorRun run = MediaBlockRun(drive);
+    for(uint32 i = 0; i <= readCount; i++)
+    {
+      PendingMediaCB e;
+      e.fireAtCycle = run.first + (uint64)i * run.period;
+      if(i < readCount)
+      {
+        e.destAddr = buffer + i * BLOCK_SIZE_DVD;
+        e.data.assign(intermediate.begin() + (size_t)i * BLOCK_SIZE_DVD,
+                      intermediate.begin() + (size_t)(i + 1) * BLOCK_SIZE_DVD);
+        if(callback && (mode & (uint32)eMedia::MCB_EVERY))
+        {
+          e.callback = callback;
+          e.cbR0     = (uint32)eMedia::MCB_EVERY;
+          e.cbR1     = i + 1;
+        }
+      }
+      else
+      {
+        e.callback = callback;
+        e.cbR0     = (uint32)eMedia::MCB_ERROR;
+        e.cbR1     = readCount;
+      }
+      s_cbFifo[mpe.mpeIndex].push_back(std::move(e));
+    }
+    mpe.regs[0] = (uint32)-1;
+  }
+#endif
   else
   {
     // Too-short read: copy whatever we got (callers may want to see the partial data), then MCB_ERROR via the callback

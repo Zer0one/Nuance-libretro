@@ -52,6 +52,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   firmware keeps navigation, menus, sound and subtitles. On an Apple M4 the
   Riddick film goes from 56% to 70% of real time in Fast and from 59% to 72% in
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
+- **Nuance BIOS: Disc Access Mode** (System; `[DiscAccessMode]` in the macOS
+  app): **Emulated Drive**, the default, or **Direct (Nuance)**, as before.
+  With Emulated Drive the Nuance BIOS's `MediaRead` reads a file by sector from
+  the disc with the shared disc drive's waits and one request at a time, as the
+  original BIOS queues them; blocks of a request without a callback arrive in
+  the drive's time too. It works for disc images and for games in a folder,
+  without an image of the folder. Save states are unchanged.
 
 ### Changed
 - Core options: one **BIOS (Restart)** option replaces **System** and

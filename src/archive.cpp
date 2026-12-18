@@ -81,6 +81,7 @@ public:
     : file(input), hunk(header.hunkbytes), cdFrames(cd),
       length(cd ? header.logicalbytes / 2448 * 2048 : header.logicalbytes) {}
   uint64_t byteSize() const override { return length; }
+  bool isCd() const override { return cdFrames; }
   ~ChdDisc() override { chd_close(file); }
 
   size_t readAt(uint64_t offset, void* dest, size_t count, bool& eof) override

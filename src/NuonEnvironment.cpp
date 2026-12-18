@@ -1349,6 +1349,9 @@ bool NuonEnvironment::SaveConfigFile(const char* const fileName)
   fprintf_s(configFile, "[DiscDriveSpeed]\n");
   fprintf_s(configFile, "%s\n\n", DiscSpeedName(discSpeed));
 
+  fprintf_s(configFile, "[DiscAccessMode]\n");
+  fprintf_s(configFile, "%s\n\n", discAccessEmulatedDrive ? "EmulatedDrive" : "Direct");
+
 
   fprintf_s(configFile, "[MPE3PacketHack]\n");
   fprintf_s(configFile, "%s\n\n", compilerOptions.bMPE3PacketHack ? (compilerOptions.bMPE3PacketHack == 2 ? "T3K" : "Enabled") : "Disabled");
@@ -1591,6 +1594,12 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
         {
           tokenType = ReadConfigLine(configFile,line);
           discSpeed = DiscSpeedFromName(line);
+        }
+        else if(_strnicmp(&line[1],"DiscAccessMode]",sizeof("DiscAccessMode]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          discAccessEmulatedDrive = _stricmp(line,"Direct") != 0;
         }
         else if(_strnicmp(&line[1],"MPE3PacketHack]",sizeof("MPE3PacketHack]")) == 0)
         {

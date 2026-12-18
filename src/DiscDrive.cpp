@@ -18,6 +18,7 @@ extern NuonEnvironment nuonEnv;
 
 DiscDrive discDrive;
 std::atomic<unsigned> discSpeed{DiscSpeedNative};
+std::atomic<bool> discAccessEmulatedDrive{true};
 
 unsigned DiscSpeedFromName(const char *name)
 {

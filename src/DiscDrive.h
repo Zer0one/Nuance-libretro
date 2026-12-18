@@ -109,6 +109,17 @@ struct DiscDrive
     if (cd && !trayOpen) nextPacket = Never;
   }
 
+  // The Nuance BIOS's MediaRead with Disc Access Mode Emulated Drive: the cycle at which the first
+  // of a run of sectors has passed the pickup, and the cycles for each one after it. The waits are
+  // RequestSector's (a DVD: one sector time, then the sector) and PlayCd's (a CD: the seek, then
+  // the sector). That BIOS has no CDI driver on an MPE: it takes whole sectors, not packets.
+  struct SectorRun { uint64_t first, period; };
+  static SectorRun ReadSectors(bool cdMedium, uint64_t cycle)
+  {
+    const uint64_t period = DiscDataCycles(cdMedium ? CdDataCyclesPerSector : CyclesPerSector);
+    return {cycle + (cdMedium ? DiscSeekCycles(CdSeekCycles) : period) + period, period};
+  }
+
   // Layer zero in the DVD data zone starts at physical sector 0x030000.
   // Samples are available at nominal DVD 1x speed on the 54 MHz Aries clock.
   // The host reads only the samples due when MIC2 status is requested.
@@ -140,6 +151,12 @@ struct DiscDrive
     return {0x04, 0x82, uint8_t(position >> 16), uint8_t(position >> 8), uint8_t(position)};
   }
 };
+
+// Nuance BIOS: Disc Access Mode, the core option ([DiscAccessMode] in nuance.cfg for the app): how the
+// Nuance BIOS's MediaRead gets a file's blocks. Emulated Drive, the default: by sector from the disc,
+// one request after another, with this drive's waits. Direct (Nuance): from the host's file or the
+// disc image, each request on its own. No effect with the Samsung DVD-N501's own BIOS (LLE).
+extern std::atomic<bool> discAccessEmulatedDrive;
 
 // The drive, and its delivery to the CDI, which the machine scheduler advances.
 extern DiscDrive discDrive;

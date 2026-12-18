@@ -10,6 +10,8 @@ class DiscSource {
 public:
     virtual ~DiscSource() = default;
     virtual uint64_t byteSize() const { return 0; }
+    // The container says the medium is a CD (a CHD); a flat image or a folder does not tell
+    virtual bool isCd() const { return false; }
     virtual size_t readAt(uint64_t offset, void* dest, size_t count, bool& eof) = 0;
     bool readPlaybackSector(uint32_t lba, uint8_t* sector) {
         bool eof = false;

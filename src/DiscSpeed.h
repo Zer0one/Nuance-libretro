@@ -34,5 +34,7 @@ inline uint64_t DiscSeekCycles(uint64_t native)
 
 // DVD at 1x: 1,385,000 bytes a second, a 2048-byte sector every 79861 machine clock cycles
 constexpr uint64_t DvdCyclesPerSector = 79861;
+// CD data at the drive's own 2x: a sector every 1/150 s
+constexpr uint64_t CdDataCyclesPerSector = 54000000 / 150;
 // A CD drive's seek, from the play command to the first data
 constexpr uint64_t CdSeekCycles = 54000000 / 30;
