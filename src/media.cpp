@@ -49,9 +49,9 @@ static void PerfLog(const char* text)
 // 54 MHz cycles (MachineScheduler.h) between successive per-block deliveries / callback
 // notifications: a DVD drive at 1x reads a 2 KiB block in 1.48 ms, faster or at once with the Disc
 // Drive Speed (DiscSpeed.h). The drive keeps reading while the program waits, in VidSync or anywhere
-// else, so the deadlines follow emulated time: the guest clock of the timers and video fields. The
-// scheduler's cycle count stands still while no MPE runs, as when MPE3 waits in VidSync with the
-// others halted (Iron Soldier 3 then waited for its first read forever). (Counting turns of the
+// else, so the deadlines follow emulated time: the machine clock, as the timers and video fields do.
+// The clock goes on while no MPE runs, as when MPE3 waits in VidSync with the others halted (Iron
+// Soldier 3 waits there for its first read). (Counting turns of the
 // calling MPE instead, 1000 a block, made the pace depend on the host and the CPU engine and stop
 // while the MPE waited outside VidSync: at about 20000 a block, T3K music played only briefly before
 // stalling and some other games hung.)

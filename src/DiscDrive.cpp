@@ -166,6 +166,7 @@ void RestoreProgramCd(std::shared_ptr<CdMedium> cd, const ProgramCdState &state,
         discDrive = DiscDrive{};
         MountProgramCd(std::move(cd));
         discDrive.nextPacket = discDrive.cd && state.playing ? state.nextPacket : DiscDrive::Never;
+        MachineEventAt(discDrive.nextPacket);
         if (DriveLogOn() && discDrive.cd)
             EngineLogf("libretro: program CD restored at address %u, byte %u%s\n", state.cursor.position,
                        state.cursor.offset, state.playing ? "" : ", stopped");

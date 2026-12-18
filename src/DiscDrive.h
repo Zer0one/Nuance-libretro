@@ -3,6 +3,7 @@
 #include "DvdPhysicalFrame.h"
 #include "CdMedium.h"
 #include "DiscSpeed.h"
+#include "MachineEvent.h"
 #include <limits>
 #include <array>
 #include <optional>
@@ -48,6 +49,7 @@ struct DiscDrive
     continuing = false;
     offset = 0;
     nextPacket = DvdPhysicalFrame::Layout(mediumSize).Contains(sector) ? cycle + DiscDataCycles(CyclesPerSector) : Never;
+    MachineEventAt(nextPacket);
   }
   void Advance()
   {
@@ -88,6 +90,7 @@ struct DiscDrive
     offset = 0;
     continuing = false;
     nextPacket = cycle + DiscDataCycles(CyclesPerSector);
+    MachineEventAt(nextPacket);
   }
 
   // CD: play from an absolute sector address (MSF, sector number + 150); the first data comes
@@ -99,6 +102,7 @@ struct DiscDrive
     cd->Seek(sector);
     offset = 0;
     nextPacket = cycle + DiscSeekCycles(CdSeekCycles);
+    MachineEventAt(nextPacket);
   }
   void StopCd()
   {

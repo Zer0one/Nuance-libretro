@@ -1,5 +1,6 @@
 #pragma once
 #include "NuonEnvironment.h"
+#include "MachineEvent.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -49,7 +50,7 @@ public:
             if ((bus.serialAudio ^ data) & (1u << 5)) blockStart = cycle + FrameCycles();
             bus.serialAudio = data & AriesBusConfig::SerialAudioMask;
             if (bus.serialAudio & (1u << 7)) next = Never;
-            else if (active && wasHeld) next = cycle + FrameCycles();
+            else if (active && wasHeld) MachineEventAt(next = cycle + FrameCycles());
             return true;
         }
         if (reg != 0x2c) return false;
@@ -74,6 +75,7 @@ public:
             pointer &= size - 1;
             Fetch(env, cycle);
             next = bus.serialAudio & (1u << 7) ? Never : cycle + FrameCycles();
+            MachineEventAt(next);
         }
         return true;
     }

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include "MachineEvent.h"
 
 // The VDG compares one horizontal 54 MHz tick and one line in the raster.
 // Both compare coordinates are one-based (VM Labs OEM manual, pp. 192, 196).
@@ -43,5 +44,6 @@ struct AriesRasterTimer {
         const uint64_t target = uint64_t(vertical - 1) * lineTicks + horizontal - 1;
         const uint64_t current = (cycle - origin) % period;
         next = cycle + (target > current ? target - current : period - (current - target));
+        MachineEventAt(next);
     }
 };

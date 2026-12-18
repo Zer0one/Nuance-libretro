@@ -8,10 +8,8 @@
 #include "LibretroTiming.h"
 
 // The machine clock: scheduler cycles, 54 million a second. The board devices,
-// the PE and the disc drives read it. While the PE, a disc drive or the Samsung
-// player runs, the system timers, video fields and audio periods follow it too
-// (see "The player's pace" in MachineScheduler.cpp); in games with the Nuance
-// BIOS these still follow host time.
+// the PE, the disc drives, the system timers, video fields, audio periods and
+// the BIOS's MediaRead all follow it (see "The pace" in MachineScheduler.cpp).
 constexpr uint64 MACHINE_CLOCK_HZ = 54000000;
 constexpr uint64 MACHINE_CYCLES_PER_USEC = MACHINE_CLOCK_HZ / 1000000;
 uint64 MachineCycle();
@@ -37,7 +35,7 @@ enum class MachineFieldEnd { Field, SystemReset };
 // nuonEnv.trigger_render_video tells whether the field ended.
 MachineFieldEnd RunMachineField(const MachineFieldOptions &options);
 // The player's last field ended late: the host cannot run the machine in real
-// time. Always false for what does not run at the player's pace.
+// time. Always false for a game, whose clock keeps up with host time.
 bool PlayerBehindHostTime();
 
 // Video field period in microseconds (the BIOS's or the nominal one).

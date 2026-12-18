@@ -100,7 +100,9 @@ speed of the original hardware on an M4 Pro; interpreted, it manages about
 5 fps. The core checks at start-up that it is allowed to run generated code
 (RetroArch is) and falls back to the interpreter if not. With the compiler on,
 the emulation runs on its own thread, and each processor is held to the speed
-of the real one.
+of the real one. Timers, video fields, audio and disc reads follow the same
+machine clock; when the host cannot keep up, a game keeps real time and its
+processors run slower, while the DVD player slows down as a whole.
 
 Options that matter here:
 

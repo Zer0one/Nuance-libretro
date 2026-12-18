@@ -2,6 +2,7 @@
 #include "NuonEnvironment.h"
 #include "comm.h"
 #include "joystick.h"
+#include "MachineEvent.h"
 #include <limits>
 
 // Both controller ports share the clock. Port 2's output is latched before
@@ -155,6 +156,7 @@ struct AriesControllerBus {
         ports[1] = b;
         // The master shifts a start, command/data flag and 32 payload bits.
         next = cycle + 68ull * (bus.controllerClock & 0xfff);
+        MachineEventAt(next);
         return true;
     }
 

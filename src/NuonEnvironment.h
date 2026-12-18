@@ -366,6 +366,9 @@ public:
   {
     if(bPEPump)
       PE_Pump();
+    // Called after every turn: read first, and take the bits (an atomic exchange) only when one is set
+    if(*(volatile LONG*)&schedule_intsrc == 0)
+      return;
     const uint32 which = _InterlockedExchange(&schedule_intsrc,(LONG)0);
     if(which)
     {

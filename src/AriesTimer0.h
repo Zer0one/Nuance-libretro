@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include "MachineEvent.h"
 
 // Aries system timer 0 and its shared 8-bit prescaler. Time is expressed
 // in 54 MHz system-clock cycles. Writes replace holding registers. Each
@@ -22,6 +23,7 @@ struct AriesTimer0 {
         }
         const uint32_t ticks = count >= 2 ? count - 1 : count + reload;
         nextInterrupt = nextTick + uint64_t(ticks - 1) * (prescale + 1);
+        MachineEventAt(nextInterrupt);
     }
 
     bool Advance(uint64_t cycle) {

@@ -54,6 +54,16 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
 
 ### Changed
+- Games on the Nuance BIOS run on the machine clock too: their timers, video
+  fields, audio, the BIOS's time calls and `MediaRead` follow the scheduler's
+  54 MHz cycles, as the DVD player, the PE and the disc drives already did.
+  When the host cannot keep the MPEs at full speed, a game's clock keeps up
+  with host time and its MPEs run fewer packets, as before; the player still
+  slows down as a whole. The scheduler loop tests one deadline after each round
+  of MPE turns and takes the scheduled interrupts only when one is set: 2.2-2.6%
+  more packets a second on an Apple M4 in an unlimited fast forward, 0.8-0.9%
+  for the Riddick film. `NUANCE_MPE_HZ` is gone with the host-time credit it
+  set; an unlimited fast forward measures how fast the host runs a game.
 - The MPEs run 22-43% more packets a second on an Apple M4 (saturated, JIT):
   the `MediaRead` delivery check that every turn of every MPE makes reads the
   host clock only when that MPE has a block queued, and the scheduler asks

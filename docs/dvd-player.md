@@ -246,10 +246,11 @@ the chips it drives. What the player needed besides:
 
 ### Speed
 
-While the PE, a disc drive or the Samsung firmware runs, timers, video fields, audio and the drive
-follow one clock, the scheduler's 54 MHz cycles (`src/MachineScheduler.cpp`). A host that cannot
-execute 54 million packets a second on each MPE slows the whole machine down: the disc plays slowly
-but complete.
+Timers, video fields, audio and the drive follow one clock, the scheduler's 54 MHz cycles
+(`src/MachineScheduler.cpp`). While the PE, a disc drive or the Samsung firmware runs, a host that
+cannot execute 54 million packets a second on each MPE slows the whole machine down: the disc plays
+slowly but complete. A game on the Nuance BIOS keeps real time instead: its clock keeps up with host
+time, at most 4 ms behind, and its MPEs run fewer packets.
 
 Slowing only the MPEs down, while the rest of the machine stays closer to real time, was tried and
 removed: the player's decoders do not keep up. With MPEs at 18 MHz the Riddick DVD lost about 12%
