@@ -116,6 +116,12 @@ Options that matter here:
   build with `-DNUANCE_PERF_COUNTERS=ON` also logs each MPE's busiest
   addresses and which of them are wait loops (a branch back within 24
   packets, with no store and no call in the loop).
+- An MPE that waits in a loop is parked: its turns are counted, not executed,
+  until something the loop reads changes, and it goes on from the packet and
+  the machine cycle it would have reached. In the libretro core
+  `NUANCE_PERF=1` logs how many packets were counted this way.
+  `NUANCE_WAIT_LOOPS=0` in the environment executes every turn; the machine's
+  state is the same either way.
 
 On other Arm64 hosts the compiler is built in but untested and off unless
 asked for.

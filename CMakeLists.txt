@@ -254,6 +254,7 @@ set(NUANCE_SOURCES
     src/timer.cpp
     src/Utility.cpp
     src/video.cpp
+    src/WaitLoop.cpp
     $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<BOOL:${NUANCE_MAC_STANDALONE}>>>:src/NuanceUI.cpp>
     $<$<BOOL:${NUANCE_X86_64}>:src/asmjit_emit.cpp>
     $<$<BOOL:${NUANCE_ARM64_JIT}>:src/nativecodecache_a64.cpp>

@@ -69,6 +69,17 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   "... not supported with BIOS: Nuance BIOS (Game Only)".
 - macOS app: `[System]` takes `NUON`, `NUON_PLAYER` or `N501`. The former
   `[FirmwareEmulation]` is still read: `HLE` with `N501` is `NUON_PLAYER`.
+- An MPE that waits in a loop is parked (`src/WaitLoop.cpp`): its turns are
+  counted without being executed until something the loop reads changes, and it
+  goes on from the packet and the machine cycle it would have reached. The
+  machine's state stays the same field by field, with the JIT and with the
+  interpreter, and save states keep their format. On an Apple M4 in RetroArch,
+  in an unlimited fast forward: an Iron Soldier 3 mission from 103% to 182% of
+  real time, Tempest 3000 from 124% to 150%. The Riddick film, at the same
+  scene: from 74% to 78% of real time in LLE and from 72% to 74% in HLE. Space
+  Invaders XL and the Iron Soldier 3 intro, which hardly wait, run 1-2% slower.
+  `NUANCE_WAIT_LOOPS=0` in the environment executes every turn, for
+  comparison, and the core's `NUANCE_PERF=1` logs the packets counted.
 - Games on the Nuance BIOS run on the machine clock too: their timers, video
   fields, audio, the BIOS's time calls and `MediaRead` follow the scheduler's
   54 MHz cycles, as the DVD player, the PE and the disc drives already did.

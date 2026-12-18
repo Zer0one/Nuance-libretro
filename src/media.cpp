@@ -158,6 +158,13 @@ static void InvokeMediaCallback(MPE &mpe, const uint32 callback, const uint32 cb
 }
 
 #ifdef MEDIA_ASYNC_CALLBACKS
+// The next turn of this MPE delivers a block of a MediaRead or calls its callback
+bool MediaCallbackDue(const uint32 mpeIndex)
+{
+  const std::deque<PendingMediaCB>& q = s_cbFifo[mpeIndex];
+  return !q.empty() && !s_asyncCbActive && !s_cbReturnPending && MediaClock() >= q.front().fireAtCycle;
+}
+
 // Called by MPE::FetchDecodeExecute once per emulator step. If the head of
 // this MPE's FIFO is due by emulated time, copy the pending block data into NUON RAM and
 // (if the entry had a user callback assigned) interrupt user code to run it.
@@ -239,6 +246,7 @@ void TickMediaCallbacks(MPE &mpe)
 #else // !MEDIA_ASYNC_CALLBACKS
 
 void TickMediaCallbacks(MPE& /*mpe*/) {} // provide, so mpe.cpp links
+bool MediaCallbackDue(const uint32) { return false; }
 
 #endif // MEDIA_ASYNC_CALLBACKS
 

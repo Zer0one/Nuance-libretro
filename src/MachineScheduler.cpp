@@ -12,10 +12,12 @@
 #include "comm.h"
 #include "hal_n501.h"
 #include "media.h"
+#include "pe_loader.h"
 #include "mpe.h"
 #include "player_rom.h"
 #include "timer.h"
 #include "video.h"
+#include "WaitLoop.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -166,6 +168,17 @@ static uint64 NextMachineEvent(uint64 nextPoll, uint64 cycle)
     return std::min({nextPoll, hardwareTimer0.nextInterrupt, playerRaster.next, playerControllers.next, playerAudio.next, disc});
 }
 
+// The first cycle at which a round has something to do besides the turns of the
+// MPEs: until then, rounds in which every MPE only waits (WaitLoop.h) are not
+// run. 0: something is pending, and each round looks at it.
+static uint64 NextRoundDue()
+{
+    if (nuonEnv.pendingCommRequests || nuonEnv.schedule_intsrc ||
+        nuonEnv.busConfig.pendingCdiReceiver != AriesBusConfig::NoCdiReceiver)
+        return 0;
+    return nuonEnv.bPEPump ? std::min<uint64>(machineNextEvent, PE_NextPumpCycle()) : machineNextEvent;
+}
+
 // Run the four MPEs, communication bus and devices up to the next video
 // field. The frontend and the dedicated worker use the same field boundary.
 // Two builds of one loop: paced (see Pace above) and an unlimited fast
@@ -212,7 +225,9 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
         pace.active = true;
     }
     machineNextEvent = NextMachineEvent(nextPoll, schedulerCycle);
+    WaitLoopEnter(scheduler);
     const auto leave = [&] {
+        WaitLoopLeave();
         if (!paced) return;
         // Guest time goes on from here, on host time if the machine stops.
         mpeCreditTime = followMachineClock();
@@ -234,18 +249,29 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
         const bool ahead = paced && schedulerCycle >= pace.limit;
         if (!ahead) {
             uint64 nextCycle = UINT64_MAX;
-            for (int i = 3; i >= 0; --i) {
-                MPE &mpe = nuonEnv.mpe[i];
-                if (!(mpe.mpectl & MPECTRL_MPEGO) || (i == 3 && nuonEnv.MPE3wait_fieldCounter))
-                    continue;
-                if (nextMpeCycle[i] <= schedulerCycle) {
-                    mpe.FetchDecodeExecute();
-                    const uint32 packets = mpe.cycleCounter;
-                    perf_packets[i] += packets;
-                    nextMpeCycle[i] = schedulerCycle + std::max(1u, packets);
+            const auto turns = [&]<bool waitLoops>() {
+                for (int i = 3; i >= 0; --i) {
+                    MPE &mpe = nuonEnv.mpe[i];
+                    if (!(mpe.mpectl & MPECTRL_MPEGO) || (i == 3 && nuonEnv.MPE3wait_fieldCounter))
+                        continue;
+                    if (nextMpeCycle[i] <= schedulerCycle) {
+                        if constexpr (waitLoops) WaitLoopTurnStarts(i);
+                        mpe.FetchDecodeExecute();
+                        const uint32 packets = mpe.cycleCounter;
+                        perf_packets[i] += packets;
+                        nextMpeCycle[i] = schedulerCycle + std::max(1u, packets);
+                        if constexpr (waitLoops) WaitLoopTurnEnded(mpe);
+                    }
+                    nextCycle = std::min(nextCycle, nextMpeCycle[i]);
                 }
-                nextCycle = std::min(nextCycle, nextMpeCycle[i]);
-            }
+            };
+            // Only a clock check begins a search for wait loops.
+            if (waitLoopActive) {
+                WaitLoopRound(schedulerCycle);
+                turns.template operator()<true>();
+                nextCycle = WaitLoopNextRound(nextCycle, NextRoundDue);
+            } else
+                turns.template operator()<false>();
             // No runnable MPE (all stopped, MPE3 waiting for the field): the
             // clock goes on to the next device event or clock check.
             schedulerCycle = nextCycle != UINT64_MAX ? nextCycle : std::max(schedulerCycle + 1, machineNextEvent);
@@ -280,8 +306,10 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
         if (due && schedulerCycle >= discDrive.nextPacket && DiscDriveCdiModelled())
             AdvanceDiscInput(schedulerCycle);
 
+        bool clockAdvanced = false;
         if (due || ahead) {
             if (ahead || schedulerCycle >= nextPoll) {
+                clockAdvanced = true;
                 nextPoll = schedulerCycle + POLL_CYCLES;
                 uint64 hostNow = useconds_since_start();
                 if (paced) {
@@ -292,7 +320,9 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
                     // a wait that lasted longer than asked, so a stall is not followed
                     // by a burst.
                     if (keepUp && schedulerCycle + KEEP_UP_CYCLES < pace.limit) {
+                        const uint64 before = schedulerCycle;
                         schedulerCycle = std::max(schedulerCycle, std::min(pace.limit - KEEP_UP_CYCLES, fieldEnd()));
+                        WaitLoopClockJumped(before, schedulerCycle);
                         nextPoll = schedulerCycle + POLL_CYCLES;
                     }
                     // Wait only if the machine is still ahead by the host time of now.
@@ -401,6 +431,10 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
         }
 
         nuonEnv.TriggerScheduledInterrupts();
+        if (clockAdvanced)
+            WaitLoopClockAdvanced();
+        else
+            WaitLoopDevicesDone(schedulerCycle);
     }
     leave();
     return MachineFieldEnd::Field;

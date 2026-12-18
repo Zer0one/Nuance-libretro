@@ -17,6 +17,7 @@
 #include "mpe.h"
 #include "NuonMemoryMap.h"
 #include "NuonEnvironment.h"
+#include "WaitLoop.h"
 
 extern NuonEnvironment nuonEnv;
 void UnimplementedBilinearDMAHandler(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32 xinfo, const uint32 yinfo, const uint32 intaddr);
@@ -704,6 +705,8 @@ void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32
       if (bRemote)
         assert(((intaddr >> 23) & 0x1Fu) < 4);
       MPE& m = bRemote ? nuonEnv.mpe[(intaddr >> 23) & 0x1Fu] : mpe;
+      WaitLoopSync(m.mpeIndex);
+      WaitLoopSync((baseaddr >> 23) & 0x1Fu);
       if(bRead)
       {
         assert(((baseaddr >> 23) & 0x1Fu) < 4);

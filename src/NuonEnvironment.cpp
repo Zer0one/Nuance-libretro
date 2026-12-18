@@ -30,6 +30,7 @@
 #include <string>
 #include "mpeg_hw.h"
 #include "comm.h"
+#include "WaitLoop.h"
 
 #ifndef LIBRETRO
 // Standalone only: in the libretro core RetroArch owns audio output, retro_run
@@ -636,6 +637,7 @@ void *NuonEnvironment::GetPointerToMemory(const uint32 mpe_idx, const uint32 add
     }
 #endif
     assert(mpe_idx < 4);
+    WaitLoopSync(mpe_idx);
     return &mpe[mpe_idx].dtrom[address & MPE_VALID_MEMORY_MASK];
   }
   else if(address < SYSTEM_BUS_BASE)

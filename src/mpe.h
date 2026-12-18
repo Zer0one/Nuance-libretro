@@ -383,6 +383,7 @@ public:
   bool bInvalidateInterpreterCache;
   bool pcfetchWritten; // pcfetch was written while halted: the next start fetches from there
   bool bInvalidateInstructionCaches;
+  bool bTurnNotRepeatable; // set by a turn that found the caches not settled: the next one like it may differ (WaitLoop.cpp)
   bool bInterpretedBranchTaken;
   bool nuances_use_tempreg_union; // steers which pointer to 48 MPE Regs is used, either reg_union or tempreg_union, which is then passed to the Nuances
 

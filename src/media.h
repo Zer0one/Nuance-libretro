@@ -84,6 +84,7 @@ void MediaGetInfo(MPE &mpe);
 void MediaOpen(MPE &mpe);
 void MediaClose(MPE &mpe);
 void MediaRead(MPE &mpe);
+bool MediaCallbackDue(const uint32 mpeIndex);
 void MediaWrite(MPE &mpe);
 void MediaShutdownMPE(MPE &mpe);
 void MediaResetForReload();

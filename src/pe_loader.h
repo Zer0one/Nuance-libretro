@@ -62,6 +62,8 @@ void PE_ShowOverlay();
 // timer 0 interrupt per elapsed timer period (machine clock) instead of the main loop's timer 0, each
 // as soon as the previous one has been taken.
 void PE_Pump();
+// The machine cycle from which PE_Pump does something, if no MPE changes anything before; 0: at once.
+uint64 PE_NextPumpCycle();
 // The CD of a program on the Nuance BIOS, which plays it with HAL $6320 (Doom): the disc image it was
 // loaded from, or an image of its folder, as a data CD. Null if there is none.
 std::shared_ptr<CdMedium> PE_ProgramCd();

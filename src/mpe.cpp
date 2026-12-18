@@ -37,6 +37,8 @@
 #include "Utility.h"
 #include "NuanceMain.h"
 #include "mpeg_hw.h"
+#include "pe_loader.h"
+#include "WaitLoop.h"
 
 #define LOG_MPE_INDEX (1)
 
@@ -2014,6 +2016,7 @@ bool MPE::FetchDecodeExecute()
       {
         //pcexec is within MPE IRAM region that has been modified since the last time it was hashed
 
+        bTurnNotRepeatable = true;
         bool bInvalidateOverlayRegion; // and also get the new overlay mask
 #ifdef USE_A64_JIT
         if(A64_COUNTING) a64DebugBlockRunning = A64STATE_OVERLAY;
@@ -2075,6 +2078,7 @@ bool MPE::FetchDecodeExecute()
       if(bInvalidateInstructionCaches)
       {
         bInvalidateInstructionCaches = false;
+        bTurnNotRepeatable = true;
 #ifdef USE_A64_JIT
         if(A64_COUNTING) a64DebugBlockRunning = A64STATE_FLUSH;
 #endif
@@ -2136,6 +2140,9 @@ bool MPE::FetchDecodeExecute()
     {
       if (!only_find_icache_entry)
       {
+        // the packet may be compiled now or after some more runs
+        if(!(pInstructionCacheEntry->packetInfo & PACKETINFO_NEVERCOMPILE))
+          bTurnNotRepeatable = true;
 #ifdef USE_A64_JIT
         // Getting here means there is no block for this packet under the
         // current overlay, whatever the COMPILED mark says: the mark outlives
@@ -2245,6 +2252,7 @@ bool MPE::FetchDecodeExecute()
 #endif
     if(!skip_to_execute_block)
     {
+      bTurnNotRepeatable = true;
       pInstructionCacheEntry->pcexec = pcexec;
       pInstructionCacheEntry->frequencyCount = 1;
       if(executeMappedCode)
@@ -2493,7 +2501,11 @@ bool MPE::FetchDecodeExecute()
         a64EndReason = A64END_BIOS;
         if(A64_COUNTING) a64DebugBlockRunning = A64STATE_HANDLER;
 #endif
-        BiosJumpTable[(pcexec >> 1) & 0xFF](*this);
+        const NuonBiosHandler handler = BiosJumpTable[(pcexec >> 1) & 0xFF];
+        // A BIOS call may start, stop, load or read the other MPEs. The cache calls do nothing
+        if(handler != UnimplementedCacheHandler)
+          WaitLoopSyncAll();
+        handler(*this);
 #ifdef USE_A64_JIT
         if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;
 #endif
@@ -2512,6 +2524,9 @@ bool MPE::FetchDecodeExecute()
         a64EndReason = A64END_PE;
         if(A64_COUNTING) a64DebugBlockRunning = A64STATE_HANDLER;
 #endif
+        // A HAL call reaches the other MPEs only by interrupts, packets and GetPointerToMemory
+        if(!PE_IsHalAddress(pcexec))
+          WaitLoopSyncAll();
         CallPEHandler(*this, pcexec);
 #ifdef USE_A64_JIT
         if(A64_COUNTING) a64DebugBlockRunning = A64STATE_DISPATCH;

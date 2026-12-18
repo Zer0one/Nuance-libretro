@@ -1483,6 +1483,18 @@ void PE_Pump()
       PumpTimer(i, bRefresh);
 }
 
+uint64 PE_NextPumpCycle()
+{
+  //something is due and waits for an MPE to take an interrupt or for room in the host's ring
+  if((bAudio && audioRaised < audioDue) ||
+     (nuonEnv.bPEVideoInterrupt && (videoLine > videoLastLine || videoPalRaster != n501PalRaster)))
+    return 0;
+  for(uint32 i = 0; i < 2; i++)
+    if(timer[i].bRunning && timer[i].raised < timer[i].due)
+      return 0;
+  return CyclesFromUs(peTimeCounted + PE_TIME_STEP);
+}
+
 void PE_CallHal(MPE &mpe, const uint32 address)
 {
   const uint32 offset = (address - ROM_HAL_BASE);

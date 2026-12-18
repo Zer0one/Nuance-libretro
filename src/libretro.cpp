@@ -68,6 +68,7 @@
 #include "miniz.h"
 #include "DiscSpeed.h"
 #include "LibretroSaveFile.h"
+#include "WaitLoop.h"
 
 extern TimingHud::BufferedPicture BufferedGamePicture();
 extern unsigned perfVidSyncCalls, perfVidChangeBaseCalls, perfVidSyncFields; // video.cpp
@@ -2165,6 +2166,9 @@ void retro_run(void)
             (perf_packets[0] + perf_packets[1] + perf_packets[2] + perf_packets[3]) / secs,
             syncs / secs, syncs ? (double)perfVidSyncFields / syncs : 0.0, flips / secs);
         perfVidSyncFields = 0;
+        log_printf("libretro: perf: of these, counted in wait loops without executing them: MPE0 %.0f MPE1 %.0f MPE2 %.0f MPE3 %.0f\n",
+            perf_skippedPackets[0] / secs, perf_skippedPackets[1] / secs, perf_skippedPackets[2] / secs, perf_skippedPackets[3] / secs);
+        for (uint64 &skipped : perf_skippedPackets) skipped = 0;
         // The machine clock against host time: 100% when a disc plays on time.
         {
             static uint64 lastCycle;

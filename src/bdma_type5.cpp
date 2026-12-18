@@ -7,6 +7,7 @@
 #include "NuonEnvironment.h"
 #include "video.h"
 #include "bdma_type6.h"
+#include "WaitLoop.h"
 
 extern VidChannel structMainChannel;
 extern NuonEnvironment nuonEnv;
@@ -300,6 +301,7 @@ void BDMA_Type5_Write_1(MPE& mpe, const uint32 flags, const uint32 baseaddr, con
   const bool direct = (flags & (1u << 27)) != 0;
   const bool repeat = (flags & (3u << 26)) != 0;
   const unsigned bank = !direct && (flags & (1u << 28)) ? (intaddr >> 23) & 3 : mpe.mpeIndex;
+  WaitLoopSyncToRead(bank);
   const auto *local = reinterpret_cast<const uint16*>(nuonEnv.mpe[bank].dtrom);
   auto *dram = reinterpret_cast<uint16*>(nuonEnv.mainBusDRAM);
   constexpr unsigned localMask = MPE_VALID_MEMORY_MASK >> 1;

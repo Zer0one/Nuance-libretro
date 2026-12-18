@@ -8,6 +8,7 @@
 #include "MpegFfmpeg.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
+#include "WaitLoop.h"
 
 extern NuonEnvironment nuonEnv;
 
@@ -284,6 +285,7 @@ bool PullWord()
     const bool pushed = (count != 0);
     if(pushed)
     {
+      WaitLoopSyncToRead(1);
       const uint8* const src = &mpe1.dtrom[((ptr & 0x007FFFF0U) + bdu.vdmaOffset[ch]) & MPE_VALID_MEMORY_MASK];
       bdu.fifo.push_back(src[0]);
       bdu.fifo.push_back(src[1]);
@@ -643,6 +645,7 @@ bool DecodeMacroblock()
 // Continue whatever is waiting for bitstream data
 void Resume()
 {
+  WaitLoopSync(2); // the busy times and the flags of MPE2 follow
   if(bdu.pictureTaken)
   {
     if(mpegPictureDecoder)
@@ -799,6 +802,13 @@ void MpegHW_Tick(const uint32 cycles)
     }
   }
   mpegHwBusy = (bdu.bduBusy | bdu.dctBusy) != 0;
+}
+
+uint32 MpegHW_PacketsToEvent()
+{
+  if(!bdu.bduBusy || !bdu.dctBusy)
+    return bdu.bduBusy | bdu.dctBusy;
+  return (bdu.bduBusy < bdu.dctBusy) ? bdu.bduBusy : bdu.dctBusy;
 }
 
 uint32 MpegHW_ReadBDU(const uint32 address)
