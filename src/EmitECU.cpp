@@ -19,6 +19,10 @@ void EmitConditionCheck(const EmitterVariables * const vars, const uint32 condit
   const int32 ccRegDisp = GetMiscRegEmitDisp(vars,REGINDEX_CC);
 
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax,ccRegReadBaseReg,x86IndexReg::x86IndexReg_none,x86ScaleVal::x86Scale_1,ccRegDisp);
+#ifdef USE_A64_JIT
+  if(vars->mpe->nativeCodeCache.A64_JumpUnlessSigned(condition, conditionFalseLabel))
+    return;
+#endif
 
   switch(condition)
   {

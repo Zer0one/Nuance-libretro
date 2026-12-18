@@ -121,6 +121,7 @@ void Emit_BITSScalar(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_XORRR(x86Reg::x86Reg_eax, x86Reg::x86Reg_eax);
@@ -176,6 +177,7 @@ void Emit_BITSImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_XORRR(x86Reg::x86Reg_eax, x86Reg::x86Reg_eax);
@@ -226,6 +228,7 @@ void Emit_BTST(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ebx, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_ANDIR(mask, x86Reg::x86Reg_ebx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::EbxZeroOnly);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_XORRR(x86Reg::x86Reg_eax, x86Reg::x86Reg_eax);
@@ -295,6 +298,7 @@ void Emit_BUTT(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -368,6 +372,7 @@ void Emit_COPY(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_XORRR(x86Reg::x86Reg_eax, x86Reg::x86Reg_eax);
@@ -432,6 +437,7 @@ void Emit_MSB(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_Z, A64FlagSource::EbxZeroOnly);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_Z)
   {
     vars->mpe->nativeCodeCache.X86Emit_XORRR(x86Reg::x86Reg_eax, x86Reg::x86Reg_eax);
@@ -472,6 +478,7 @@ void Emit_SAT(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_XORRR(x86Reg::x86Reg_eax, x86Reg::x86Reg_eax);
@@ -736,6 +743,7 @@ void Emit_ANDScalar(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_XORRR(x86Reg::x86Reg_eax, x86Reg::x86Reg_eax);
@@ -788,6 +796,7 @@ void Emit_ANDImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_XORRR(x86Reg::x86Reg_eax, x86Reg::x86Reg_eax);
@@ -866,6 +875,7 @@ void Emit_ANDImmediateShiftScalar(EmitterVariables * const vars, const Nuance &n
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -954,6 +964,7 @@ void Emit_ANDScalarShiftScalar(EmitterVariables * const vars, const Nuance &nuan
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -1039,6 +1050,7 @@ void Emit_ANDScalarRotateScalar(EmitterVariables * const vars, const Nuance &nua
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -1100,6 +1112,7 @@ void Emit_ANDScalarShiftLeftImmediate(EmitterVariables * const vars, const Nuanc
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Logic);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -1160,6 +1173,7 @@ void Emit_ANDScalarShiftRightImmediate(EmitterVariables * const vars, const Nuan
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Logic);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -1213,6 +1227,7 @@ void Emit_FTSTImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_ANDIR(src1Imm, x86Reg::x86Reg_ebx);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)), x86MemPtr::x86MemPtr_dword, ccRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccRegDisp);
@@ -1257,6 +1272,7 @@ void Emit_FTSTScalar(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ebx, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_ANDMR(x86Reg::x86Reg_ebx, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)), x86MemPtr::x86MemPtr_dword, ccRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccRegDisp);
@@ -1330,6 +1346,7 @@ void Emit_FTSTImmediateShiftScalar(EmitterVariables * const vars, const Nuance &
   
   vars->mpe->nativeCodeCache.X86Emit_ANDMR(x86Reg::x86Reg_ebx, destRegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -1413,6 +1430,7 @@ void Emit_FTSTScalarShiftScalar(EmitterVariables * const vars, const Nuance &nua
   
   vars->mpe->nativeCodeCache.X86Emit_ANDMR(x86Reg::x86Reg_ebx, destRegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -1493,6 +1511,7 @@ void Emit_FTSTScalarRotateScalar(EmitterVariables * const vars, const Nuance &nu
   
   vars->mpe->nativeCodeCache.X86Emit_ANDMR(x86Reg::x86Reg_ebx, destRegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -1549,6 +1568,7 @@ void Emit_FTSTScalarShiftLeftImmediate(EmitterVariables * const vars, const Nuan
   vars->mpe->nativeCodeCache.X86Emit_SHLIR(x86Reg::x86Reg_ecx, src2Imm);
   vars->mpe->nativeCodeCache.X86Emit_ANDRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ecx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Logic);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -1604,6 +1624,7 @@ void Emit_FTSTScalarShiftRightImmediate(EmitterVariables * const vars, const Nua
   }
   vars->mpe->nativeCodeCache.X86Emit_ANDRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ecx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Logic);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -1660,6 +1681,7 @@ void Emit_ORImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)), x86MemPtr::x86MemPtr_dword, ccRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccRegDisp);
@@ -1711,6 +1733,7 @@ void Emit_ORScalar(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)), x86MemPtr::x86MemPtr_dword, ccRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccRegDisp);
@@ -1789,6 +1812,7 @@ void Emit_ORImmediateShiftScalar(EmitterVariables * const vars, const Nuance &nu
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -1877,6 +1901,7 @@ void Emit_ORScalarShiftScalar(EmitterVariables * const vars, const Nuance &nuanc
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -1962,6 +1987,7 @@ void Emit_ORScalarRotateScalar(EmitterVariables * const vars, const Nuance &nuan
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -2023,6 +2049,7 @@ void Emit_ORScalarShiftLeftImmediate(EmitterVariables * const vars, const Nuance
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Logic);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -2083,6 +2110,7 @@ void Emit_ORScalarShiftRightImmediate(EmitterVariables * const vars, const Nuanc
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Logic);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -2139,6 +2167,7 @@ void Emit_EORImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)), x86MemPtr::x86MemPtr_dword, ccRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccRegDisp);
@@ -2190,6 +2219,7 @@ void Emit_EORScalar(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)), x86MemPtr::x86MemPtr_dword, ccRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccRegDisp);
@@ -2268,6 +2298,7 @@ void Emit_EORImmediateShiftScalar(EmitterVariables * const vars, const Nuance &n
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -2356,6 +2387,7 @@ void Emit_EORScalarShiftScalar(EmitterVariables * const vars, const Nuance &nuan
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -2441,6 +2473,7 @@ void Emit_EORScalarRotateScalar(EmitterVariables * const vars, const Nuance &nua
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -2502,6 +2535,7 @@ void Emit_EORScalarShiftLeftImmediate(EmitterVariables * const vars, const Nuanc
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Logic);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -2562,6 +2596,7 @@ void Emit_EORScalarShiftRightImmediate(EmitterVariables * const vars, const Nuan
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Logic);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -2616,6 +2651,7 @@ void Emit_ADDImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -2694,6 +2730,7 @@ void Emit_ADDScalar(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -2773,6 +2810,7 @@ void Emit_ADDScalarShiftLeftImmediate(EmitterVariables * const vars, const Nuanc
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -2855,6 +2893,7 @@ void Emit_ADDScalarShiftRightImmediate(EmitterVariables * const vars, const Nuan
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -2931,6 +2970,7 @@ void Emit_SUBImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3009,6 +3049,7 @@ void Emit_SUBScalar(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3085,6 +3126,7 @@ void Emit_SUBImmediateReverse(EmitterVariables * const vars, const Nuance &nuanc
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3164,6 +3206,7 @@ void Emit_SUBScalarShiftLeftImmediate(EmitterVariables * const vars, const Nuanc
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3246,6 +3289,7 @@ void Emit_SUBScalarShiftRightImmediate(EmitterVariables * const vars, const Nuan
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3317,6 +3361,7 @@ void Emit_CMPImmediate(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ebx, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_SUBIR(src1Imm, x86Reg::x86Reg_ebx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3390,6 +3435,7 @@ void Emit_CMPScalar(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ebx, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_SUBMR(x86Reg::x86Reg_ebx, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3461,6 +3507,7 @@ void Emit_CMPImmediateReverse(EmitterVariables * const vars, const Nuance &nuanc
   vars->mpe->nativeCodeCache.X86Emit_MOVIR(src2Imm, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_SUBMR(x86Reg::x86Reg_ebx, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3535,6 +3582,7 @@ void Emit_CMPScalarShiftLeftImmediate(EmitterVariables * const vars, const Nuanc
   vars->mpe->nativeCodeCache.X86Emit_SHLIR(x86Reg::x86Reg_ecx, src2Imm);
   vars->mpe->nativeCodeCache.X86Emit_SUBRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ecx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3612,6 +3660,7 @@ void Emit_CMPScalarShiftRightImmediate(EmitterVariables * const vars, const Nuan
   }
   vars->mpe->nativeCodeCache.X86Emit_SUBRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ecx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Live);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -3712,6 +3761,7 @@ void Emit_ROT(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -3770,6 +3820,7 @@ void Emit_ROL(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -3829,6 +3880,7 @@ void Emit_ROR(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVZ, A64FlagSource::Ebx);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -3925,6 +3977,7 @@ void Emit_AS(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Ebx, x86Reg::x86Reg_ebp, SLOT_ALU_CARRY);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -3997,6 +4050,7 @@ void Emit_ASL(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Ebx, x86Reg::x86Reg_ecx, 31);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -4073,6 +4127,7 @@ void Emit_ASR(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Ebx, x86Reg::x86Reg_ecx, SLOT_ALU_CARRY);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -4180,6 +4235,7 @@ void Emit_LS(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Ebx, x86Reg::x86Reg_ebp, SLOT_ALU_CARRY);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -4252,6 +4308,7 @@ void Emit_LSR(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::Ebx, x86Reg::x86Reg_ecx, SLOT_ALU_CARRY);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     vars->mpe->nativeCodeCache.X86Emit_TESTRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ebx);
@@ -4322,6 +4379,7 @@ void Emit_ADDWCImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -4409,6 +4467,7 @@ void Emit_ADDWCScalar(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -4497,6 +4556,7 @@ void Emit_ADDWCScalarShiftLeftImmediate(EmitterVariables * const vars, const Nua
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -4588,6 +4648,7 @@ void Emit_ADDWCScalarShiftRightImmediate(EmitterVariables * const vars, const Nu
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -4673,6 +4734,7 @@ void Emit_SUBWCImmediate(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -4758,6 +4820,7 @@ void Emit_SUBWCImmediateReverse(EmitterVariables * const vars, const Nuance &nua
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -4845,6 +4908,7 @@ void Emit_SUBWCScalar(EmitterVariables * const vars, const Nuance &nuance)
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -4933,6 +4997,7 @@ void Emit_SUBWCScalarShiftLeftImmediate(EmitterVariables * const vars, const Nua
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -5024,6 +5089,7 @@ void Emit_SUBWCScalarShiftRightImmediate(EmitterVariables * const vars, const Nu
     vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebx, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
   }
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -5104,6 +5170,7 @@ void Emit_CMPWCImmediate(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_RCRIR(x86Reg::x86Reg_ecx, 2);
   vars->mpe->nativeCodeCache.X86Emit_SBBIR(src1Imm, x86Reg::x86Reg_ebx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -5184,6 +5251,7 @@ void Emit_CMPWCImmediateReverse(EmitterVariables * const vars, const Nuance &nua
   vars->mpe->nativeCodeCache.X86Emit_RCRIR(x86Reg::x86Reg_ecx, 2);
   vars->mpe->nativeCodeCache.X86Emit_SBBMR(x86Reg::x86Reg_ebx, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -5266,6 +5334,7 @@ void Emit_CMPWCScalar(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_RCRIR(x86Reg::x86Reg_ecx, 2);
   vars->mpe->nativeCodeCache.X86Emit_SBBMR(x86Reg::x86Reg_ebx, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -5349,6 +5418,7 @@ void Emit_CMPWCScalarShiftLeftImmediate(EmitterVariables * const vars, const Nua
   vars->mpe->nativeCodeCache.X86Emit_RCRIR(x86Reg::x86Reg_edx, 2);
   vars->mpe->nativeCodeCache.X86Emit_SBBRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ecx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)
@@ -5435,6 +5505,7 @@ void Emit_CMPWCScalarShiftRightImmediate(EmitterVariables * const vars, const Nu
   vars->mpe->nativeCodeCache.X86Emit_RCRIR(x86Reg::x86Reg_edx, 2);
   vars->mpe->nativeCodeCache.X86Emit_SBBRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_ecx);
 
+  A64_ALU_FLAGS(DEPENDENCY_FLAG_NVCZ, A64FlagSource::LiveKeepZero);
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_NVCZ)
   {
     if(vars->miscRegOutDep & DEPENDENCY_FLAG_N)

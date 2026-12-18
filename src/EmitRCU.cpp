@@ -8,6 +8,10 @@
 
 void Emit_DECRc0(EmitterVariables * const vars, const Nuance &nuance)
 {
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_DecCounters(vars->miscRegOutDep, true, false, GetMiscRegReadBaseReg(vars,REGINDEX_RC0), GetMiscRegReadBaseReg(vars,REGINDEX_RC1));
+  return;
+#endif
   const x86BaseReg rc0ReadBaseReg = GetMiscRegReadBaseReg(vars,REGINDEX_RC0);
   //const x86BaseReg ccReadBaseReg = GetMiscRegReadBaseReg(vars,REGINDEX_CC);
   const x86BaseReg rc0WriteBaseReg = GetMiscRegWriteBaseReg(vars,REGINDEX_RC0);
@@ -50,6 +54,10 @@ void Emit_DECRc0(EmitterVariables * const vars, const Nuance &nuance)
 
 void Emit_DECRc1(EmitterVariables * const vars, const Nuance &nuance)
 {
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_DecCounters(vars->miscRegOutDep, false, true, GetMiscRegReadBaseReg(vars,REGINDEX_RC0), GetMiscRegReadBaseReg(vars,REGINDEX_RC1));
+  return;
+#endif
   const x86BaseReg rc1ReadBaseReg = GetMiscRegReadBaseReg(vars,REGINDEX_RC1);
   //const x86BaseReg ccReadBaseReg = GetMiscRegReadBaseReg(vars,REGINDEX_CC);
   const x86BaseReg rc1WriteBaseReg = GetMiscRegWriteBaseReg(vars,REGINDEX_RC1);
@@ -142,6 +150,11 @@ void Emit_DECBoth(EmitterVariables * const vars, const Nuance &nuance)
 
 void Emit_DEC(EmitterVariables * const vars, const Nuance &nuance)
 {
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_DecCounters(vars->miscRegOutDep, (nuance.fields[FIELD_RCU_INFO] & RCU_DEC_RC0) != 0, (nuance.fields[FIELD_RCU_INFO] & RCU_DEC_RC1) != 0,
+    GetMiscRegReadBaseReg(vars,REGINDEX_RC0), GetMiscRegReadBaseReg(vars,REGINDEX_RC1));
+  return;
+#endif
   if(nuance.fields[FIELD_RCU_INFO] & RCU_DEC_RC0)
   {
     Emit_DECRc0(vars, nuance);
@@ -289,6 +302,12 @@ void Emit_RangeOnly(EmitterVariables * const vars, const Nuance &nuance)
       assert(!"missing Emit_RangeOnly");
       break;
   }
+
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.X86Emit_ANDIR(0x03FF0000, x86Reg::x86Reg_eax);
+  vars->mpe->nativeCodeCache.A64_Range(vars->miscRegOutDep);
+  return;
+#endif
 
   // Conditional clear gated on miscRegOutDep, vs Execute_RangeOnly which clears
   // both MODGE and MODMI unconditionally. This is the standard JIT pattern (see

@@ -177,6 +177,10 @@ mulscalarshiftacshift_exit:
   vars->mpe->nativeCodeCache.patchMgr.Reset();
 
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_MulShiftRegister(vars->miscRegOutDep, src2RegReadBaseReg, src2RegDisp, destRegDisp, acshiftReadBaseReg, acshiftDisp);
+  return;
+#endif
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ebx, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ecx, acshiftReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, acshiftDisp);
 
@@ -299,6 +303,10 @@ void Emit_MULScalarShiftRightImmediate(EmitterVariables * const vars, const Nuan
 */
 
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_MulShiftImmediate(vars->miscRegOutDep, src2RegReadBaseReg, src2RegDisp, destRegDisp, (int32)nuance.fields[FIELD_MUL_INFO]);
+  return;
+#endif
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_MV)
   {
     vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->miscRegOutDep)), x86MemPtr::x86MemPtr_dword, ccWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccDisp);
@@ -387,6 +395,10 @@ void Emit_MULScalarShiftLeftImmediate(EmitterVariables * const vars, const Nuanc
 */
 
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_MulShiftImmediate(vars->miscRegOutDep, src2RegReadBaseReg, src2RegDisp, destRegDisp, -(int32)nuance.fields[FIELD_MUL_INFO]);
+  return;
+#endif
   vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->pInstructionEntry->miscOutputDependencies)), x86MemPtr::x86MemPtr_dword, ccWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccDisp);
   vars->mpe->nativeCodeCache.X86Emit_IMULMR(x86MemPtr::x86MemPtr_dword, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
   if(nuance.fields[FIELD_MUL_INFO] > 31)
@@ -515,6 +527,10 @@ mulscalarshiftacshift_exit:
   vars->mpe->nativeCodeCache.patchMgr.Reset();
 
   vars->mpe->nativeCodeCache.X86Emit_MOVIR(nuance.fields[FIELD_MUL_SRC1], x86Reg::x86Reg_eax);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_MulShiftRegister(vars->miscRegOutDep, src2RegReadBaseReg, src2RegDisp, destRegDisp, acshiftReadBaseReg, acshiftDisp);
+  return;
+#endif
   vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->pInstructionEntry->miscOutputDependencies)), x86MemPtr::x86MemPtr_dword, ccWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ecx, acshiftReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, acshiftDisp);
   vars->mpe->nativeCodeCache.X86Emit_IMULMR(x86MemPtr::x86MemPtr_dword, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
@@ -679,6 +695,10 @@ mulscalarshiftacshift_exit:
   vars->mpe->nativeCodeCache.patchMgr.Reset();
 
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_MulShiftRegister(vars->miscRegOutDep, src2RegReadBaseReg, src2RegDisp, destRegDisp, shiftRegReadBaseReg, shiftRegDisp);
+  return;
+#endif
   vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->pInstructionEntry->miscOutputDependencies)), x86MemPtr::x86MemPtr_dword, ccWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ecx, shiftRegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, shiftRegDisp);
   vars->mpe->nativeCodeCache.X86Emit_IMULMR(x86MemPtr::x86MemPtr_dword, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
@@ -843,6 +863,10 @@ mulscalarshiftacshift_exit:
   vars->mpe->nativeCodeCache.patchMgr.Reset();
 
   vars->mpe->nativeCodeCache.X86Emit_MOVIR(nuance.fields[FIELD_MUL_SRC1], x86Reg::x86Reg_eax);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_MulShiftRegister(vars->miscRegOutDep, src2RegReadBaseReg, src2RegDisp, destRegDisp, shiftRegReadBaseReg, shiftRegDisp);
+  return;
+#endif
   vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->pInstructionEntry->miscOutputDependencies)), x86MemPtr::x86MemPtr_dword, ccWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ecx, shiftRegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, shiftRegDisp);
   vars->mpe->nativeCodeCache.X86Emit_IMULMR(x86MemPtr::x86MemPtr_dword, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
@@ -960,6 +984,10 @@ void Emit_MULImmediateShiftRightImmediate(EmitterVariables * const vars, const N
 */
 
   vars->mpe->nativeCodeCache.X86Emit_MOVIR(nuance.fields[FIELD_MUL_SRC1], x86Reg::x86Reg_eax);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_MulShiftImmediate(vars->miscRegOutDep, src2RegReadBaseReg, src2RegDisp, destRegDisp, (int32)nuance.fields[FIELD_MUL_INFO]);
+  return;
+#endif
   if(vars->miscRegOutDep & DEPENDENCY_FLAG_MV)
   {
     vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->miscRegOutDep)), x86MemPtr::x86MemPtr_dword, ccWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccDisp);
@@ -1045,6 +1073,10 @@ void Emit_MULImmediateShiftLeftImmediate(EmitterVariables * const vars, const Nu
 */
 
   vars->mpe->nativeCodeCache.X86Emit_MOVIR(nuance.fields[FIELD_MUL_SRC1], x86Reg::x86Reg_eax);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.A64_MulShiftImmediate(vars->miscRegOutDep, src2RegReadBaseReg, src2RegDisp, destRegDisp, -(int32)nuance.fields[FIELD_MUL_INFO]);
+  return;
+#endif
   vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(FLAG_DEPENDENCIES(vars->pInstructionEntry->miscOutputDependencies)), x86MemPtr::x86MemPtr_dword, ccWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, ccDisp);
   vars->mpe->nativeCodeCache.X86Emit_IMULMR(x86MemPtr::x86MemPtr_dword, src2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2RegDisp);
   if(nuance.fields[FIELD_MUL_INFO] > 31)

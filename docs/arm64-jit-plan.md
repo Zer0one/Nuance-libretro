@@ -92,7 +92,11 @@ The backend also keeps `w13`-`w15` as temporaries within one primitive, `w8`
 for results it throws away, `w12` for the x86 carry flag when that has to
 live in a register, and `v24`-`v26` as vector scratch.
 
-`PUSHAD`/`POPAD` become a prologue/epilogue saving `x19`-`x22`, `x29`, `x30`.
+Since 18 December 2026 `x23` and `x24` hold the addresses of `mpe.cc` and
+`mpe.pcfetchnext` for the whole block, so a field of the MPE is one load or
+store with an offset instead of an address built from immediates.
+
+`PUSHAD`/`POPAD` become a prologue/epilogue saving `x19`-`x24`, `x29`, `x30`.
 `CALLI` moves `w10`/`w11` into `w0`/`w1`, calls through `x16`, and moves `w0`
 back to `w9`.
 
@@ -699,6 +703,25 @@ scripted game down from 95% of a core to 68%.
 
 Also added: `NUANCE_MPE3_HACK` (override the packet hack), and
 `tools/perf_host.c` is the tool for all of the above.
+
+### Shorter code for addresses and flags (2026-12-18)
+
+Where the generated code spent its time, before: building the addresses of
+machine fields, and turning the host's flags into the NUON's `cc` bit by bit.
+
+- Fixed base registers (above) and one load or store per field.
+- `A64_StoreFlags` writes `cc` from the host's NZCV in one sequence, for the
+  flags the instruction sets and something still reads.
+- `A64DropDeadFlags` (`src/SuperBlock.cpp`) drops the flags that a later packet
+  of the block overwrites before any instruction, or an exit of the block, reads
+  them. `msb` is decoded as setting N and Z but writes Z alone, so its N does
+  not count as written.
+- Scalar multiplications with a shift, `range` and the counter decrements have
+  Arm64 sequences of their own, under `USE_A64_JIT` in the handlers. The x86
+  code of the official project is unchanged.
+
+State identical to the previous core, field by field; the measurements are in
+ROADMAP.md, **MPE speed**.
 
 ## Scope
 

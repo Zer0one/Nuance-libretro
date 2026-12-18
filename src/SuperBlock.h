@@ -106,6 +106,9 @@ public:
 #endif
   bool EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsBranch);
   void UpdateDependencyInfo();
+#ifdef USE_A64_JIT
+  void A64DropDeadFlags();
+#endif
   void PerformConstantPropagation();
   uint32 PerformDeadCodeElimination();
   int32 FetchSuperBlock(uint32 address, bool &bContainsBranch);

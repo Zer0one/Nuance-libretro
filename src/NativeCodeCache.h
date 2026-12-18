@@ -670,8 +670,14 @@ public:
   const char* A64_FailReason() const { return a64FailReason; }
   void A64_BindLabel(uint32 labelIndex);
   asmjit::Label A64_GetLabel(uint32 labelIndex);
-  // ebx = bankPtrTable[ebx / 4], a 64-bit load (see Emit_LoadBankPtr in EmitMEM.cpp).
-  void A64_LoadBankPtr(uintptr_t table);
+  // Short forms of what the handlers otherwise spell out primitive by primitive.
+  void A64_MapBank(x86Reg offset, uint32 alignment); // see Emit_MapBank in EmitMEM.cpp
+  void A64_StoreFlags(uint32 outDep, A64FlagSource source, x86Reg carryReg = x86Reg::x86Reg_ecx, int32 carryBit = -1);
+  void A64_DecCounters(uint32 outDep, bool bRc0, bool bRc1, x86BaseReg rc0Base, x86BaseReg rc1Base);
+  bool A64_JumpUnlessSigned(uint32 condition, uint32 falseLabel);
+  void A64_MulShiftImmediate(uint32 outDep, x86BaseReg src2Base, int32 src2Disp, int32 destDisp, int32 rightShift);
+  void A64_MulShiftRegister(uint32 outDep, x86BaseReg src2Base, int32 src2Disp, int32 destDisp, x86BaseReg shiftBase, int32 shiftDisp);
+  void A64_Range(uint32 outDep);
 #endif
 
 private:

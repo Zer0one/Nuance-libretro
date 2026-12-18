@@ -80,6 +80,15 @@ inline int32 GetScalarRegEmitDisp(const EmitterVariables * const vars, const uin
   return -((32 - (int32)regIndex) * ((int32)sizeof(uint32)));
 }
 
+// Stands in an ALU handler where the flags of the result begin. On Arm64 they go to cc
+// in one read and one write, and the handler is done; elsewhere the code that follows
+// does it. 'flags' are those that the instruction has, the rest is as for A64_StoreFlags.
+#ifdef USE_A64_JIT
+#define A64_ALU_FLAGS(flags, ...) do { vars->mpe->nativeCodeCache.A64_StoreFlags(vars->miscRegOutDep & (flags), __VA_ARGS__); return; } while(0)
+#else
+#define A64_ALU_FLAGS(flags, ...)
+#endif
+
 void Emit_ExitBlock(const EmitterVariables * const vars);
 void Emit_NOP(EmitterVariables * const vars, const Nuance &nuance);
 void Emit_SaveRegs(EmitterVariables * const vars, const Nuance &nuance);

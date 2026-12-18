@@ -401,6 +401,12 @@ public:
   // this one is used to pass data from GetBilinearAddress into the single 4bit case in _LoadPixelAbsolute, but never back to anything else
   uint32 ba_mipped_xoffset; // note that only the lowest or the highest bit is used in _LoadPixelAbsolute later-on
 
+#ifdef USE_A64_JIT
+  // bankPtrTable and bankOffsetMasks side by side, within reach of the register that compiled
+  // code keeps on pcfetchnext (NativeCodeCache::A64_MapBank)
+  struct { uint8 *ptr; uint64 mask; } a64Banks[16];
+#endif
+
   InstructionCache *instructionCache;
   SuperBlock superBlock;
   NativeCodeCache nativeCodeCache;

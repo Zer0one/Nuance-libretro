@@ -846,6 +846,10 @@ void MPE::Init(const uint32 index, uint8* mainBusPtr, uint8* systemBusPtr, uint8
   bankPtrTable[0xD] = systemBusPtr;
   bankPtrTable[0xE] = systemBusPtr;
   bankPtrTable[0xF] = flashEEPROMPtr;
+#ifdef USE_A64_JIT
+  for(uint32 bank = 0; bank < 16; bank++)
+    a64Banks[bank] = { bankPtrTable[bank], bankOffsetMasks[bank] };
+#endif
 }
 
 MPE::~MPE()

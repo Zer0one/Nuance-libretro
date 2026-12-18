@@ -606,6 +606,10 @@ NativeCodeCacheEntryPoint SuperBlock::CompileBlock(const uint32 address, NativeC
     }
   }
 
+#ifdef USE_A64_JIT
+  A64DropDeadFlags();
+#endif
+
   //Step 4, emit native code or IL nodes based on compile type and
   //update code cache entry fields appropriately
   if(!EmitCodeBlock(codeCache, bContainsBranch))
@@ -1066,17 +1070,67 @@ void SuperBlock::UpdateDependencyInfo()
 // loads and stores through a register, which leave when the address turns out to be in the
 // control or tag windows (EmitMEM.cpp), and the loads of control registers the emitter has no
 // code for. (Not every one of these is marked MEMORY_INDIRECT: only ld_s, st_s and st_v are.)
+static bool A64HandlerCanBail(const uint32 handler)
+{
+  return handler == Handler_LoadScalarLinear || handler == Handler_StoreScalarLinear || handler == Handler_LoadVectorLinear || handler == Handler_StoreVectorLinear;
+}
+
 static bool A64PacketCanBail(const InstructionCacheEntry &packet)
 {
   if(packet.packetInfo & (PACKETINFO_MEMORY_INDIRECT | PACKETINFO_MEMORY_IO))
     return true;
   for(uint32 i = 0; i < packet.nuanceCount; i++)
   {
-    const uint32 handler = packet.handlers[i];
-    if(handler == Handler_LoadScalarLinear || handler == Handler_StoreScalarLinear || handler == Handler_LoadVectorLinear || handler == Handler_StoreVectorLinear)
+    if(A64HandlerCanBail(packet.handlers[i]))
       return true;
   }
   return false;
+}
+
+// Takes the flags of cc that nothing can see out of the output dependencies of the
+// instructions that set them, and the emitters then leave them out: the flags that a later
+// packet sets again before any packet reads them, and before any way out of the block. All of
+// them count as read at the end of the block, after a packet with a branch, where a branch
+// in a delay slot may leave, and before a packet that may hand over to the interpreter.
+// Nothing else is dropped, and every instruction stays.
+void SuperBlock::A64DropDeadFlags()
+{
+  uint32 live = DEPENDENCY_FLAG_ALLFLAGS, read = 0, written = 0;
+  bool bMayBail = false;
+  for(uint32 i = numInstructions; i-- > 0; )
+  {
+    InstructionEntry &entry = instructions[i];
+    if(entry.flags & SUPERBLOCKINFO_PACKETEND)
+    {
+      bool bMayLeave = (entry.flags & SUPERBLOCKINFO_SYNC) || (entry.packet->flags & PACKETINFO_ECU);
+      for(uint32 a = 0; a < a64Chain.numActions; a++)
+        bMayLeave = bMayLeave || a64Chain.actions[a].pc == entry.packet->pcexec;
+      if(bMayLeave)
+        live = DEPENDENCY_FLAG_ALLFLAGS;
+      read = written = 0;
+      bMayBail = (entry.packet->flags & (PACKETINFO_MEMORY_INDIRECT | PACKETINFO_MEMORY_IO)) != 0;
+    }
+    else if(entry.flags & SUPERBLOCKINFO_PACKETSTART)
+    {
+      // A packet reads the flags as they were before it
+      live = bMayBail ? DEPENDENCY_FLAG_ALLFLAGS : ((live & ~written) | read);
+    }
+    else
+    {
+      bMayBail = bMayBail || A64HandlerCanBail((uint32)entry.instruction.fields[0]);
+      read |= entry.miscInputDependencies & DEPENDENCY_FLAG_ALLFLAGS;
+      // The instructions with a carry in also keep Z as it is if the result is zero
+      if(entry.miscInputDependencies & DEPENDENCY_FLAG_C)
+        read |= DEPENDENCY_FLAG_Z;
+      uint32 sets = entry.miscOutputDependencies & DEPENDENCY_FLAG_ALLFLAGS;
+      if(entry.instruction.fields[0] == Handler_MSB)
+        sets &= DEPENDENCY_FLAG_Z; // the decoder lists N as well, but msb leaves it as it was
+      if(sets == DEPENDENCY_FLAG_ALLFLAGS)
+        continue; // a write of cc as a whole
+      written |= sets;
+      entry.miscOutputDependencies &= ~(sets & ~live);
+    }
+  }
 }
 
 static int A64ClassifySlotPacket(const InstructionCacheEntry &packet)

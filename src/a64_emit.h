@@ -31,6 +31,16 @@
 
 #define MAX_A64_LABELS 64
 
+// Where the flags of an ALU result are, for NativeCodeCache::A64_StoreFlags.
+enum class A64FlagSource
+{
+  Live,         // the host has just computed the result: N, V, C and Z are its
+  LiveKeepZero, // the same, but Z is only ever cleared (the "with carry" instructions)
+  Logic,        // the same after a logic operation: V is clear
+  Ebx,          // the result is in ebx: N and Z are to be found from it, V is clear
+  EbxZeroOnly   // the same, but N is clear too
+};
+
 // Why the last native block could not be emitted (SuperBlock::a64EmitFailure).
 #define A64_EMIT_OK          0
 #define A64_EMIT_UNSUPPORTED 1 // a primitive the backend does not implement yet: interpret the packet instead

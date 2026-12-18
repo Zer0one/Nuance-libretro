@@ -19,6 +19,8 @@
 //   esp              -> unsupported
 //
 // Registers the backend keeps for itself:
+//   x23              &mpe.cc: the MPE's registers are within reach of it, below and above
+//   x24              &mpe.pcfetchnext: the emulator's own variables of the MPE (pcexec is near cc)
 //   x16              addresses
 //   x17              immediates, and the second half of an address too far for one instruction
 //   w13 w14 w15      operand and result temporaries within one primitive
@@ -55,6 +57,8 @@ const a64::Gp kT1 = a64::w14;
 const a64::Gp kT2 = a64::w15;
 const a64::Gp kDiscard = a64::w8;
 const a64::Gp kCarry = a64::w12;
+const a64::Gp kCcBase = a64::x23;        // &mpe.cc
+const a64::Gp kVarBase = a64::x24;       // &mpe.pcfetchnext
 
 // Host register number for an x86 register number (eax=0 .. edi=7).
 inline uint32_t HostRegId(const uint32_t x86Index)
@@ -159,6 +163,50 @@ void LoadImm64(a64::Assembler &a, const a64::Gp &x, const uint64_t value)
     a.movz(x, 0);
 }
 
+// The MPE the block under construction is for, once the prologue has loaded the two
+// registers that point into it; null before that (and in the self-test).
+const MPE *g_mpe = nullptr;
+
+// If 'address' is in that MPE: the fixed register it is nearer to and the distance from there.
+bool FixedBase(const uint64_t address, a64::Gp &base, int64_t &distance)
+{
+  if(!g_mpe || address - (uint64_t)(uintptr_t)g_mpe >= sizeof(MPE))
+    return false;
+  const int64_t fromCc = (int64_t)(address - (uint64_t)(uintptr_t)&g_mpe->cc);
+  const int64_t fromVars = (int64_t)(address - (uint64_t)(uintptr_t)&g_mpe->pcfetchnext);
+  const bool bCc = llabs(fromCc) <= llabs(fromVars);
+  base = bCc ? kCcBase : kVarBase;
+  distance = bCc ? fromCc : fromVars;
+  return llabs(distance) < (1 << 24);
+}
+
+// x = base + distance, for a distance below 16 MiB either way.
+void AddDistance(a64::Assembler &a, const a64::Gp &x, const a64::Gp &base, const int64_t distance)
+{
+  const uint64_t size = (uint64_t)llabs(distance), high = size & ~0xFFFull, low = size & 0xFFF;
+  a64::Gp from = base;
+  if(high)
+  {
+    if(distance < 0) a.sub(x, from, high); else a.add(x, from, high);
+    from = x;
+  }
+  if(low || !high)
+  {
+    if(distance < 0) a.sub(x, from, low); else a.add(x, from, low);
+  }
+}
+
+// A host address: a distance from a fixed register if it is in the MPE, else a constant.
+void LoadAddress(a64::Assembler &a, const a64::Gp &x, const uint64_t address)
+{
+  a64::Gp base;
+  int64_t distance;
+  if(FixedBase(address, base, distance))
+    AddDistance(a, x, base, distance);
+  else
+    LoadImm64(a, x, address);
+}
+
 inline void LoadImm32(a64::Assembler &a, const a64::Gp &w, const uint32_t value)
 {
   if((value >> 16) == 0xFFFFu && (value & 0xFFFFu) != 0xFFFFu)
@@ -238,6 +286,26 @@ struct Emitter
     {
       // [index*scale + disp] or [absolute + index*scale + disp]
       const uint64_t address = (base == X86_NO_BASE) ? (uint64_t)(int64_t)disp : (uint64_t)base + (int64_t)disp;
+      a64::Gp fixed;
+      int64_t distance;
+      if(FixedBase(address, fixed, distance))
+      {
+        // What a load or store can add by itself stays in the displacement
+        const bool bNear = distance >= -256 && distance < 4096;
+        outDisp = bNear ? (int32)distance : (int32)(distance & 0xFFF);
+        if(!bNear)
+        {
+          AddDistance(a, kAddr, fixed, distance - outDisp);
+          fixed = kAddr;
+        }
+        if(bHasIndex)
+        {
+          a.add(kAddr, fixed, X(indexId), a64::lsl(shift));
+          fixed = kAddr;
+        }
+        outBase = fixed;
+        return true;
+      }
       LoadImm64(a, kAddr, address);
       if(bHasIndex)
         a.add(kAddr, kAddr, X(indexId), a64::lsl(shift));
@@ -706,6 +774,7 @@ void NativeCodeCache::A64_BeginBlock()
 
   a64Failure = A64_EMIT_OK;
   a64FailReason = nullptr;
+  g_mpe = nullptr;
   FlagsUnknown();
 }
 
@@ -815,29 +884,270 @@ Label NativeCodeCache::A64_GetLabel(const uint32 labelIndex)
   return a64Labels[labelIndex];
 }
 
-// The 64-bit table load the bank-pointer lookup in EmitMEM.cpp needs: ebx holds
-// the bank index times four on entry and the bank's host pointer on exit.
-void NativeCodeCache::A64_LoadBankPtr(const uintptr_t table)
+// The bank lookup of EmitMEM.cpp: ebx holds the bank index times four on entry and
+// the bank's host pointer on exit; 'offset' is cut to the bank's size and alignment.
+void NativeCodeCache::A64_MapBank(const x86Reg offset, const uint32 alignment)
 {
-  a64::Assembler &a = *a64As;
+  Emitter e(*this);
+  a64::Assembler &a = e.a;
+  const GpOperand o = DecodeReg(offset);
+  if(!e.Check(o, "bank offset register"))
+    return;
+  if(!o.Is32() || !g_mpe) { A64_Unsupported("bank lookup"); return; }
   const a64::Gp rbx = X(HostRegId(3));
-  LoadImm64(a, kAddr, (uint64_t)table);
-  a.add(kAddr, kAddr, rbx, a64::lsl(1));
-  a.ldr(rbx, a64::ptr(kAddr));
+  a.add(kAddr, kVarBase, rbx, a64::lsl(2));
+  a.ldp(rbx, kImm, a64::ptr(kAddr, (int32)((uintptr_t)&g_mpe->a64Banks[0] - (uintptr_t)&g_mpe->pcfetchnext)));
+  a.and_(W(o.id), W(o.id), kImm.w());
+  if(alignment > 1)
+    a.and_(W(o.id), W(o.id), ~(alignment - 1));
+  FlagsUnknown();
+}
+
+// --- Flags of the MPE ---
+
+// The ALU flags of cc, from a result that has just been computed: what the handlers
+// spell out with SETcc, shifts and two read-modify-writes of cc, as one.
+// 'outDep' has the DEPENDENCY_FLAG_ bits wanted, 'source' says where they are.
+// A carry that is not the host's is bit 'carryBit' of 'carryReg' (none if negative).
+void NativeCodeCache::A64_StoreFlags(const uint32 outDep, const A64FlagSource source, const x86Reg carryReg, const int32 carryBit)
+{
+  const uint32 wanted = FLAG_DEPENDENCIES(outDep) & (CC_ALU_ZERO | CC_ALU_CARRY | CC_ALU_OVERFLOW | CC_ALU_NEGATIVE);
+  if(!wanted)
+    return;
+  Emitter e(*this);
+  a64::Assembler &a = e.a;
+  if(!g_mpe) { A64_Unsupported("flags without an MPE"); return; }
+
+  uint32 zero = 0; // flags that this kind of result always clears
+  if(source == A64FlagSource::Ebx || source == A64FlagSource::EbxZeroOnly)
+  {
+    const a64::Gp ebx = W(HostRegId(3));
+    a.tst(ebx, ebx);
+    FlagsArith(Carry::Direct);
+  }
+  if(source == A64FlagSource::Logic || source == A64FlagSource::Ebx)
+    zero = CC_ALU_OVERFLOW;
+  else if(source == A64FlagSource::EbxZeroOnly)
+    zero = CC_ALU_OVERFLOW | CC_ALU_NEGATIVE;
+
+  const a64::Gp cc = kImm.w();
+  const a64::Gp pieces[4] = { kT0, kT1, kT2, kDiscard };
+  static const int conditions[4] = { X86_CC_Z, X86_CC_B, X86_CC_O, X86_CC_S };
+  a.ldr(cc, a64::ptr(kCcBase));
+  for(uint32 bit = 0; bit < 4; )
+  {
+    if(!(wanted & (1u << bit)))
+    {
+      bit++;
+      continue;
+    }
+    // One insertion for each run of neighbouring flags
+    const uint32 first = bit;
+    bool bAny = false;
+    a64::Gp run;
+    for(; bit < 4 && (wanted & (1u << bit)); bit++)
+    {
+      if(zero & (1u << bit))
+        continue;
+      const a64::Gp piece = pieces[bit];
+      if(bit == SLOT_ALU_CARRY && carryBit >= 0)
+        a.ubfx(piece, W(DecodeReg(carryReg).id), carryBit, 1);
+      else if(bit == SLOT_ALU_CARRY && g_flags.carry == Carry::InRegister)
+        a.mov(piece, kCarry);
+      else
+      {
+        CondCode cond;
+        if(!e.Condition(conditions[bit], cond))
+          return;
+        a.cset(piece, cond);
+        if(bit == SLOT_ALU_ZERO && source == A64FlagSource::LiveKeepZero)
+          a.and_(piece, piece, cc); // set only if it was, too
+      }
+      if(bAny)
+        a.orr(run, run, piece, a64::lsl(bit - first));
+      else
+      {
+        if(bit != first)
+          a.lsl(piece, piece, bit - first);
+        run = piece;
+        bAny = true;
+      }
+    }
+    if(bAny)
+      a.bfi(cc, run, first, bit - first);
+    else
+      a.and_(cc, cc, ~(((1u << (bit - first)) - 1) << first));
+  }
+  a.str(cc, a64::ptr(kCcBase));
+}
+
+// rc0 and rc1 count down to 0 and stay there; their flags say that they are 0 afterwards.
+void NativeCodeCache::A64_DecCounters(const uint32 outDep, const bool bRc0, const bool bRc1, const x86BaseReg rc0Base, const x86BaseReg rc1Base)
+{
+  Emitter e(*this);
+  a64::Assembler &a = e.a;
+  if(!g_mpe) { A64_Unsupported("counters without an MPE"); return; }
+  const bool bDec[2] = { bRc0, bRc1 };
+  const uintptr_t base[2] = { (uintptr_t)rc0Base, (uintptr_t)rc1Base };
+  static const uint32 regDep[2] = { DEPENDENCY_MASK_RC0, DEPENDENCY_MASK_RC1 };
+  static const uint32 flagDep[2] = { DEPENDENCY_FLAG_C0Z, DEPENDENCY_FLAG_C1Z };
+  static const uint32 slot[2] = { SLOT_COUNTER0_ZERO, SLOT_COUNTER1_ZERO };
+  const a64::Gp flag[2] = { kT2, kDiscard };
+  for(int i = 0; i < 2; i++)
+  {
+    if(!bDec[i])
+      continue;
+    const int32 disp = (int32)(REGINDEX_RC0 + i) * (int32)sizeof(uint32);
+    a.ldr(kT0, e.Mem(base[i], x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, disp, 4));
+    a.subs(kT1, kT0, 1);
+    if(outDep & flagDep[i])
+      a.cset(flag[i], CondCode::kLS);
+    if(outDep & regDep[i])
+    {
+      a.csel(kT1, kT1, a64::wzr, CondCode::kCS);
+      a.str(kT1, a64::ptr(kCcBase, disp));
+    }
+  }
+  const bool bFlag[2] = { bRc0 && (outDep & flagDep[0]), bRc1 && (outDep & flagDep[1]) };
+  if(bFlag[0] || bFlag[1])
+  {
+    a.ldr(kImm.w(), a64::ptr(kCcBase));
+    for(int i = 0; i < 2; i++)
+      if(bFlag[i])
+        a.bfi(kImm.w(), flag[i], slot[i], 1);
+    a.str(kImm.w(), a64::ptr(kCcBase));
+  }
+  FlagsUnknown();
+}
+
+// The signed conditions, which need N != V from the two bits of cc (in eax): jumps
+// to the label if 'condition' is false. Returns false, with nothing emitted, for the others.
+bool NativeCodeCache::A64_JumpUnlessSigned(const uint32 condition, const uint32 falseLabel)
+{
+  const bool bOrZero = (condition == ECU_CONDITION_LE || condition == ECU_CONDITION_GT);
+  if(!bOrZero && condition != ECU_CONDITION_LT && condition != ECU_CONDITION_GE)
+    return false;
+  a64::Assembler &a = *a64As;
+  const a64::Gp eax = W(HostRegId(0));
+  static_assert(CC_ALU_NEGATIVE == CC_ALU_OVERFLOW * 2, "N is next to V");
+  a.eor(kT0, eax, eax, a64::lsl(1));
+  a.and_(kT0, kT0, CC_ALU_NEGATIVE);
+  if(bOrZero)
+    a.bfxil(kT0, eax, SLOT_ALU_ZERO, 1);
+  if(condition == ECU_CONDITION_LT || condition == ECU_CONDITION_LE)
+    a.cbz(kT0, A64_GetLabel(falseLabel));
+  else
+    a.cbnz(kT0, A64_GetLabel(falseLabel));
+  FlagsUnknown();
+  return true;
 }
 
 // --- Block entry and exit ---
 
+namespace {
+
+// The end of a scalar multiply: the shifted 64-bit product in 'product'. The low half is the
+// result, and MV says that the whole is not the sign extension of it.
+void StoreProduct(a64::Assembler &a, const uint32 outDep, const a64::Gp &product, const int32 destDisp)
+{
+  a.str(product.w(), a64::ptr(kCcBase, destDisp));
+  if(outDep & DEPENDENCY_FLAG_MV)
+  {
+    a.cmp(product, product.w(), a64::sxtw(0));
+    a.cset(kT1, CondCode::kNE);
+    a.ldr(kImm.w(), a64::ptr(kCcBase));
+    a.bfi(kImm.w(), kT1, SLOT_MUL_OVERFLOW, 1);
+    a.str(kImm.w(), a64::ptr(kCcBase));
+  }
+  FlagsUnknown();
+}
+
+} // namespace
+
+// dest = (eax * src2) >> rightShift (0 to 63), or << -rightShift (1 to 64)
+void NativeCodeCache::A64_MulShiftImmediate(const uint32 outDep, const x86BaseReg src2Base, const int32 src2Disp, const int32 destDisp, const int32 rightShift)
+{
+  Emitter e(*this);
+  a64::Assembler &a = e.a;
+  if(!g_mpe || rightShift > 63 || rightShift < -64) { A64_Unsupported("multiply"); return; }
+  const a64::Gp product = kT0.x();
+  a.ldr(kT1, e.Mem((uintptr_t)src2Base, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2Disp, 4));
+  a.smull(product, W(HostRegId(0)), kT1);
+  if(rightShift > 0)
+    a.asr(product, product, rightShift);
+  else if(rightShift < 0)
+    a.lsl(product, product, (rightShift == -64) ? 32 : -rightShift); // 64: the result is 0, and MV is as for 32
+  StoreProduct(a, outDep, product, destDisp);
+}
+
+// The same with the shift in the low 7 bits of a register, signed
+void NativeCodeCache::A64_MulShiftRegister(const uint32 outDep, const x86BaseReg src2Base, const int32 src2Disp, const int32 destDisp, const x86BaseReg shiftBase, const int32 shiftDisp)
+{
+  Emitter e(*this);
+  a64::Assembler &a = e.a;
+  if(!g_mpe) { A64_Unsupported("multiply"); return; }
+  const a64::Gp product = kT0.x(), right = kImm.w(), left = kT2;
+  a.ldr(kT1, e.Mem((uintptr_t)src2Base, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src2Disp, 4));
+  a.ldr(right, e.Mem((uintptr_t)shiftBase, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, shiftDisp, 4));
+  a.smull(product, W(HostRegId(0)), kT1);
+  a.sbfx(right, right, 0, 7);
+  a.neg(left, right);
+  a.lsr(kT1, left.w(), 6);                    // 1 for a shift of 64 to the left, which is done as 32
+  a.and_(kT1, kT1, 1);
+  a.sub(left, left, kT1, a64::lsl(5));
+  a.lslv(left.x(), product, left.x());
+  a.asrv(product, product, right.x());
+  a.cmp(right, 0);
+  a.csel(product, left.x(), product, CondCode::kLT);
+  StoreProduct(a, outDep, product, destDisp);
+}
+
+// range and modulo: ebx, an index register, against the range in eax (both 16.16). ebx is
+// less the range if it had reached it, and plus the range if it was negative; the flags say which.
+void NativeCodeCache::A64_Range(const uint32 outDep)
+{
+  a64::Assembler &a = *a64As;
+  if(!g_mpe) { A64_Unsupported("range"); return; }
+  const a64::Gp range = W(HostRegId(0)), value = W(HostRegId(3));
+  a.and_(kT0, value, 0xFFFF0000U);
+  a.sub(kT2, value, range);
+  a.cmp(kT0, range);
+  a.cset(kT1, CondCode::kGE);
+  a.csel(kT2, kT2, value, CondCode::kGE);
+  a.add(kDiscard, value, range);
+  a.cmp(value, 0);
+  a.csel(value, kDiscard, kT2, CondCode::kLT);
+  a.cset(kT2, CondCode::kLT);
+  if(outDep & (DEPENDENCY_FLAG_MODGE | DEPENDENCY_FLAG_MODMI))
+  {
+    a.ldr(kImm.w(), a64::ptr(kCcBase));
+    if(outDep & DEPENDENCY_FLAG_MODGE)
+      a.bfi(kImm.w(), kT1, SLOT_MODGE, 1);
+    if(outDep & DEPENDENCY_FLAG_MODMI)
+      a.bfi(kImm.w(), kT2, SLOT_MODMI, 1);
+    a.str(kImm.w(), a64::ptr(kCcBase));
+  }
+  FlagsUnknown();
+}
+
 // PUSHAD/POPAD bracket every block. On Arm64 they are the prologue and epilogue:
 // only the callee-saved registers the mapping uses need saving, plus the frame
-// and link registers so helper calls can be made from inside the block.
+// and link registers so helper calls can be made from inside the block. The
+// prologue also loads the two registers that point into the MPE.
 void NativeCodeCache::X86Emit_PUSHAD()
 {
   a64::Assembler &a = *a64As;
-  a.stp(a64::x29, a64::x30, a64::ptr_pre(a64::sp, -48));
+  a.stp(a64::x29, a64::x30, a64::ptr_pre(a64::sp, -64));
   a.mov(a64::x29, a64::sp);
   a.stp(a64::x19, a64::x20, a64::ptr(a64::sp, 16));
   a.stp(a64::x21, a64::x22, a64::ptr(a64::sp, 32));
+  a.stp(kCcBase, kVarBase, a64::ptr(a64::sp, 48));
+  g_mpe = emitVars.mpe;
+  if(g_mpe)
+  {
+    LoadImm64(a, kCcBase, (uint64_t)(uintptr_t)&g_mpe->cc);
+    AddDistance(a, kVarBase, kCcBase, (int64_t)((uintptr_t)&g_mpe->pcfetchnext - (uintptr_t)&g_mpe->cc));
+  }
 }
 
 void NativeCodeCache::X86Emit_POPAD()
@@ -845,7 +1155,8 @@ void NativeCodeCache::X86Emit_POPAD()
   a64::Assembler &a = *a64As;
   a.ldp(a64::x19, a64::x20, a64::ptr(a64::sp, 16));
   a.ldp(a64::x21, a64::x22, a64::ptr(a64::sp, 32));
-  a.ldp(a64::x29, a64::x30, a64::ptr_post(a64::sp, 48));
+  a.ldp(kCcBase, kVarBase, a64::ptr(a64::sp, 48));
+  a.ldp(a64::x29, a64::x30, a64::ptr_post(a64::sp, 64));
 }
 
 void NativeCodeCache::X86Emit_RETN(uint16)
@@ -925,7 +1236,7 @@ void NativeCodeCache::X86Emit_MOVIR(const intptr_t imm, const x86Reg regDest)
     e.Write(d, kT0);
   }
   else if((uintptr_t)imm > (uintptr_t)INT32_MAX)
-    LoadImm64(e.a, X(d.id), (uint64_t)imm);
+    LoadAddress(e.a, X(d.id), (uint64_t)imm);
   else
     LoadImm32(e.a, W(d.id), (uint32)imm);
 }
@@ -936,7 +1247,7 @@ void NativeCodeCache::X86Emit_MOVIR_Ptr(const uintptr_t addr, const x86Reg regDe
   const GpOperand d = DecodeReg(regDest);
   if(!e.Check(d, "MOVIR_Ptr register"))
     return;
-  LoadImm64(e.a, X(d.id), (uint64_t)addr);
+  LoadAddress(e.a, X(d.id), (uint64_t)addr);
 }
 
 void NativeCodeCache::X86Emit_MOVMR(const x86Reg regDest, const uintptr_t base, const x86IndexReg index, const x86ScaleVal scale, const int32 disp)
@@ -2009,6 +2320,7 @@ bool A64_JitSelfTest(char * const message, const size_t messageSize)
     snprintf(message, messageSize, "no executable memory available");
     return false;
   }
+  cache.emitVars.mpe = nullptr; // these blocks belong to none
 
   static volatile uint32 cells[4];
   static volatile uint32 out;

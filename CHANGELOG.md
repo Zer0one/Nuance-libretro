@@ -61,6 +61,16 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   without an image of the folder. Save states are unchanged.
 
 ### Changed
+- Arm64 JIT: shorter code for addresses and flags. A block keeps the base
+  addresses of the machine in host registers, writes the condition codes from
+  the host's own flags, and leaves out the flags that a later packet of the
+  block overwrites before anything reads them; scalar multiplications, `range`
+  and the counter decrements have Arm64 code of their own. The machine's state
+  is the same, field by field, as with the previous core. On an Apple M4 in
+  RetroArch, in an unlimited fast forward over the same stretch of machine
+  time, Tempest 3000 goes from 160% to 232% of real time, an Iron Soldier 3
+  mission from 197% to 281% and Space Invaders XL from 152% to 179%; the
+  slowest part of the Riddick film in LLE goes from 90-94% to 99-100%.
 - Arm64 JIT: the packets that no block takes in (control registers with side
   effects, the slots of some delayed branches) get native code of their own,
   and a turn of an MPE goes on through them, up to 32 packets, instead of

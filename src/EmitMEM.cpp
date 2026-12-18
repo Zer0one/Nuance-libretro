@@ -21,8 +21,13 @@ extern NuonEnvironment nuonEnv;
 static inline void Emit_MapBank(EmitterVariables * const vars, const x86Reg offset, const uint32 alignment = 1)
 {
   NativeCodeCache& cc = vars->mpe->nativeCodeCache;
+#ifdef USE_A64_JIT
+  // Pointer and mask are side by side in a table of the MPE, read at once
+  cc.A64_MapBank(offset, alignment);
+  return;
+#endif
   // EBX still holds the byte index into the 32-bit mask table.
-#if defined(USE_ASMJIT) || defined(USE_A64_JIT)
+#ifdef USE_ASMJIT
   cc.X86Emit_ANDMR(offset, (uintptr_t)MPE::bankOffsetMasks.data(), x86IndexReg::x86IndexReg_ebx);
 #else
   cc.X86Emit_ANDMR(offset, x86BaseReg::x86BaseReg_ebx, x86IndexReg::x86IndexReg_none,
@@ -39,11 +44,6 @@ static inline void Emit_MapBank(EmitterVariables * const vars, const x86Reg offs
     a.mov(asmjit::x86::rbx, asmjit::x86::qword_ptr(asmjit::x86::r15, asmjit::x86::rbx, 1)); // shift=1 -> scale=2
     return;
   }
-#endif
-#ifdef USE_A64_JIT
-  // A 64-bit table load of its own; the 32-bit form below would truncate the pointer.
-  cc.A64_LoadBankPtr((uintptr_t)vars->mpe->bankPtrTable);
-  return;
 #endif
   // 32-bit: entries are 4 bytes, ebx has index*4, scale=1 -> byte offset = index*4
   // The absolute address is emitted as a 32-bit displacement, so the pointer is
