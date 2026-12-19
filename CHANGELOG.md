@@ -77,6 +77,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   fails instead of pausing the player. Samsung DVD-N501 (Full Player
   Experience) no longer stops at the logo when a controller answers just after
   its new boot stage has emptied the buffer, as it did with MPE Clock at 200%.
+- A receive buffer of the comm bus is free 4 cycles after the read that empties
+  it, for packets from MPEs and the disc drive too. They counted from the start
+  of the reader's turn, a few cycles early. The pace of Space Invaders XL and
+  The Next Tetris stays the same. Save states: slot revision 9, earlier slots
+  are refused.
 - Samsung DVD-N501 (Full Player Experience): the audio DMA accepts a new buffer
   address while it runs, and raises the wrap interrupt for it at once, as the
   NUON manual describes (`src/AriesAudioDma.h`). Before, the player paused if

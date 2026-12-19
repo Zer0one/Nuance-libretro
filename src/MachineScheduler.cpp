@@ -117,7 +117,7 @@ void StartNewClockEpoch()
 {
     ++emuClockEpoch;
     scheduler.schedulerCycle = 0; // devices set up before the next field read it
-    std::fill_n(CommRecvMarks(), 4, CommRecvMark{});
+    std::fill_n(CommRecvReadCycles(), 4, 0);
     pace = {};
 }
 unsigned ClockEpoch() { return emuClockEpoch; }
@@ -137,7 +137,7 @@ static void EnsureSchedulerStarted(uint64 guestNow)
     if (schedulerEpoch == emuClockEpoch)
         return;
     scheduler = {};
-    std::fill_n(CommRecvMarks(), 4, CommRecvMark{});
+    std::fill_n(CommRecvReadCycles(), 4, 0);
     hardwareTimer0 = {};
     scheduler.lastTimer0Us = scheduler.lastTimer1Us = scheduler.lastVideoUs = scheduler.lastAudioUs = guestNow;
     scheduler.mpeCreditTime = guestNow;

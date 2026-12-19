@@ -66,7 +66,7 @@ void transfer(Stream &s, NuonEnvironment &machine)
     uint32 interrupts = static_cast<uint32>(machine.schedule_intsrc);
     words(s, machine.cycleCounter, machine.pendingCommRequests, transmitter,
           interrupts, machine.MPE3wait_fieldCounter);
-    for (CommRecvMark &mark : CommRecvMarks()) words(s, mark.turn, mark.read);
+    for (uint64 &cycle : CommRecvReadCycles()) words(s, cycle);
     for (auto &reply : machine.commReplies) {
         registers(s, reply.data);
         words(s, reply.comminfo, reply.receiver, reply.held);

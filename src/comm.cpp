@@ -34,19 +34,19 @@ void RestoreCommTransmitter(uint32 id) { currentTransmitID = id & 3; }
 // comminfo and commctl of the packet it took. The Samsung DVD-N501 firmware reads comminfo after
 // commrecv in MPE1's CD handler; a packet from MPE0 in between made it drop a CD packet.
 static constexpr uint64 COMM_PACKET_TRANSFER_CYCLES = 4;
-static CommRecvMark commRecvMarks[4];
+static uint64 commRecvRead[4];
 
 void CommRecvBufferEmptied(uint32 mpe)
 {
-  if(mpe < 4) commRecvMarks[mpe] = {MachineCycle(), MachineCycle() + MpeTurnCycles(nuonEnv.mpe[mpe])};
+  if(mpe < 4) commRecvRead[mpe] = MachineCycle() + MpeTurnCycles(nuonEnv.mpe[mpe]);
 }
 
 uint64 CommRecvReadyCycle(uint32 mpe, uint64 cycle)
 {
-  return std::max(cycle, commRecvMarks[mpe & 3].turn + COMM_PACKET_TRANSFER_CYCLES);
+  return std::max(cycle, commRecvRead[mpe & 3] + COMM_PACKET_TRANSFER_CYCLES);
 }
 
-CommRecvMark (&CommRecvMarks())[4] { return commRecvMarks; }
+uint64 (&CommRecvReadCycles())[4] { return commRecvRead; }
 
 struct BusRegister
 {
@@ -295,7 +295,7 @@ static bool DeliverHeldCommReply()
     // turn. The player's new boot stage clears the receive interrupt two packets after such a read; it
     // must not find the one of this packet already.
     if((receiver.commctl & COMM_DISABLED_BITS) ||
-       MachineCycle() < commRecvMarks[reply.receiver & 3u].read + COMM_PACKET_TRANSFER_CYCLES) continue;
+       CommRecvReadyCycle(reply.receiver, MachineCycle()) != MachineCycle()) continue;
     ReceiveCommReply(receiver, 0x40u + i, reply);
     reply.held = 0;
     nuonEnv.pendingCommRequests--;
@@ -357,10 +357,13 @@ void DoCommBusController(void)
   // 65 on purpose, for the sender that it interrupted to send its packet again.
   if(target < 0x40 || target > COMM_ID_SPB)
   {
+    // The turn of the target that empties its buffer has been run, but it gets to the read only
+    // after its waits: until then the buffer is full.
+    const bool unread = target < 4 && MachineCycle() < commRecvRead[target];
     // The bus is still moving a packet into the target's receive buffer.
-    if(target < 4 && CommRecvReadyCycle(target, MachineCycle()) != MachineCycle())
+    if(target < 4 && !unread && CommRecvReadyCycle(target, MachineCycle()) != MachineCycle())
       return;
-    if(target < 4 && !(nuonEnv.mpe[target].commctl & COMM_DISABLED_BITS))
+    if(target < 4 && !unread && !(nuonEnv.mpe[target].commctl & COMM_DISABLED_BITS))
     {
       nuonEnv.mpe[currentTransmitID].commctl &= ~(COMM_XMIT_BUFFER_FULL_BIT);
       nuonEnv.mpe[target].commrecv[0] = nuonEnv.mpe[currentTransmitID].commxmit[0];

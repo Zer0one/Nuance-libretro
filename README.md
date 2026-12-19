@@ -931,6 +931,9 @@ reading `commrecv3` accepts the next packet only 4 cycles later
 (`COMM_PACKET_TRANSFER_CYCLES`, an estimate). Without it, a packet waiting for
 that buffer arrived before the receiver read the `comminfo` of the packet it
 had taken. The Samsung DVD-N501 firmware reads `comminfo` after `commrecv`.
+The 4 cycles count from the read itself, which comes after the memory waits of
+the receiver's turn; until then the buffer is full. This holds for every sender:
+MPEs, devices and the disc drive.
 
 A read of a device completes for the sender at once; the device holds its answer,
 and takes no other packet, until the receive buffer is free. Packets to an ID
