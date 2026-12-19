@@ -576,7 +576,7 @@ void DoCommBusController(void)
     {
       if(write && (address == 0x28 || address == 0x2c || (address == 0 && ((nuonEnv.busConfig.audioDmaControl & 1) ||
              (nuonEnv.busConfig.iecControl == AriesBusConfig::IecEnable && AriesBusConfig::N501AudioClockSupported(data)))) ||
-           (AriesAudioDma::IsSampleRegister(address) && (nuonEnv.busConfig.audioDmaControl & 1))))
+           AriesAudioDma::IsSampleRegister(address)))
       {
         reg = {nullptr, 0};
         audioWrite = WriteAriesAudioDma(address, data);
@@ -599,12 +599,6 @@ void DoCommBusController(void)
       // With the IEC958 transmitter disabled no digital samples are emitted.
       // Audio DMA mode changes outside the existing IRQ support need a device.
       const bool idleIec = !playerDevices && address == 8 && !(data & 0xc0000000u);
-      // During idle initialization the guest clears the direct sample words.
-      // Writing zero leaves each holding register at zero and produces no
-      // audible sample. The DMA and empty-buffer IRQ paths remain separate.
-      const bool sampleWord = AriesAudioDma::IsSampleRegister(address);
-      const bool silentSample = playerDevices && sampleWord && !data &&
-                                !(nuonEnv.busConfig.iecControl & (AriesBusConfig::IecEnable | AriesBusConfig::IecBlockReset));
       const bool channelMode = !playerDevices && address == 0x2c &&
           !((data ^ nuonEnv.nuonAudioChannelMode) & ~(ENABLE_WRAP_INT | ENABLE_HALF_INT));
       // ain1Data (write only): dataDelay=63 disables capture; ainEna=0
@@ -617,7 +611,7 @@ void DoCommBusController(void)
       // external inputs regardless of aoutTiming or the divider fields.
       // No internal clock runs and there is no read response.
       const bool externalInputClock = (address == 0x100 || address == 0x200) && !(data & (1u << 31));
-      if(target != COMM_ID_AUDIO || !write || !(idleIec || silentSample || channelMode || idleInput || externalInputClock))
+      if(target != COMM_ID_AUDIO || !write || !(idleIec || channelMode || idleInput || externalInputClock))
       {
         onMissingCommDevice(currentTransmitID, target);
         return;

@@ -424,6 +424,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501 (Full Player Experience): a program may load the audio output
+  words over the comm bus with the audio DMA off and the digital output on.
+  Iron Soldier 3 paused the player there; its picture still stays black.
 - Samsung DVD-N501 with **PAL (50 Hz)**: the player could stay in its 525-line
   raster, with the picture cropped and up to 1.5 s ahead of the sound. The race
   in the firmware was decided by the missing memory waits. Riddick now switches

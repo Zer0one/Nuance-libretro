@@ -24,8 +24,9 @@ public:
     bool Configure(NuonEnvironment &env, uint32 reg, uint32 data, uint64 cycle) {
         auto &bus = env.busConfig;
         const bool active = bus.audioDmaControl & 1;
-        if (active && IsSampleRegister(reg)) {
-            // The serial output latches can also be loaded over the comm bus.
+        if (IsSampleRegister(reg)) {
+            // The serial output latches can also be loaded over the comm bus, with the DMA off too
+            // (games clear them before they start their own sound).
             // A subsequent DMA frame replaces all eight words together.
             const uint32 offset = reg < 0x28 ? reg - 0x18 : reg - 0x20;
             frame[offset] = uint8(data >> 24);
