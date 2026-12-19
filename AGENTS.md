@@ -53,10 +53,10 @@ git for-each-ref --no-merged=upstream/master --format='%(refname:short)' refs/re
   hacks are explicit exceptions: labelled, optional, off by default. A hack that
   a game needs to be playable, when the shared model cannot be fixed, is on by
   default for that game only (Auto), with the cause recorded in ROADMAP.md.
-- The BIOS option has three values: Nuance BIOS (Game Only), the default;
-  Nuance BIOS + Samsung Player (HLE); Samsung DVD-N501 (Full Player
-  Experience) (LLE, the original firmware from reset). None falls back to
-  another: what a value lacks is refused with a notice. Retiring Nuance
+- The BIOS option has three values, in this order: Samsung DVD-N501 (Full
+  Player Experience) (LLE, the original firmware from reset), the default;
+  Nuance BIOS (Game Only); Nuance BIOS + Samsung Player (HLE). None falls
+  back to another: what a value lacks is refused with a notice. Retiring Nuance
   BIOS + Samsung Player requires evidence that Samsung DVD-N501 (Full
   Player Experience) covers its use cases.
 - Prefer shared machine behavior and one save-state contract. The interpreter is

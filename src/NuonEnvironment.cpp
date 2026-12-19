@@ -1719,7 +1719,7 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           tokenType = ReadConfigLine(configFile,line);
           ReplaceNewline(line, 0, 1024);
           nuonPlayer = !_stricmp(line,"NUON_PLAYER");
-          samsungSystem = nuonPlayer || !_stricmp(line,"N501");
+          samsungSystem = _stricmp(line,"NUON") != 0;
         }
         else if (_strnicmp(&line[1],"FirmwareEmulation]",sizeof("FirmwareEmulation]")) == 0)
         {

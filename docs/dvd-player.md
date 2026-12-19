@@ -6,11 +6,11 @@ disc, and Nuance models the hardware below them. This document describes how to 
 was learned about the firmware and the hardware it drives.
 
 In the libretro core and the macOS app the **BIOS** option (`[System]` in the app) chooses how the
-player runs. **Nuance BIOS (Game Only)** (`NUON`), the default, plays NUON games only. **Nuance BIOS +
-Samsung Player** (`NUON_PLAYER`), called **HLE** in this document (earlier Fast), runs the player's
-presentation engine and application on the emulator's BIOS and HAL. **Samsung DVD-N501 (Full Player
-Experience)** (`N501`), called **LLE** (earlier Full), boots the whole firmware from reset on the board model. None falls back
-to another: what the selected one lacks is refused with a notice.
+player runs. **Samsung DVD-N501 (Full Player Experience)** (`N501`), the default, called **LLE** in this
+document (earlier Full), boots the whole firmware from reset on the board model. **Nuance BIOS (Game
+Only)** (`NUON`) plays NUON games only, without a dump. **Nuance BIOS + Samsung Player**
+(`NUON_PLAYER`), called **HLE** (earlier Fast), runs the player's presentation engine and application on
+the emulator's BIOS and HAL. None falls back to another: what the selected one lacks is refused with a notice.
 
 ## Using it
 

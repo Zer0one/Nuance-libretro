@@ -807,6 +807,8 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
 #define BIOS_SAMSUNG_PLAYER "Nuance BIOS + Samsung Player"
 #define BIOS_SAMSUNG_N501 "Samsung DVD-N501 (Full Player Experience)"
 #define DISC_ACCESS_MODE "Nuance BIOS: Disc Access Mode"
+// The default value of the option: the original firmware. Without its dump the content is refused
+#define BIOS_DEFAULT "n501"
 
 static void RegisterCoreOptions(retro_environment_t cb)
 {
@@ -818,9 +820,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
     };
     static retro_core_option_v2_definition options[] = {
         { "nuance_system", "BIOS (Restart)", nullptr,
-          "Game Only runs NUON games without a dump. The other two play every disc and need nuance/dvd-n501_xaa_ver1.2.nic11: Nuance BIOS + Samsung Player runs the player's software on the emulator's BIOS and HAL, Samsung DVD-N501 runs the original firmware from reset. Restart to apply.",
+          "Samsung DVD-N501 runs the original firmware from reset and plays every disc. Nuance BIOS (Game Only) runs NUON games without a dump and has save states. Nuance BIOS + Samsung Player runs the player's software on the emulator's BIOS and HAL. The two with the player need nuance/dvd-n501_xaa_ver1.2.nic11 in the system directory. Restart to apply.",
           nullptr, "system",
-          {{ "nuon", BIOS_GAME_ONLY }, { "nuon_player", BIOS_SAMSUNG_PLAYER }, { "n501", BIOS_SAMSUNG_N501 }}, "nuon" },
+          {{ "n501", BIOS_SAMSUNG_N501 }, { "nuon", BIOS_GAME_ONLY }, { "nuon_player", BIOS_SAMSUNG_PLAYER }}, BIOS_DEFAULT },
         // Not shown: the former Firmware Emulation, read once from saved options (ConvertSavedBiosOption)
         { "nuance_n501_firmware", "Firmware Emulation (Former Option)", nullptr,
           "Replaced by BIOS.", nullptr, "system", {{ "lle", "LLE" }, { "hle", "HLE" }}, "lle" },
@@ -915,7 +917,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
     }
 
     static retro_variable legacy[] = {
-        { "nuance_system", "BIOS (Restart); nuon|nuon_player|n501" },
+        { "nuance_system", "BIOS (Restart); n501|nuon|nuon_player" },
         { "nuance_n501_video_system", "Samsung DVD-N501: DVD Video System (Restart); firmware|pal" },
         { "nuance_n501_dvd_region", "Samsung DVD-N501: DVD Region (Restart); firmware|all|1|2|3|4|5|6|7|8" },
 #ifdef NUANCE_DVD_PLAYBACK
@@ -1228,13 +1230,13 @@ static void SwitchSamsungPlayerOff(const char *before);
 // Nuance BIOS + Samsung Player (HLE): the emulator's BIOS and HAL under the firmware's PE and player
 static bool HleSelected()
 {
-    return !strcmp(CoreOption("nuance_system", "nuon"), "nuon_player");
+    return !strcmp(CoreOption("nuance_system", BIOS_DEFAULT), "nuon_player");
 }
 
 // The player runs: Nuance BIOS + Samsung Player (HLE) or Samsung DVD-N501 (LLE, from reset)
 static bool SamsungSystemSelected()
 {
-    return HleSelected() || !strcmp(CoreOption("nuance_system", "nuon"), "n501");
+    return HleSelected() || !strcmp(CoreOption("nuance_system", BIOS_DEFAULT), "n501");
 }
 
 // Options saved before the single BIOS option: System Samsung DVD-N501 with Firmware Emulation HLE
@@ -1242,7 +1244,7 @@ static bool SamsungSystemSelected()
 static void ConvertSavedBiosOption()
 {
     if (strcmp(CoreOption("nuance_n501_firmware", "lle"), "hle")) return;
-    if (!strcmp(CoreOption("nuance_system", "nuon"), "n501")) {
+    if (!strcmp(CoreOption("nuance_system", BIOS_DEFAULT), "n501")) {
         retro_variable bios{ "nuance_system", "nuon_player" };
         if (!environ_cb(RETRO_ENVIRONMENT_SET_VARIABLE, &bios)) {
             log_printf("libretro: saved Firmware Emulation HLE not converted: the frontend does not let the core set options\n");

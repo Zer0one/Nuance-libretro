@@ -69,6 +69,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   revision 8): earlier slots are refused.
 
 ### Changed
+- BIOS option: **Samsung DVD-N501 (Full Player Experience)**, the original
+  firmware from reset, is now the first value and the default, before **Nuance
+  BIOS (Game Only)** and **Nuance BIOS + Samsung Player**. It needs the NIC11
+  dump: without it the content does not start, with a notice, and nothing falls
+  back to another value. Saved values stay as they are. Save states still need
+  Nuance BIOS (Game Only). The macOS app's `[System]` defaults to `N501` too.
 - The comm bus and the controller ports follow the NUON manual more closely
   (`src/comm.cpp`, `src/AriesControllerBus.h`). A read of a device completes for
   the sender at once, and the device holds its answer while the receive buffer
@@ -160,8 +166,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   and an Iron Soldier 3 mission from 184% to 201%. Ballistic's intro is slower
   to run (7.4 s in the core for 15 s of machine time, 6.2 before).
 - Core options: one **BIOS (Restart)** option replaces **System** and
-  **Samsung DVD-N501: Firmware Emulation**: **Nuance BIOS (Game Only)**
-  (default), **Nuance BIOS + Samsung Player** (the former HLE) and **Samsung
+  **Samsung DVD-N501: Firmware Emulation**: **Nuance BIOS (Game Only)**,
+  **Nuance BIOS + Samsung Player** (the former HLE) and **Samsung
   DVD-N501 (Full Player Experience)** (the former LLE, the original firmware from reset). Saved values
   of the two options are converted when content loads. Notices name the option:
   "... not supported with BIOS: Nuance BIOS (Game Only)".

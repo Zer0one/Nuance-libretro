@@ -486,7 +486,7 @@ public:
   std::string presentationEngineFile; // unpacked presentation engine COFF image from a player firmware, loaded by LoadPE ([PresentationEngine])
   std::string playerROMFile; // DVD player firmware ROM: video discs start its player application ([PlayerROM])
   std::string playerEEPROMFile; // the player's EEPROM image, read only: its settings ([PlayerEEPROM])
-  bool samsungSystem = false; // macOS app: every disc goes to the Samsung player ([System] NUON_PLAYER or N501)
+  bool samsungSystem = true; // macOS app: every disc goes to the Samsung player ([System] N501, the default, or NUON_PLAYER)
   bool samsungHle = false; // macOS app: the player runs on the emulator's BIOS and HAL ([System] NUON_PLAYER)
 
   bool bAlwaysOnTop; // keep the display window above all other windows once a program is loaded
