@@ -36,10 +36,12 @@
 #include <string>
 #include <map>
 #include <vector>
+#include "DmaTiming.h"
 #include "EmitMEM.h"
 #include "ExecuteMEM.h"
 #include "Handlers.h"
 #include "InstructionCache.h"
+#include "MachineScheduler.h"
 #include "mpe.h"
 #include "NativeCodeCache.h"
 #include "NuonEnvironment.h"
@@ -1047,6 +1049,9 @@ void TestPackets(MPE &mpe, uint8 * const mem, const unsigned trials, const unsig
 
 // Whether the packet reaches a control register through a register. Blocks leave such a packet to the interpreter, and
 // what a program does with a random one (start a DMA from anywhere) is not for a test. TestPackets has them one by one.
+// Not so a read of the status of a DMA, which blocks do themselves.
+bool IsDmaControl(const uint32 address) { return address == MPE_CTRL_BASE + 0x500 || address == MPE_CTRL_BASE + 0x600; }
+
 bool ReachesControlRegisters(const MPE &mpe, const InstructionCacheEntry &entry)
 {
   for(uint32 i = 0; i < entry.nuanceCount; i++)
@@ -1065,7 +1070,23 @@ bool ReachesControlRegisters(const MPE &mpe, const InstructionCacheEntry &entry)
         continue;
     }
     const uint32 address = mpe.reg_union[entry.nuances[FIXED_FIELD(i,bLoad ? FIELD_MEM_FROM : FIELD_MEM_TO)]];
+    if(entry.handlers[i] == Handler_LoadScalarLinear && IsDmaControl(address))
+      continue;
     if(address >= MPE_ITAGS_BASE && address < MPE_RESV_BASE) // as the stores see it
+      return true;
+  }
+  return false;
+}
+
+// Whether the packet reads the status of a DMA that is on its way
+bool ReadsDmaInProgress(const MPE &mpe, const InstructionCacheEntry &entry)
+{
+  for(uint32 i = 0; i < entry.nuanceCount; i++)
+  {
+    const size_t from = entry.nuances[FIXED_FIELD(i,FIELD_MEM_FROM)];
+    const uint32 address = entry.handlers[i] == Handler_LoadScalarControlRegisterAbsolute ? (uint32)from :
+                           entry.handlers[i] == Handler_LoadScalarLinear ? mpe.reg_union[from] : 0;
+    if(IsDmaControl(address) && DmaStatus(mpe, address == MPE_CTRL_BASE + 0x600 ? DmaBus::Main : DmaBus::Other))
       return true;
   }
   return false;
@@ -1089,6 +1110,9 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
   unsigned numTurns = 0, numMismatched = 0, numOutside = 0, numUndefined = 0, numNone = 0, numLogged = 0, longest = 0, numTaken = 0;
   unsigned byLength[6] = {}, byKinds[3] = {};
   unsigned long long totalWaits = 0;
+  // Two DMAs on each bus that end in the course of the turn, for the programs that look (a generator of their own)
+  Rng dmaRng = { 0x1F83D9ABFB41BD6BULL ^ ((uint64)seed << 5) ^ 1 };
+  unsigned numDmaReads = 0;
   for(unsigned trial = 0; trial < trials; trial++)
   {
     nuonEnv.compilerOptions.bArm64NativeCode = true;
@@ -1142,6 +1166,21 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
     RandomFullState(rng, mpe, savedControl);
     if(rng.Below(4))
       mpe.intctl |= 1U << 5; // or nearly every program would begin with an interrupt
+    DmaTimingState dma;
+    for(DmaTimingState::Channel &c : dma.channels[mpe.mpeIndex])
+    {
+      c.previousEnd = dmaRng.Below(24);
+      c.start = c.previousEnd + dmaRng.Below(16);
+      c.end = c.start + dmaRng.Below(48);
+    }
+    for(uint32 i = 0; i < count; i++)
+    {
+      InstructionCacheEntry entry;
+      DecodeAt(mpe, mem, pcs[i], entry, DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
+      for(uint32 n = 0; n < entry.nuanceCount; n++)
+        if(entry.handlers[n] == Handler_LoadScalarLinear && !dmaRng.Below(3))
+          mpe.reg_union[entry.nuances[FIXED_FIELD(n,FIELD_MEM_FROM)]] = MPE_CTRL_BASE + (dmaRng.Below(2) ? 0x500 : 0x600);
+    }
     FullState initial;
     CaptureFullState(mpe, initial);
 
@@ -1155,6 +1194,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
       mpe.nativeCodeCache.Flush();
       mpe.instructionCache->Invalidate();
       ApplyFullState(mpe, initial);
+      MachineDma() = dma;
       uint32 done = 0;
       a64MemoryTraceHook = bTrace ? TraceHook : nullptr;
       while(done < steps && (mpe.mpectl & MPECTRL_MPEGO))
@@ -1180,6 +1220,8 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
           effectsAt = done;
           numEffects += !bTrace;
         }
+        SetMachineCycle(done + waits); // a turn of a packet: the next begins when it is over
+        numDmaReads += !bTrace && ReadsDmaInProgress(mpe, entry);
         mpe.FetchDecodeExecute();
         waits += mpe.waitCycles;
         done++;
@@ -1187,6 +1229,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
           break;
       }
       a64MemoryTraceHook = nullptr;
+      SetMachineCycle(0);
       return done;
     };
     g_trace.clear();
@@ -1219,6 +1262,7 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
         mpe.FindPacketCode(cached, pcs[i]);
     }
     ApplyFullState(mpe, initial);
+    MachineDma() = dma;
     a64ChainPackets = rng.Below(3) ? 32 : 1 + rng.Below(12);
     const unsigned long long linkedBefore = a64PerfLinkedPackets[0];
     a64PerfSampleInterpreted = true;
@@ -1274,10 +1318,11 @@ void TestTurns(MPE &mpe, uint8 * const mem, const uint8 (&halt)[2], const unsign
     if(numLogged++ < 12)
       Log("Arm64 JIT difftest: MISMATCH turn %u (%u packets): %s->%s", trial, packets, Disassemble(mpe, mem, kCodeBase, endAddress).c_str(), diff.c_str());
   }
-  Log("Arm64 JIT difftest: whole turns: %u compared, %u mismatched; %u reached outside the test's memory, %u undefined, %u without a compiled turn; %u packets that act on more than their MPE; blocks went straight on to one another in %u; %llu cycles of waiting", numTurns, numMismatched, numOutside, numUndefined, numNone, numEffects, numLinked, totalWaits);
+  Log("Arm64 JIT difftest: whole turns: %u compared, %u mismatched; %u reached outside the test's memory, %u undefined, %u without a compiled turn; %u packets that act on more than their MPE, %u that read the status of a DMA on its way; blocks went straight on to one another in %u; %llu cycles of waiting", numTurns, numMismatched, numOutside, numUndefined, numNone, numEffects, numDmaReads, numLinked, totalWaits);
   Log("Arm64 JIT difftest: whole turns, packets 1: %u, 2-3: %u, 4-7: %u, 8-15: %u, 16-31: %u, 32 and more: %u, longest %u; %u with more packets than the program has; programs with blocks only %u, packets of their own only %u, both %u",
     byLength[0], byLength[1], byLength[2], byLength[3], byLength[4], byLength[5], longest, numTaken, byKinds[0], byKinds[1], byKinds[2]);
   memcpy(&mpe.mpectl, savedControl, sizeof(savedControl));
+  MachineDma() = {};
 }
 
 } // namespace
