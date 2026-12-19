@@ -472,6 +472,10 @@ public:
 
   bool InterruptDue() const;
 
+  // How long the turn was, in cycles. One that ran nothing still takes one, unless a block left its
+  // first packet to the interpreter: that packet comes next, and counts itself.
+  uint32 TurnLength() const { return ((uint32)cycleCounter ? (uint32)cycleCounter : interpretNextPacket ? 0U : 1U) + waitCycles; }
+
 #ifdef USE_A64_JIT
   // The packets that no block takes in are run one per turn: control registers with side effects, a delayed
   // branch whose slots keep it out of a block, and the slots of such a branch. After some runs they get native

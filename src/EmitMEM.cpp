@@ -465,9 +465,7 @@ void Emit_LoadScalarLinear(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_CMPIR(MPE_CTRL_BASE + 0x500, x86Reg::x86Reg_eax);
   vars->mpe->nativeCodeCache.X86Emit_JCC_Label(X86_CC_Z, l_dma_control);
 #endif
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->interpretNextPacket));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcexec, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcexec));
-  Emit_ExitBlock(vars);
+  Emit_LeavePacketToInterpreter(vars);
 #ifdef USE_A64_JIT
   vars->mpe->nativeCodeCache.SetLabelPointer(l_dma_control);
   vars->mpe->nativeCodeCache.X86Emit_MOVRR(x86Reg::x86Reg_edx, x86Reg::x86Reg_eax);
@@ -778,9 +776,7 @@ void Emit_LoadVectorLinear(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_ANDIR(0xFFF00000, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_CMPIR(MPE_CTRL_BASE, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_JCC_Label(X86_CC_NZ, l_not_control_reg);
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->interpretNextPacket));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcexec, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcexec));
-  Emit_ExitBlock(vars);
+  Emit_LeavePacketToInterpreter(vars);
   vars->mpe->nativeCodeCache.SetLabelPointer(l_not_control_reg);
 
   vars->mpe->nativeCodeCache.X86Emit_MOVRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_eax);
@@ -1188,9 +1184,7 @@ void Emit_StoreScalarLinear(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_SUBIR(MPE_ITAGS_BASE, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_CMPIR(MPE_RESV_BASE - MPE_ITAGS_BASE, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_JCC_Label(X86_CC_NB, l_not_special);
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->interpretNextPacket));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcexec, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcexec));
-  Emit_ExitBlock(vars);
+  Emit_LeavePacketToInterpreter(vars);
   vars->mpe->nativeCodeCache.SetLabelPointer(l_not_special);
   vars->mpe->nativeCodeCache.X86Emit_MOVRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_eax);
   vars->mpe->nativeCodeCache.X86Emit_ANDIR(0xFFF00000, x86Reg::x86Reg_ebx);
@@ -1498,9 +1492,7 @@ void Emit_StoreVectorLinear(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_SUBIR(MPE_ITAGS_BASE, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_CMPIR(MPE_RESV_BASE - MPE_ITAGS_BASE, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_JCC_Label(X86_CC_NB, l_not_special);
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->interpretNextPacket));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcexec, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcexec));
-  Emit_ExitBlock(vars);
+  Emit_LeavePacketToInterpreter(vars);
   vars->mpe->nativeCodeCache.SetLabelPointer(l_not_special);
   vars->mpe->nativeCodeCache.X86Emit_MOVRR(x86Reg::x86Reg_ebx, x86Reg::x86Reg_eax);
   vars->mpe->nativeCodeCache.X86Emit_ANDIR(0xFFF00000, x86Reg::x86Reg_ebx);
@@ -2583,9 +2575,7 @@ void EmitControlRegisterLoad(EmitterVariables * const vars, const uint32 address
       // reserved indices the interpreter executes via its raw-struct-read default)
       // is handled by bailing to the interpreter, which will re-execute
       // the whole packet (matches e.g. ReadControlRegister in MPEControlRegisters.cpp)
-      vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->interpretNextPacket));
-      vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcexec, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcexec));
-      Emit_ExitBlock(vars);
+      Emit_LeavePacketToInterpreter(vars);
       break;
   }
 }
@@ -2835,9 +2825,7 @@ void EmitControlRegisterStore(EmitterVariables * const vars, const uint32 addres
       //commxmit0 to commxmit3
     case (0x810 >> 4):
       //commrecv0 to commrecv3
-      vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->interpretNextPacket));
-      vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcexec, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcexec));
-      Emit_ExitBlock(vars);
+      Emit_LeavePacketToInterpreter(vars);
       break;
     default:
       assert(!"unhandled control register store");

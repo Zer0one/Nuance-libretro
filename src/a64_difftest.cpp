@@ -1447,6 +1447,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
   unsigned nGenerated = 0, nAmbiguous = 0;
   // The packets the block counted as run (MPE::cycleCounter, which the speed limit goes by)
   // against the packets the interpreter ran, for the runs whose chain is wholly in the block.
+  unsigned numBailed = 0, numBailedDiffer = 0; // runs whose block left a packet to the interpreter
   unsigned nCyclesChecked = 0, nCyclesDiffer = 0, s1CyclesChecked = 0, s1CyclesDiffer = 0;
   // Runs whose delayed branch has a register-indirect scalar load or store in one of its delay
   // slots (S1.1 of docs/speed-plan.md), and for half of those the address register holds the
@@ -1851,6 +1852,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
     const bool bRanNatively = (a64DebugBlockPc == kCodeBase);
     const uint64 nativeCycles = mpe.cycleCounter;
     uint32 nativeWaits = mpe.waitCycles;
+    uint64 allNativeCycles = nativeCycles; // and those of the turns after it
     const bool bNativeBailed = (mpe.interpretNextPacket != 0);
 
     // A block may end before the run does (the fetcher stops where it must);
@@ -1879,6 +1881,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
       }
       mpe.FetchDecodeExecute();
       nativeWaits += mpe.waitCycles;
+      allNativeCycles += mpe.cycleCounter;
       bBranched = (mpe.ecuSkipCounter == 0 && mpe.pcexec != sequentialNext);
     }
 
@@ -1888,6 +1891,12 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
 
     numCompared++;
     if(interpreterWaits) numWithWaits++;
+    if(bNativeBailed)
+    {
+      numBailed++;
+      if(allNativeCycles != interpreterSteps && numBailedDiffer++ < 3)
+        Log("Arm64 JIT difftest: packet count with one left to the interpreter: trial %u native %llu (%llu in the block) interpreter %u: %s", trial, (unsigned long long)allNativeCycles, (unsigned long long)nativeCycles, interpreterSteps, Disassemble(mpe, mem, kCodeBase, endAddress).c_str());
+    }
     if(s1Class < 5)
     {
       s1Compared[s1Class]++;
@@ -2036,6 +2045,7 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
   A64_FormatStats(stats, sizeof(stats));
   Log("Arm64 JIT difftest: %u trials, seed %u: %u compared (%u with memory access, %u that waited for it, %u with a branch, %u of those taken), %u mismatched%s%s",
     trials, seed, numCompared, numWithMemory, numWithWaits, numWithBranch, numBranchTaken, numMismatched, tally.empty() ? "" : " -", tally.c_str());
+  Log("Arm64 JIT difftest: packets counted when a block leaves one to the interpreter: %u runs checked, %u differ", numBailed, numBailedDiffer);
   Log("Arm64 JIT difftest: not compared: %u not compiled natively, %u reached outside the test's memory or did not finish; %u differed only where the instruction set leaves the result undefined",
     numNotCompiled, numOutside, numUndefined);
   Log("Arm64 JIT difftest: %s", stats);

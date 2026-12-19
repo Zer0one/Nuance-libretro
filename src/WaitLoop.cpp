@@ -62,7 +62,7 @@ struct CacheState {
 struct Turn {
     MpeState state;             // before the turn
     uint32 written[MAX_WRITES]; // and the local memory that the loop writes
-    uint32 packets, waits, packetsBefore; // before it: in the iteration
+    uint32 packets, cycles, packetsBefore; // before it: in the iteration
     uint32 time;                // from the start of the iteration, in parts of a cycle (MpeClock.h)
     CacheState data, code;      // before the turn
 };
@@ -459,7 +459,7 @@ void SetLimit(Loop &l)
 
 void Park(Loop &l, MPE &m)
 {
-    const auto length = [&](const Turn &t) { return (std::max(1u, t.packets) + t.waits) * mpeCycleParts; };
+    const auto length = [&](const Turn &t) { return t.cycles * mpeCycleParts; };
     uint32 time = 0, packets = 0;
     for (uint32 i = 0; i < l.turns; ++i) {
         Turn &t = l.turn[i];
@@ -572,7 +572,7 @@ void LookAtTurn(Loop &l, MPE &m)
             break;
         case Phase::Record: {
             l.turn[l.recorded].packets = uint32(m.cycleCounter);
-            l.turn[l.recorded++].waits = m.waitCycles;
+            l.turn[l.recorded++].cycles = m.TurnLength();
             if (l.recorded < l.turns) {
                 CaptureTurn(l, m);
                 l.turnsLeft = 1;

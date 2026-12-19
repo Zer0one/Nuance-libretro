@@ -306,7 +306,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
 #endif
                             const uint32 packets = mpe.cycleCounter;
                             perf_packets[i] += packets;
-                            const uint64 parts = mpeFraction[i] + (uint64(std::max(1u, packets)) + mpe.waitCycles) * mpeCycleParts;
+                            const uint64 parts = mpeFraction[i] + uint64(mpe.TurnLength()) * mpeCycleParts;
                             mpeFraction[i] = uint32(parts % MPE_TIME_PARTS);
                             const uint64 next = nextMpeCycle[i] = schedulerCycle + parts / MPE_TIME_PARTS;
 #ifdef USE_A64_JIT

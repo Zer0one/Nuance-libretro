@@ -583,7 +583,10 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
           numLiveInstructions++;
           codeCache.emitVars.scalarRegOutDep = pInstruction->scalarOutputDependencies;
           codeCache.emitVars.miscRegOutDep = pInstruction->miscOutputDependencies;
+          codeCache.emitVars.packetsLeft = packetsProcessed - pInstruction->packet->ordinal;
 #ifdef USE_A64_JIT
+          if(bSinglePacket)
+            codeCache.emitVars.packetsLeft = 0;
           {
             // Which way out of the block this instruction has, if any, and how it leaves
             // the packet count and the branch: a ",nop" branch in a guarded packet that is
@@ -600,7 +603,7 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
             }
             else
             {
-              codeCache.emitVars.a64ExitNotRun = slotBump; // the packet itself and what follows it do not run
+              codeCache.emitVars.a64ExitNotRun = 0; // Emit_LeavePacketToInterpreter sees to the count
               codeCache.emitVars.a64ExitSlotBump = slotBump;
             }
             codeCache.emitVars.a64PacketsAfter = packetsProcessed - 1 - pInstruction->packet->ordinal;

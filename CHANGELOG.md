@@ -77,6 +77,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   fails instead of pausing the player. Samsung DVD-N501 (Full Player
   Experience) no longer stops at the logo when a controller answers just after
   its new boot stage has emptied the buffer, as it did with MPE Clock at 200%.
+- JIT: the packets of a block that are left to the interpreter are no longer
+  counted twice. An MPE that reached a control register through a register lost
+  up to a block's length of machine time each time. The interpreter was right.
 - A receive buffer of the comm bus is free 4 cycles after the read that empties
   it, for packets from MPEs and the disc drive too. They counted from the start
   of the reader's turn, a few cycles early. The pace of Space Invaders XL and

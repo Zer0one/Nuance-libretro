@@ -25,6 +25,12 @@ struct EmitterVariables
   uint32 scalarRegOutDep;
   uint32 miscRegOutDep;
 
+  // Set by SuperBlock::EmitCodeBlock for each packet: how many of the block's packets have not run
+  // if the block leaves this one to the interpreter, itself and those after it.
+  // Emit_LeavePacketToInterpreter takes them off the MPE's packet count, which was made for the whole
+  // block when it began. 0 for the code of a packet on its own: its caller sees to the count.
+  uint32 packetsLeft = 0;
+
   // Currently forced to false (set in SuperBlock::EmitCodeBlock, but never updated).
   // The 'if(vars->bCheckECUSkipCounter)' guards in EmitECU.cpp would emit a runtime-
   // "skip this ECU op if a prior branch is still in its delay window"-check,
@@ -102,6 +108,7 @@ inline int32 GetScalarRegEmitDisp(const EmitterVariables * const vars, const uin
 #endif
 
 void Emit_ExitBlock(const EmitterVariables * const vars);
+void Emit_LeavePacketToInterpreter(const EmitterVariables * const vars);
 void Emit_NOP(EmitterVariables * const vars, const Nuance &nuance);
 void Emit_SaveRegs(EmitterVariables * const vars, const Nuance &nuance);
 void Emit_StoreMiscRegisterConstant(EmitterVariables * const vars, const Nuance &nuance);

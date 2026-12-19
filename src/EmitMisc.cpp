@@ -38,6 +38,17 @@ void Emit_ExitBlock(const EmitterVariables * const vars)
   vars->mpe->nativeCodeCache.X86Emit_RETN();
 }
 
+// The interpreter runs the packet whole, in a turn of its own (it may reach a register that acts on
+// more than the MPE). Nothing of it has run, nor of the packets after it.
+void Emit_LeavePacketToInterpreter(const EmitterVariables * const vars)
+{
+  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->interpretNextPacket));
+  vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcexec, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcexec));
+  if(vars->packetsLeft) // the low word of the count is enough: see Emit_ExitBlock
+    vars->mpe->nativeCodeCache.X86Emit_ADDIM(-(int32)vars->packetsLeft, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->cycleCounter));
+  Emit_ExitBlock(vars);
+}
+
 void Emit_SaveRegs(EmitterVariables * const vars, const Nuance &nuance)
 {
   // tempCC snapshot invariant: the conditional CC->tempCC write
