@@ -214,6 +214,18 @@ void EmitConditionCheck(const EmitterVariables * const vars, const uint32 condit
    }
 }
 
+// MPE::BranchWithoutDelaySlots, and out of the block
+static void EmitBranchWithoutDelaySlots(const EmitterVariables * const vars)
+{
+  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
+  vars->mpe->nativeCodeCache.X86Emit_ADDIM(MPE::DEAD_CYCLES, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->waitCycles));
+#ifdef USE_A64_JIT
+  // They also come off what the blocks that this one goes on to may use of the turn
+  vars->mpe->nativeCodeCache.X86Emit_SUBIM(MPE::DEAD_CYCLES, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->a64LinkLeft));
+#endif
+  Emit_ExitBlock(vars);
+}
+
 void Emit_BRAAlways(EmitterVariables * const vars, const Nuance &nuance)
 {
   const uint32 address = (uint32_t)nuance.fields[FIELD_ECU_ADDRESS];
@@ -252,8 +264,7 @@ void Emit_BRAAlways_NOP(EmitterVariables * const vars, const Nuance &nuance)
   }
   vars->mpe->nativeCodeCache.SetLabelPointer(l_condition_true);
   vars->mpe->nativeCodeCache.X86Emit_MOVIM(address, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcfetchnext));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -299,8 +310,7 @@ void Emit_BRAConditional_NOP(EmitterVariables * const vars, const Nuance &nuance
   EmitConditionCheck(vars, (uint32_t)nuance.fields[FIELD_ECU_CONDITION], l_skip_ecu, l_condition_true);
   vars->mpe->nativeCodeCache.SetLabelPointer(l_condition_true);
   vars->mpe->nativeCodeCache.X86Emit_MOVIM(address, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcfetchnext));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -350,8 +360,7 @@ void Emit_JMPAlwaysIndirect_NOP(EmitterVariables * const vars, const Nuance &nua
 
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, (uintptr_t)&(vars->mpe->pcfetchnext));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -407,8 +416,7 @@ void Emit_JMPConditionalIndirect_NOP(EmitterVariables * const vars, const Nuance
   vars->mpe->nativeCodeCache.SetLabelPointer(l_condition_true);
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, (uintptr_t)&(vars->mpe->pcfetchnext));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -456,8 +464,7 @@ void Emit_JSRAlways_NOP(EmitterVariables * const vars, const Nuance &nuance)
   }
   vars->mpe->nativeCodeCache.X86Emit_MOVIM(address, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcfetchnext));
   vars->mpe->nativeCodeCache.X86Emit_MOVIM((uint32_t)nuance.fields[FIELD_ECU_PCROUTE], x86MemPtr::x86MemPtr_dword, rzRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, rzRegDisp);
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -511,8 +518,7 @@ void Emit_JSRConditional_NOP(EmitterVariables * const vars, const Nuance &nuance
   vars->mpe->nativeCodeCache.SetLabelPointer(l_condition_true);
   vars->mpe->nativeCodeCache.X86Emit_MOVIM(address, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcfetchnext));
   vars->mpe->nativeCodeCache.X86Emit_MOVIM((uint32_t)nuance.fields[FIELD_ECU_PCROUTE], x86MemPtr::x86MemPtr_dword, rzRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, rzRegDisp);
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -568,8 +574,7 @@ void Emit_JSRAlwaysIndirect_NOP(EmitterVariables * const vars, const Nuance &nua
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, (uintptr_t)&(vars->mpe->pcfetchnext));
   vars->mpe->nativeCodeCache.X86Emit_MOVIM((uint32_t)nuance.fields[FIELD_ECU_PCROUTE], x86MemPtr::x86MemPtr_dword, rzRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, rzRegDisp);
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -631,8 +636,7 @@ void Emit_JSRConditionalIndirect_NOP(EmitterVariables * const vars, const Nuance
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, src1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, src1RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, (uintptr_t)&(vars->mpe->pcfetchnext));
   vars->mpe->nativeCodeCache.X86Emit_MOVIM((uint32_t)nuance.fields[FIELD_ECU_PCROUTE], x86MemPtr::x86MemPtr_dword, rzRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, rzRegDisp);
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -680,8 +684,7 @@ void Emit_RTSAlways_NOP(EmitterVariables * const vars, const Nuance &nuance)
   }
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, rzRegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, rzRegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, (uintptr_t)&(vars->mpe->pcfetchnext));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -735,8 +738,7 @@ void Emit_RTSConditional_NOP(EmitterVariables * const vars, const Nuance &nuance
   vars->mpe->nativeCodeCache.SetLabelPointer(l_condition_true);
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, rzRegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, rzRegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, (uintptr_t)&(vars->mpe->pcfetchnext));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -796,9 +798,8 @@ void Emit_RTI1Conditional_NOP(EmitterVariables * const vars, const Nuance &nuanc
   vars->mpe->nativeCodeCache.SetLabelPointer(l_condition_true);
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, rzi1RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, rzi1RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, (uintptr_t)&(vars->mpe->pcfetchnext));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
   vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(1U << 1), x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->intctl));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
@@ -859,9 +860,8 @@ void Emit_RTI2Conditional_NOP(EmitterVariables * const vars, const Nuance &nuanc
   vars->mpe->nativeCodeCache.SetLabelPointer(l_condition_true);
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_eax, rzi2RegReadBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, rzi2RegDisp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, (uintptr_t)&(vars->mpe->pcfetchnext));
-  vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->ecuSkipCounter));
   vars->mpe->nativeCodeCache.X86Emit_ANDIM(~(1U << 5), x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->intctl));
-  Emit_ExitBlock(vars);
+  EmitBranchWithoutDelaySlots(vars);
 
   vars->mpe->nativeCodeCache.SetLabelPointer(l_skip_ecu);
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();

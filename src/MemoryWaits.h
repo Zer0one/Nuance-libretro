@@ -14,7 +14,7 @@
 // fills the way after it and a store that misses allocates its block (nuon-probe
 // by Jim Edwards); the cycles of a fill, below.
 // Not modelled, for want of a measurement: writing a dirty block back, the bus
-// shared with DMA, the extra cycles of a taken branch.
+// shared with DMA.
 //
 // Only the tags are simulated: data is always read from and written to memory.
 // The interpreter and compiled code count alike. Compiled code looks at the way

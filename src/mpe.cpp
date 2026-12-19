@@ -2144,7 +2144,7 @@ MPE::CompiledTurn MPE::RunCompiledTurn()
   if(mpeIndex == 2 && mpegBduInUse)
   {
     if(mpegHwBusy)
-      MpegHW_Tick((uint32)cycleCounter);
+      MpegHW_Tick((uint32)cycleCounter + waitCycles);
     cc = (cc & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)) | mpegCoprFlags;
   }
   if(excephalten & excepsrc)
@@ -2730,7 +2730,7 @@ bool MPE::FetchDecodeExecute()
     if(mpeIndex == 2 && mpegBduInUse)
     {
       if(mpegHwBusy)
-        MpegHW_Tick((uint32)cycleCounter);
+        MpegHW_Tick((uint32)cycleCounter + waitCycles);
       cc = (cc & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)) | mpegCoprFlags;
     }
 

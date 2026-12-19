@@ -42,7 +42,7 @@ void Execute_BRAAlways_NOP(MPE &mpe, const uint32 pRegs[48], const Nuance &nuanc
   if(!mpe.ecuSkipCounter)
   {
     mpe.pcfetchnext = nuance.fields[FIELD_ECU_ADDRESS];
-    mpe.ecuSkipCounter = 1;
+    mpe.BranchWithoutDelaySlots();
   }
 }
 
@@ -65,7 +65,7 @@ void Execute_BRAConditional_NOP(MPE &mpe, const uint32 pRegs[48], const Nuance &
     if(mpe.TestConditionCode((uint32_t)nuance.fields[FIELD_ECU_CONDITION]))
     {
       mpe.pcfetchnext = nuance.fields[FIELD_ECU_ADDRESS];
-      mpe.ecuSkipCounter = 1;
+      mpe.BranchWithoutDelaySlots();
     }
   }
 }
@@ -84,7 +84,7 @@ void Execute_JMPAlwaysIndirect_NOP(MPE &mpe, const uint32 pRegs[48], const Nuanc
   if(!mpe.ecuSkipCounter)
   {
     mpe.pcfetchnext = pRegs[nuance.fields[FIELD_ECU_ADDRESS]];
-    mpe.ecuSkipCounter = 1;
+    mpe.BranchWithoutDelaySlots();
   }
 }
 
@@ -107,7 +107,7 @@ void Execute_JMPConditionalIndirect_NOP(MPE &mpe, const uint32 pRegs[48], const 
     if(mpe.TestConditionCode((uint32_t)nuance.fields[FIELD_ECU_CONDITION]))
     {
       mpe.pcfetchnext = pRegs[nuance.fields[FIELD_ECU_ADDRESS]];
-      mpe.ecuSkipCounter = 1;
+      mpe.BranchWithoutDelaySlots();
     }
   }
 }
@@ -128,7 +128,7 @@ void Execute_JSRAlways_NOP(MPE &mpe, const uint32 pRegs[48], const Nuance &nuanc
   {
     mpe.rz = nuance.fields[FIELD_ECU_PCROUTE];
     mpe.pcfetchnext = nuance.fields[FIELD_ECU_ADDRESS];
-    mpe.ecuSkipCounter = 1;
+    mpe.BranchWithoutDelaySlots();
   }
 }
 
@@ -153,7 +153,7 @@ void Execute_JSRConditional_NOP(MPE &mpe, const uint32 pRegs[48], const Nuance &
     {
       mpe.rz = nuance.fields[FIELD_ECU_PCROUTE];
       mpe.pcfetchnext = nuance.fields[FIELD_ECU_ADDRESS];
-      mpe.ecuSkipCounter = 1;
+      mpe.BranchWithoutDelaySlots();
     }
   }
 }
@@ -174,7 +174,7 @@ void Execute_JSRAlwaysIndirect_NOP(MPE &mpe, const uint32 pRegs[48], const Nuanc
   {
     mpe.rz = nuance.fields[FIELD_ECU_PCROUTE];
     mpe.pcfetchnext = pRegs[nuance.fields[FIELD_ECU_ADDRESS]];
-    mpe.ecuSkipCounter = 1;
+    mpe.BranchWithoutDelaySlots();
   }
 }
 
@@ -199,7 +199,7 @@ void Execute_JSRConditionalIndirect_NOP(MPE &mpe, const uint32 pRegs[48], const 
     {
       mpe.rz = nuance.fields[FIELD_ECU_PCROUTE];
       mpe.pcfetchnext = pRegs[nuance.fields[FIELD_ECU_ADDRESS]];
-      mpe.ecuSkipCounter = 1;
+      mpe.BranchWithoutDelaySlots();
     }
   }
 }
@@ -218,7 +218,7 @@ void Execute_RTSAlways_NOP(MPE &mpe, const uint32 pRegs[48], const Nuance &nuanc
   if(!mpe.ecuSkipCounter)
   {
     mpe.pcfetchnext = pRegs[RZ_REG+0];
-    mpe.ecuSkipCounter = 1;
+    mpe.BranchWithoutDelaySlots();
   }
 }
 
@@ -241,7 +241,7 @@ void Execute_RTSConditional_NOP(MPE &mpe, const uint32 pRegs[48], const Nuance &
     if(mpe.TestConditionCode((uint32_t)nuance.fields[FIELD_ECU_CONDITION]))
     {
       mpe.pcfetchnext = pRegs[RZ_REG+0];
-      mpe.ecuSkipCounter = 1;
+      mpe.BranchWithoutDelaySlots();
     }
   }
 }
@@ -267,7 +267,7 @@ void Execute_RTI1Conditional_NOP(MPE &mpe, const uint32 pRegs[48], const Nuance 
     {
       mpe.intctl &= ~(1U << 1);
       mpe.pcfetchnext = pRegs[RZ_REG+1];
-      mpe.ecuSkipCounter = 1;
+      mpe.BranchWithoutDelaySlots();
     }
   }
 }
@@ -293,7 +293,7 @@ void Execute_RTI2Conditional_NOP(MPE &mpe, const uint32 pRegs[48], const Nuance 
     {
       mpe.intctl &= ~(1U << 5);
       mpe.pcfetchnext = pRegs[RZ_REG+2];
-      mpe.ecuSkipCounter = 1;
+      mpe.BranchWithoutDelaySlots();
     }
   }
 }

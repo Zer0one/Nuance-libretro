@@ -524,7 +524,7 @@ void Unpark(Loop &l, uint32 index)
     }
     for (uint32 i = 0; i < l.writeCount; ++i) *l.writes[i] = t.written[i];
     m.cycleCounter = l.turn[(p.turn ? p.turn : l.turns) - 1].packets;
-    if (index == 2 && mpegBduInUse && mpegHwBusy) MpegHW_Tick(uint32(packets));
+    if (index == 2 && mpegBduInUse && mpegHwBusy) MpegHW_Tick(uint32(p.cycle - l.start));
     perf_packets[index] += packets;
     perf_skippedPackets[index] += packets;
     scheduler->nextMpeCycle[index] = p.cycle;

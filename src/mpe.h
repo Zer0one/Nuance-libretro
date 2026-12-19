@@ -413,6 +413,11 @@ public:
 
   // What external memory costs (MemoryWaits.h). Within reach of the same register as a64Banks
   uint32 waitCycles = 0;           // of the present turn, beyond its packets
+
+  // A branch in the ",nop" form has no delay slots: when it is taken the MPE is idle for the two cycles that
+  // they would take (VM Labs, NUON Multi-Media Architecture, rev. 26, p. 24; measured on a DVD-N501 by nuon-probe).
+  static constexpr uint32 DEAD_CYCLES = 2;
+  void BranchWithoutDelaySlots() { ecuSkipCounter = 1; waitCycles += DEAD_CYCLES; }
   bool bCacheShapeChanged = false; // compiled code has the old shape in it: to be dropped before the next turn
   MpeCache dataCache = {}, codeCache = {};
 

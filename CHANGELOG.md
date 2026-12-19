@@ -61,6 +61,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   without an image of the folder. Save states are unchanged.
 
 ### Changed
+- A taken branch, jump, call or return in the `,nop` form costs its MPE the two
+  dead cycles that the hardware has there, in the interpreter and both JITs.
+  Doom's demo draws about 9.7 pictures a second instead of 10.1, Tempest 3000 9%
+  fewer in the same stretch; films and the other discs keep their pace.
 - External memory costs an MPE time (`src/MemoryWaits.cpp`). The instruction
   and data caches of MPE0 and MPE3 are simulated with the shape that the
   program or the firmware sets, and an access they do not hold stops the MPE

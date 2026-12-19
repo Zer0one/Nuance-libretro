@@ -117,12 +117,12 @@ git log --oneline upstream/master..jake74/macos-arm64
 
 ## Measurements and documents used
 
-No code was taken from these. They give the figures of `src/MemoryWaits.cpp`.
+No code was taken from these. They give the figures of `src/MemoryWaits.cpp` and `MPE::DEAD_CYCLES`.
 
 | Source | Used for |
 | --- | --- |
-| VM Labs, *NUON Multi-Media Architecture*, rev. 26, in [cubanismo/nuon-sdk](https://github.com/cubanismo/nuon-sdk/blob/main/vmlabs/doc/NUON-Architecture-26-OEM.pdf) | Shape, search order and tag RAM of the MPE caches (p. 14-16, 57-58) |
-| [jim-edwards/nuon-probe](https://github.com/jim-edwards/nuon-probe/tree/disc-v1.4/docs/results), run on a Samsung DVD-N501 | Cycles of a miss on the Main Bus, the way that a miss replaces, stores allocate |
+| VM Labs, *NUON Multi-Media Architecture*, rev. 26, in [cubanismo/nuon-sdk](https://github.com/cubanismo/nuon-sdk/blob/main/vmlabs/doc/NUON-Architecture-26-OEM.pdf) | Shape, search order and tag RAM of the MPE caches (p. 14-16, 57-58); dead cycles of a taken `,nop` branch (p. 24) |
+| [jim-edwards/nuon-probe](https://github.com/jim-edwards/nuon-probe/tree/disc-v1.4/docs/results), run on a Samsung DVD-N501 | Cycles of a miss on the Main Bus, the way that a miss replaces, stores allocate; cycles of a taken `,nop` branch |
 | [MoparStephen/SpeedTest](https://github.com/MoparStephen/SpeedTest), run on a Samsung DVD-N501 | Cycles of a miss on the System Bus (nuon-probe has 72 for 32 bytes where this gives about 50) |
 
 ## Merged local history

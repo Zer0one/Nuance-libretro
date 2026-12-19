@@ -773,9 +773,13 @@ for instructions and 3 KB for data; the Samsung firmware sets its own.
 The shape of the caches is documented by VM Labs; the cycles were measured on a
 Samsung DVD-N501 by others (see [UPSTREAM.md](UPSTREAM.md)). Not modelled, for
 want of a measurement or left for later: writing changed blocks back, the bus
-shared with DMA, how long a DMA takes and the two extra cycles of a taken
-branch. There is no setting: the interpreter and both JITs count alike, in the
-libretro core and in the standalone app (`src/MemoryWaits.h`).
+shared with DMA and how long a DMA takes. There is no setting: the interpreter
+and both JITs count alike, in the libretro core and in the standalone app
+(`src/MemoryWaits.h`).
+
+A branch in the `,nop` form has no delay slots. When it is taken, any of the
+four MPEs is idle for the two cycles that the slots would take, and the
+emulator counts them (`MPE::BranchWithoutDelaySlots`).
 
 ### Multi-cycle instructions
 
