@@ -77,6 +77,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   fails instead of pausing the player. Samsung DVD-N501 (Full Player
   Experience) no longer stops at the logo when a controller answers just after
   its new boot stage has emptied the buffer, as it did with MPE Clock at 200%.
+- Samsung DVD-N501 (Full Player Experience): the audio DMA accepts a new buffer
+  address while it runs, and raises the wrap interrupt for it at once, as the
+  NUON manual describes (`src/AriesAudioDma.h`). Before, the player paused if
+  the firmware's two processors wrote in that order.
 - DMA transfers take time (`src/DmaTiming.cpp`, README "DMA transfer time").
   The four MPEs share each bus, which carries one command at a time; the pending
   and active bits, the done and ready interrupts and the BIOS calls that wait

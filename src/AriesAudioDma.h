@@ -36,10 +36,13 @@ public:
             return true;
         }
         if (reg == 0x28) {
-            if (active || (data & (AriesBusConfig::AudioDmaAlignment(bus.audioDmaControl) - 1))) return false;
+            const uint32 size = AriesBusConfig::AudioDmaAlignment(bus.audioDmaControl);
+            if ((data & (size - 1)) || (active && !InMainBus(data, size))) return false;
             bus.audioDmaBase = data;
             pointer = 0;
-            baseWritten = true;
+            // The extra wrap interrupt of a new base: at once if the DMA runs, else when it starts (OEM Rev. 26, p. 228)
+            baseWritten = !active;
+            if (active && (bus.audioDmaControl & ENABLE_WRAP_INT)) env.ScheduleInterrupt(INT_AUDIO);
             return true;
         }
         if (reg == 0) {
@@ -65,8 +68,7 @@ public:
         if ((layout != ENABLE_AUDIO_DMA && layout != (ENABLE_AUDIO_DMA | STREAM_EIGHT_32_BIT)) ||
             !(data & 0xe0u) || !AriesBusConfig::N501AudioClockSupported(bus.serialAudio)) return false;
         const uint32 size = AriesBusConfig::AudioDmaAlignment(data);
-        if (bus.audioDmaBase < MAIN_BUS_BASE || bus.audioDmaBase - MAIN_BUS_BASE > MAIN_BUS_SIZE - size ||
-            (bus.audioDmaBase & (size - 1)) || !(bus.mainDma.memory & MainDmaConfig::EnableMemory)) return false;
+        if (!InMainBus(bus.audioDmaBase, size) || (bus.audioDmaBase & (size - 1)) || !(bus.mainDma.memory & MainDmaConfig::EnableMemory)) return false;
         if (active && ((data ^ bus.audioDmaControl) & ~0x300u)) return false;
         bus.audioDmaControl = data;
         if (!active) {
@@ -121,6 +123,9 @@ public:
     }
 
 private:
+    static bool InMainBus(uint32 base, uint32 size) {
+        return base >= MAIN_BUS_BASE && base - MAIN_BUS_BASE <= MAIN_BUS_SIZE - size;
+    }
     // Scheduler cycles are Aries system clocks at 54 MHz.
     uint64 FrameCycles() const { return 54000000 / sampleRate; }
     unsigned sampleFraction = 0;
