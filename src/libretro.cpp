@@ -67,6 +67,7 @@
 #include "NativeCodeCache.h"
 #include "miniz.h"
 #include "DiscSpeed.h"
+#include "MpeClock.h"
 #include "LibretroSaveFile.h"
 #include "WaitLoop.h"
 
@@ -698,9 +699,11 @@ static void CaptureConfigFrameRate()
     configMaxFps = nuonEnv.maxGameFps;
 }
 
-// Every disc reader takes them at once; nuance.cfg's [DiscDriveSpeed] and [DiscAccessMode] are the app's
-static void ApplyDiscOptions()
+// They apply at once: to every disc reader, and to the MPEs from the next field. nuance.cfg's [DiscDriveSpeed],
+// [DiscAccessMode] and [MpeClock] are the app's
+static void ApplyMachineOptions()
 {
+    mpeClock = MpeClockFromName(CoreOption("nuance_mpe_clock", "100"));
     discSpeed = DiscSpeedFromName(CoreOption("nuance_disc_drive_speed", "native"));
     discAccessEmulatedDrive = !strcmp(CoreOption("nuance_disc_access_mode", "direct"), "emulated_drive");
 }
@@ -766,7 +769,7 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
     if (optionsChanged) {
         ApplyInputOptions();
         ApplyVideoOptions();
-        ApplyDiscOptions();
+        ApplyMachineOptions();
     }
     if (PlayerFirmwareRunning())
         PollRemoteKeys();
@@ -835,6 +838,10 @@ static void RegisterCoreOptions(retro_environment_t cb)
           nullptr, "system",
           {{ "auto", "Automatic" }, { "interpreter", "Interpreter" }, { "jit", "JIT" }}, "auto" },
 #endif
+        { "nuance_mpe_clock", "MPE Clock (Overclock)", nullptr,
+          "Speed of the four NUON processors and of their waits for memory. Video, audio, timers, DMA transfers and the disc drive keep their real speed. Above 100%, games that do not wait for the display (Doom, The Next Tetris) run smoother but also play faster, some games may misbehave, and the host needs more power. Applies at once.",
+          nullptr, "system",
+          {{ "100", "100% (Native)" }, { "125", "125%" }, { "150", "150%" }, { "200", "200%" }}, "100" },
         { "nuance_disc_drive_speed", "Disc Drive Speed", nullptr,
           "How fast the disc drive reads data. Native is the medium's own speed: DVD 1x, CD data 2x; 2x, 4x and 8x multiply it. Immediate delivers data as soon as the game takes it, without seek time. CD audio always plays at 1x.",
           nullptr, "system",
@@ -917,6 +924,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
 #endif
+        { "nuance_mpe_clock", "MPE Clock (Overclock); 100|125|150|200" },
         { "nuance_disc_drive_speed", "Disc Drive Speed; native|2x|4x|8x|immediate" },
         { "nuance_disc_access_mode", DISC_ACCESS_MODE "; direct|emulated_drive" },
         { "nuance_renderer", "Renderer (Reload Content); auto|opengl|software" },
@@ -1200,7 +1208,7 @@ static void ResetGuest(bool bootMiniBios = true, bool preserveExternalRam = fals
     configScanlines = nuonEnv.bUseCRTshader;
     CaptureConfigFrameRate();
     ApplyFrameRateLimit();
-    ApplyDiscOptions();
+    ApplyMachineOptions();
 }
 
 static bool LoadMountedProgram()
@@ -1766,7 +1774,7 @@ static bool LoadContent(std::string path, bool restarting)
     configScanlines = nuonEnv.bUseCRTshader;
     CaptureConfigFrameRate();
     SetVideoFrameRateLimit(0);
-    ApplyDiscOptions(); // after Init, which reads nuance.cfg
+    ApplyMachineOptions(); // after Init, which reads nuance.cfg
     log_printf("libretro: nuonEnv.Init() done\n"); fflush(stderr);
 
 

@@ -59,6 +59,15 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   original BIOS queues them; blocks of a request without a callback arrive in
   the drive's time too. It works for disc images and for games in a folder,
   without an image of the folder. Save states are unchanged.
+- **MPE Clock (Overclock)** (System; `[MpeClock]` in the macOS app): 100%
+  (Native), the default, 125%, 150% or 200%. It scales the packets, the dead
+  cycles and the memory waits of the four MPEs; DMA transfers, the MPEG unit,
+  video, audio, the timers and the disc drive keep their real time
+  (`src/MpeClock.h`, README "MPE clock"). It applies at once. At 100% the
+  machine is the same as before, field by field. Save states hold the fraction
+  of a cycle of each MPE (slot revision 7): earlier slots are refused. Known
+  limit: Samsung DVD-N501 (Full Player Experience) can stop at the logo when it
+  starts at 200% (README).
 
 ### Changed
 - DMA transfers take time (`src/DmaTiming.cpp`, README "DMA transfer time").

@@ -1,11 +1,13 @@
 #pragma once
 
 // The machine scheduler: the four MPEs at most one packet per cycle of the
-// 54 MHz Aries clock, the communication bus, the board devices on the same
+// 54 MHz Aries clock (faster with the MPE Clock option, MpeClock.h), the communication bus, the board devices on the same
 // cycle count, the system timers, the video field and the audio periods.
 
 #include "basetypes.h"
 #include "LibretroTiming.h"
+
+class MPE;
 
 // The machine clock: scheduler cycles, 54 million a second. The board devices,
 // the PE, the disc drives, the system timers, video fields, audio periods and
@@ -14,6 +16,10 @@ constexpr uint64 MACHINE_CLOCK_HZ = 54000000;
 constexpr uint64 MACHINE_CYCLES_PER_USEC = MACHINE_CLOCK_HZ / 1000000;
 uint64 MachineCycle();
 inline uint64 MachineTimeUs() { return MachineCycle() / MACHINE_CYCLES_PER_USEC; }
+// For the turn of an MPE. The machine time of the packet that it is at, in parts of a cycle
+// (MpeClock.h), and the machine cycles that the turn has taken so far.
+uint64 MpeTime(const MPE &mpe);
+uint32 MpeTurnCycles(const MPE &mpe);
 constexpr uint64 CyclesFromUs(uint64 us) { return us * MACHINE_CYCLES_PER_USEC; }
 DmaTimingState &MachineDma(); // the transfers on the way, on the same clock
 // For a frontend with a loop of its own (nuance-cli), which does not call

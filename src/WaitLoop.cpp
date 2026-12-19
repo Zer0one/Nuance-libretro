@@ -7,6 +7,7 @@
 #include "InstructionCache.h"
 #include "LibretroTiming.h"
 #include "MachineScheduler.h"
+#include "MpeClock.h"
 #include "NuonEnvironment.h"
 #include "NuonMemoryMap.h"
 #include "media.h"
@@ -61,8 +62,8 @@ struct CacheState {
 struct Turn {
     MpeState state;             // before the turn
     uint32 written[MAX_WRITES]; // and the local memory that the loop writes
-    uint32 packets, waits;
-    uint32 cycle, packetsBefore; // from the start of the iteration
+    uint32 packets, waits, packetsBefore; // before it: in the iteration
+    uint32 time;                // from the start of the iteration, in parts of a cycle (MpeClock.h)
     CacheState data, code;      // before the turn
 };
 
@@ -92,8 +93,8 @@ struct Loop {
     uint32 *writes[MAX_WRITES];
     uint32 writeCount = 0;
 
-    uint64 start = 0;               // Parked: cycle of the first turn that is not executed
-    uint32 period = 0;              // cycles of an iteration
+    uint64 start = 0;               // Parked: machine time of the first turn that is not executed, in parts of a cycle
+    uint32 period = 0;              // of an iteration, in the same parts
     uint64 turnLimit = 0;           // this turn, from the start, must be executed
     uint64 limitCycle = UINT64_MAX; // at this cycle
     Turn turn[MAX_TURNS];
@@ -452,32 +453,33 @@ void Found(Loop &l, MPE &m)
 void SetLimit(Loop &l)
 {
     l.limitCycle = l.turnLimit == UINT64_MAX ? UINT64_MAX
-        : l.start + l.turnLimit / l.turns * l.period + l.turn[l.turnLimit % l.turns].cycle;
+        : (l.start + l.turnLimit / l.turns * l.period + l.turn[l.turnLimit % l.turns].time) / MPE_TIME_PARTS;
     waitLoopLimit = std::min(waitLoopLimit, l.limitCycle);
 }
 
 void Park(Loop &l, MPE &m)
 {
-    uint32 cycle = 0, packets = 0;
+    const auto length = [&](const Turn &t) { return (std::max(1u, t.packets) + t.waits) * mpeCycleParts; };
+    uint32 time = 0, packets = 0;
     for (uint32 i = 0; i < l.turns; ++i) {
         Turn &t = l.turn[i];
-        t.cycle = cycle;
+        t.time = time;
         t.packetsBefore = packets;
-        cycle += std::max(1u, t.packets) + t.waits;
+        time += length(t);
         packets += t.packets;
     }
     l.packets = packets;
-    l.period = cycle;
-    l.start = scheduler->nextMpeCycle[m.mpeIndex];
+    l.period = time;
+    const uint64 startCycle = scheduler->nextMpeCycle[m.mpeIndex];
+    l.start = startCycle * MPE_TIME_PARTS + scheduler->mpeFraction[m.mpeIndex];
     l.turnLimit = UINT64_MAX;
-    // MPE2's packets count the MPEG hardware's work down.
+    // MPE2's turns count the MPEG hardware's work down: the one that ends it must be executed.
     if (m.mpeIndex == 2 && mpegBduInUse && mpegHwBusy) {
-        const uint32 left = MpegHW_PacketsToEvent(), rest = left % packets;
-        l.turnLimit = uint64(left / packets) * l.turns;
-        if (rest)
-            for (uint32 i = 0; l.turn[i].packetsBefore + l.turn[i].packets < rest; ++i) ++l.turnLimit;
-        else
-            --l.turnLimit;
+        const uint64 toEvent = (startCycle + MpegHW_CyclesToEvent()) * MPE_TIME_PARTS - l.start;
+        const uint64 iterations = (toEvent - 1) / l.period, rest = toEvent - iterations * l.period;
+        uint32 i = 0;
+        while (l.turn[i].time + length(l.turn[i]) < rest) ++i;
+        l.turnLimit = iterations * l.turns + i;
         if (l.turnLimit < MIN_TURNS) {
             waitLoopActive &= ~(1u << m.mpeIndex);
             Pause(l, m);
@@ -491,22 +493,24 @@ void Park(Loop &l, MPE &m)
     waitLoopActive &= ~(LOOKED_AT << m.mpeIndex);
 }
 
-struct Position { uint64 iterations; uint32 turn; uint64 cycle; };
+struct Position { uint64 iterations; uint32 turn; uint64 time; };
 
-// The first turn of a parked MPE at or after a cycle
+// The first turn of a parked MPE at or after a cycle. All its turns that begin within a cycle
+// count as run in its place in the round of that cycle.
 Position FirstTurn(const Loop &l, uint64 cycle)
 {
-    if (cycle <= l.start) return {0, 0, l.start};
+    const uint64 from = cycle * MPE_TIME_PARTS;
+    if (from <= l.start) return {0, 0, l.start};
     Position p;
-    p.iterations = (cycle - l.start) / l.period;
-    const uint32 rest = uint32((cycle - l.start) % l.period);
+    p.iterations = (from - l.start) / l.period;
+    const uint32 rest = uint32((from - l.start) % l.period);
     p.turn = 0;
-    while (p.turn < l.turns && l.turn[p.turn].cycle < rest) ++p.turn;
+    while (p.turn < l.turns && l.turn[p.turn].time < rest) ++p.turn;
     if (p.turn == l.turns) {
         p.turn = 0;
         ++p.iterations;
     }
-    p.cycle = l.start + p.iterations * l.period + l.turn[p.turn].cycle;
+    p.time = l.start + p.iterations * l.period + l.turn[p.turn].time;
     return p;
 }
 
@@ -516,7 +520,7 @@ void Unpark(Loop &l, uint32 index)
 {
     MPE &m = nuonEnv.mpe[index];
     const Position p = FirstTurn(l, scheduler->schedulerCycle + (waitLoopRunning < index));
-    const uint64 turns = p.iterations * l.turns + p.turn;
+    const uint64 turns = p.iterations * l.turns + p.turn, cycle = p.time / MPE_TIME_PARTS;
     const Turn &t = l.turn[p.turn];
     const uint64 packets = p.iterations * l.packets + t.packetsBefore;
     waitLoopActive &= ~(1u << index);
@@ -528,12 +532,13 @@ void Unpark(Loop &l, uint32 index)
     }
     for (uint32 i = 0; i < l.writeCount; ++i) *l.writes[i] = t.written[i];
     m.cycleCounter = l.turn[(p.turn ? p.turn : l.turns) - 1].packets;
-    if (index == 2 && mpegBduInUse && mpegHwBusy) MpegHW_Tick(uint32(p.cycle - l.start));
+    if (index == 2 && mpegBduInUse && mpegHwBusy) MpegHW_Tick(uint32(cycle - l.start / MPE_TIME_PARTS));
     perf_packets[index] += packets;
     perf_skippedPackets[index] += packets;
-    scheduler->nextMpeCycle[index] = p.cycle;
+    scheduler->nextMpeCycle[index] = cycle;
+    scheduler->mpeFraction[index] = uint32(p.time % MPE_TIME_PARTS);
     if (waitLoopRunning < index) {
-        wokenNext = std::min(wokenNext, p.cycle);
+        wokenNext = std::min(wokenNext, cycle);
         waitLoopActive |= WOKEN;
     }
     if (turns >= MIN_TURNS) {
@@ -677,7 +682,7 @@ uint64 WaitLoopNextTurn(uint64 nextCycle, const uint64 dueCycle)
     for (uint32 i = 0; i < 4; ++i)
         if ((parked >> i) & 1) {
             nextCycle = std::min(nextCycle, loops[i].limitCycle);
-            if (from < nextCycle) nextCycle = std::min(nextCycle, FirstTurn(loops[i], from).cycle);
+            if (from < nextCycle) nextCycle = std::min(nextCycle, FirstTurn(loops[i], from).time / MPE_TIME_PARTS);
         }
     return nextCycle;
 }
@@ -707,9 +712,9 @@ void WaitLoopClockJumped(const uint64 from, const uint64 to)
     for (uint32 i = 0; i < 4; ++i)
         if ((parked >> i) & 1) {
             // The turn that is due then comes late, and the others after it.
-            const uint64 next = FirstTurn(loops[i], from).cycle;
+            const uint64 next = FirstTurn(loops[i], from).time / MPE_TIME_PARTS;
             if (next < to) {
-                loops[i].start += to - next;
+                loops[i].start += (to - next) * MPE_TIME_PARTS;
                 SetLimit(loops[i]);
             }
         }

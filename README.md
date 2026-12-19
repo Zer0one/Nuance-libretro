@@ -132,6 +132,8 @@ asked for.
 
 **CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. The selection also applies to the Samsung firmware in LLE. The ARM64 JIT runs its startup check: if it fails, **JIT** refuses the content with a notice, and **Automatic** uses the interpreter and says so. Outside Apple silicon, **Automatic** runs the Samsung firmware with the interpreter, the only engine validated for it there.
 
+**MPE Clock (Overclock)** is under **System** and applies at once. It sets how fast the four MPEs run: **100% (Native)**, the default and the real hardware, **125%**, **150%** or **200%**. See [MPE clock](#mpe-clock). The macOS app reads the same setting from `[MpeClock]` in `nuance.cfg`.
+
 **Disc Drive Speed** is under **System** and applies at once, to every disc reader: the disc drive, which serves the Samsung player and the programs that read their disc through the HAL without it (Doom's CD, the clips of a presentation engine), and the Nuance BIOS `MediaRead`. **Native**, the default, is each medium's own speed: DVD 1x and CD data 2x. **2x**, **4x** and **8x** multiply it. **Immediate** delivers data as soon as the program takes it, without seek time. CD audio always plays at 1x. Not every game takes data faster than its drive gave it, as with the faster CD loading of other cores: Doom (shareware) stays at "loading doom..." at every speed but Native, and Iron Soldier 3 stays black after the NUON logo with Immediate (8x plays). The speeds stay exact for every game: select Native for these. The macOS app reads the same setting from `[DiscDriveSpeed]` in `nuance.cfg`.
 
 **Nuance BIOS: Disc Access Mode** is under **System** and applies to the next read. It selects how the Nuance BIOS's `MediaRead` gets a game's files. **Direct (Nuance)**, the default, takes the blocks from the host's file or the disc image, each request on its own. **Emulated Drive** finds the file's sectors in the disc's file system and reads them as the emulated disc drive does: one request after another, with the drive's wait before the first sector (a DVD: one sector time; a CD: the seek), then at the medium's speed. **Disc Drive Speed** applies to both. A game started from a folder has no disc image: with Emulated Drive each file is then a disc of its own, read in place, and no image is written. Distances between sectors cost no time, as for the other readers of the drive. The option applies to **Nuance BIOS (Game Only)** and **Nuance BIOS + Samsung Player**. **Samsung DVD-N501 (Full Player Experience)** always reads through the drive with its own BIOS. Programs that read their disc through the HAL (Doom) always use the drive. The macOS app reads the same setting from `[DiscAccessMode]` in `nuance.cfg`: `Direct` (the default) or `EmulatedDrive`.
@@ -812,6 +814,38 @@ The figure depends on the 50 cycles of a System Bus miss (above): with 72, about
 50% would fit this game as well. Not modelled, for want of a measurement: the
 motion commands of the MPEG hardware, which still end at once, the priorities of
 the bus, and the bus shared with the caches and the video output.
+
+### MPE clock
+
+The **MPE Clock (Overclock)** option (`[MpeClock]` in `nuance.cfg`) runs the four
+MPEs at 125%, 150% or 200% of their real speed (`src/MpeClock.h`). It scales all
+that an MPE spends in its own cycles: packets, dead cycles and the waits for
+external memory. Everything else keeps its time on the 54 MHz machine clock: DMA
+transfers, the MPEG unit, video, audio, the timers and the disc drive. Films and
+music therefore play at their own speed at every setting.
+
+Programs that do not wait for the display gain the most, and they also play
+faster, not only smoother:
+
+| | 100% | 125% | 150% | 200% |
+| --- | --- | --- | --- | --- |
+| Doom's demo, pictures a second (first 4.7 s) | 8.7 | 11.0 | 12.7 | 16.1 |
+| The Next Tetris, a piece down the playfield (s) | 9.1-9.4 | 7.9-8.1 | 7.0-7.2 | 6.0-6.3 |
+| Space Invaders XL, a step of the full fleet, Classic (s) | 0.917 | 0.800 | 0.727 | 0.640 |
+
+The option does not make the machine an Aries 3: Doom's build for that chip
+looks at the chip's identifier. Some programs may misbehave above 100%. The host
+has more to run, up to about twice as much at 200%; if it cannot keep up, a game
+gains less, while with the Samsung firmware the whole player slows down. Save
+states load at any setting: the option in force applies, not the one they were
+saved with.
+
+Samsung DVD-N501 (Full Player Experience) can stop at the Samsung logo when it
+starts at 200%. The firmware polls the controllers while it starts, and an
+answer that arrives just after it has emptied the receive buffer, to move on to
+its player, blocks it. Of the 64 combinations of speed, controllers, video
+system and stored settings, one does: 200%, a controller in port 1 only, video
+system PAL and no stored settings. Start it once at 100%, then go back to 200%.
 
 ### Multi-cycle instructions
 

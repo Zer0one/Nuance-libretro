@@ -804,7 +804,7 @@ void MpegHW_Tick(const uint32 cycles)
   mpegHwBusy = (bdu.bduBusy | bdu.dctBusy) != 0;
 }
 
-uint32 MpegHW_PacketsToEvent()
+uint32 MpegHW_CyclesToEvent()
 {
   if(!bdu.bduBusy || !bdu.dctBusy)
     return bdu.bduBusy | bdu.dctBusy;

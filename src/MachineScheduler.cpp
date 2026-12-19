@@ -12,6 +12,7 @@
 #include "comm.h"
 #include "hal_n501.h"
 #include "media.h"
+#include "MpeClock.h"
 #include "pe_loader.h"
 #include "mpe.h"
 #include "player_rom.h"
@@ -42,6 +43,20 @@ void SetMachineCycle(uint64 cycle)
     if (cycle >= scheduler.dma.nextInterrupt) DmaInterrupts(scheduler.dma, cycle);
 }
 DmaTimingState &MachineDma() { return scheduler.dma; }
+
+std::atomic<unsigned> mpeClock{MpeClockNative};
+uint32 mpeCycleParts = MPE_TIME_PARTS;
+unsigned MpeClockFromName(const char *name)
+{
+    const int percent = std::atoi(name);
+    return percent == 125 || percent == 150 || percent == 200 ? unsigned(percent) : MpeClockNative;
+}
+static uint64 PartsInTurn(const MPE &mpe)
+{
+    return scheduler.mpeFraction[mpe.mpeIndex] + (mpe.cycleCounter + mpe.waitCycles) * mpeCycleParts;
+}
+uint64 MpeTime(const MPE &mpe) { return scheduler.schedulerCycle * MPE_TIME_PARTS + PartsInTurn(mpe); }
+uint32 MpeTurnCycles(const MPE &mpe) { return uint32(PartsInTurn(mpe) / MPE_TIME_PARTS); }
 
 // The pace. Timers, video fields, audio, the board's devices and the drives
 // all follow the machine clock, and the machine does not run ahead of host time
@@ -217,7 +232,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
     const uint64 guestStart = GuestTimeUs(frame_budget_start);
     EnsureSchedulerStarted(guestStart);
     auto &[last_time0, last_time1, last_time2, last_time3, mpeCredit, schedulerCycle,
-           nextMpeCycle, mpeCreditTime, cycleFraction, init_frames, dma] = scheduler;
+           nextMpeCycle, mpeFraction, mpeCreditTime, cycleFraction, init_frames, dma] = scheduler;
     // Give the BIOS more execution time during the first 100 frames.
     const uint64 frame_budget_us = (init_frames < 100) ? 50000 : (n501PalRaster ? VideoFieldPeriodUs() : 16000u);
     if (init_frames < 100)
@@ -248,6 +263,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
         pace.active = true;
     }
     machineNextEvent = NextMachineEvent(nextPoll, schedulerCycle);
+    mpeCycleParts = MpeCycleParts(mpeClock.load(std::memory_order_relaxed));
     WaitLoopEnter(scheduler);
     const auto leave = [&] {
         WaitLoopLeave();
@@ -263,11 +279,11 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
     {
         cycles++;
 
-        // No MPE runs faster than the real one: an Aries MPE executes at most one
-        // packet per cycle of its 54 MHz clock, and the clock does not run ahead
-        // of host time. Games that do not wait for the display, Tempest 3000
-        // among them, otherwise play too fast once the host can outrun the
-        // hardware. A native block can contain many packets: the MPE's next
+        // No MPE runs faster than the real one, or than the MPE Clock option asks
+        // for: an Aries MPE executes at most one packet per cycle of its 54 MHz
+        // clock, and the clock does not run ahead of host time. Games that do
+        // not wait for the display, Tempest 3000 among them, otherwise play too
+        // fast once the host can outrun the hardware. A native block can contain many packets: the MPE's next
         // turn is at the end of that block, so peers can run in the meantime.
         const bool ahead = paced && schedulerCycle >= pace.limit;
         if (!ahead) {
@@ -288,11 +304,22 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
 #endif
                             const uint32 packets = mpe.cycleCounter;
                             perf_packets[i] += packets;
-                            const uint64 next = nextMpeCycle[i] = schedulerCycle + std::max(1u, packets) + mpe.waitCycles;
+                            const uint64 parts = mpeFraction[i] + (uint64(std::max(1u, packets)) + mpe.waitCycles) * mpeCycleParts;
+                            mpeFraction[i] = uint32(parts % MPE_TIME_PARTS);
+                            const uint64 next = nextMpeCycle[i] = schedulerCycle + parts / MPE_TIME_PARTS;
 #ifdef USE_A64_JIT
                             const uint32 waitLoopsBefore = waitLoopActive;
 #endif
                             if constexpr (waitLoops) WaitLoopTurnEnded(mpe);
+                            // A faster MPE that still has time in this cycle uses it now, before the
+                            // others' turns: a parked one is taken to have done so too (WaitLoop.cpp).
+                            if (next == schedulerCycle) {
+                                if (nextMpeCycle[i] != next || !(mpe.mpectl & MPECTRL_MPEGO) || (i == 3 && nuonEnv.MPE3wait_fieldCounter) ||
+                                    (nuonEnv.debugCtrl & NuonEnvironment::SystemReset))
+                                    break;
+                                alone = 0;
+                                continue;
+                            }
 #ifdef USE_A64_JIT
                             if (turn == MPE::CompiledTurn::None) break;
                             if (!alone || turn == MPE::CompiledTurn::Effects || waitLoopActive != waitLoopsBefore) {

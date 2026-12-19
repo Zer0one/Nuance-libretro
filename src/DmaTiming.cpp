@@ -3,6 +3,7 @@
 #include "DmaTiming.h"
 #include "MachineEvent.h"
 #include "MachineScheduler.h"
+#include "MpeClock.h"
 #include "NuonEnvironment.h"
 #include "mpe.h"
 
@@ -23,7 +24,7 @@ constexpr uint32 PIXEL_PERCENT = 78; // of a linear transfer of as many longs
 constexpr uint32 DONE[2] = { INT_MDMADONE, INT_ODMADONE }, READY[2] = { INT_MDMAREADY, INT_ODMAREADY };
 
 // The cycle of the packet that the MPE is at
-uint64 Now(const MPE &mpe) { return MachineCycle() + mpe.cycleCounter + mpe.waitCycles; }
+uint64 Now(const MPE &mpe) { return MpeTime(mpe) / MPE_TIME_PARTS; }
 
 DmaTimingState::Channel &ChannelOf(const MPE &mpe, const DmaBus bus) { return MachineDma().channels[mpe.mpeIndex][(uint32)bus]; }
 }
@@ -88,9 +89,10 @@ bool DmaIdle(const MPE &mpe, const DmaBus bus) { return ChannelOf(mpe, bus).end 
 
 void DmaWait(MPE &mpe, const DmaBus bus)
 {
-  const uint64 now = Now(mpe), end = ChannelOf(mpe, bus).end;
+  // The MPE's cycles until then: fewer machine cycles each if MPE Clock is above 100%
+  const uint64 now = MpeTime(mpe), end = ChannelOf(mpe, bus).end * MPE_TIME_PARTS;
   if(end > now)
-    mpe.waitCycles += (uint32)(end - now);
+    mpe.waitCycles += (uint32)((end - now + mpeCycleParts - 1) / mpeCycleParts);
 }
 
 uint64 DmaInterrupts(DmaTimingState &dma, const uint64 cycle)

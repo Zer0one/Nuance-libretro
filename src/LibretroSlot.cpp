@@ -6,6 +6,7 @@
 #include "LibretroAudioState.h"
 #include "LibretroMediaState.h"
 #include "LibretroTiming.h"
+#include "MpeClock.h"
 #include "video.h"
 #include "miniz.h"
 #include "mpeg_hw.h"
@@ -39,9 +40,9 @@ constexpr uint8 iecStatusMagic[8] = {'N','U','O','N','S','T','1','3'};
 constexpr uint8 cdiInputMagic[8] = {'N','U','O','N','S','T','1','2'};
 constexpr uint8 cdiControlMagic[8] = {'N','U','O','N','S','T','1','1'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 6; // 2: the MPEG decoder of mpeg_hw.cpp; 3: the official CD drive model;
+constexpr uint32 slotRevision = 7; // 2: the MPEG decoder of mpeg_hw.cpp; 3: the official CD drive model;
                                    // 4: one drive record for the shared disc drive; 5: the caches of MPE0 and MPE3;
-                                   // 6: the DMA transfers on the way
+                                   // 6: the DMA transfers on the way; 7: the fraction of a cycle of each MPE
 constexpr size_t headerSize = sizeof(magic) + 4 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
@@ -82,6 +83,7 @@ void transfer(StateIO &io, Devices &d)
     io.fields(t.clock.elapsedUs,t.clock.timer2DeadlineUs,t.clock.timer2PeriodUs,
               s.lastTimer0Us,s.lastTimer1Us,s.lastVideoUs,s.lastAudioUs,s.mpeCredit,s.schedulerCycle);
     io.values(s.nextMpeCycle);
+    io.values(s.mpeFraction);
     io.fields(s.mpeCreditTime,s.cycleFraction,s.startupFrames);
     for (auto &buses:s.dma.channels)
         for (auto &c:buses)
@@ -90,6 +92,8 @@ void transfer(StateIO &io, Devices &d)
     io.scalar(s.dma.nextInterrupt);
     io.values(t.timerRates);
     if (s.mpeCreditTime > t.clock.elapsedUs || s.startupFrames > 100) io.reject();
+    for (const uint32 fraction:s.mpeFraction)
+        if (fraction >= MPE_TIME_PARTS) io.reject();
 
     auto &v=d.video;
     auto &display=v.display;

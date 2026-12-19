@@ -36,7 +36,7 @@ uint32 MpegHW_MotionCommand(const uint32 flags, const uint32 base, const uint32 
 extern bool mpegHwBusy;
 void MpegHW_Tick(const uint32 cycles);
 // While mpegHwBusy: the tick that this many cycles reach does more than count them
-uint32 MpegHW_PacketsToEvent();
+uint32 MpegHW_CyclesToEvent();
 
 // The coprocessor condition flags of MPE2 (cf0, cf1) are live BDU signals. Once the BDU
 // is in use, mpegCoprFlags holds their current value; MPE2 re-applies it to cc after it

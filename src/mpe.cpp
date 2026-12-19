@@ -19,6 +19,7 @@
 #include "ExecuteMisc.h"
 #include "InstructionCache.h"
 #include "InstructionDependencies.h"
+#include "MachineScheduler.h"
 #include "mpe_rom.h"
 #include "mpe.h"
 #include "NativeCodeCache.h"
@@ -2145,7 +2146,7 @@ MPE::CompiledTurn MPE::RunCompiledTurn()
   if(mpeIndex == 2 && mpegBduInUse)
   {
     if(mpegHwBusy)
-      MpegHW_Tick((uint32)cycleCounter + waitCycles);
+      MpegHW_Tick(MpeTurnCycles(*this));
     cc = (cc & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)) | mpegCoprFlags;
   }
   if(excephalten & excepsrc)
@@ -2731,7 +2732,7 @@ bool MPE::FetchDecodeExecute()
     if(mpeIndex == 2 && mpegBduInUse)
     {
       if(mpegHwBusy)
-        MpegHW_Tick((uint32)cycleCounter + waitCycles);
+        MpegHW_Tick(MpeTurnCycles(*this));
       cc = (cc & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)) | mpegCoprFlags;
     }
 

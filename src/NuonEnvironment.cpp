@@ -23,6 +23,7 @@
 #include "pe_loader.h"
 #include "hal_n501.h"
 #include "DiscSpeed.h"
+#include "MpeClock.h"
 #include "DiscDrive.h"
 #include "byteswap.h"
 #include <cctype>
@@ -1354,6 +1355,9 @@ bool NuonEnvironment::SaveConfigFile(const char* const fileName)
   else
     fprintf_s(configFile, "Disabled\n\n");
 
+  fprintf_s(configFile, "[MpeClock]\n");
+  fprintf_s(configFile, "%u%%\n\n", mpeClock.load());
+
   fprintf_s(configFile, "[DiscDriveSpeed]\n");
   fprintf_s(configFile, "%s\n\n", DiscSpeedName(discSpeed));
 
@@ -1597,6 +1601,11 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           tokenType = ReadConfigLine(configFile,line);
           const int fps = atoi(line); // "Disabled" reads as 0
           maxGameFps = (fps > 0 && fps < 60) ? (uint32)fps : 0;
+        }
+        else if(_strnicmp(&line[1],"MpeClock]",sizeof("MpeClock]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          mpeClock = MpeClockFromName(line);
         }
         else if(_strnicmp(&line[1],"DiscDriveSpeed]",sizeof("DiscDriveSpeed]")) == 0)
         {

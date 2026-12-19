@@ -11,6 +11,7 @@ struct MpeSchedulerState {
     int64_t mpeCredit;
     uint64 schedulerCycle;
     std::array<uint64, 4> nextMpeCycle;
+    std::array<uint32, 4> mpeFraction; // of a machine cycle, beyond the turn's own: parts of MPE_TIME_PARTS (MpeClock.h)
     uint64 mpeCreditTime, cycleFraction;
     unsigned startupFrames;
     DmaTimingState dma;
