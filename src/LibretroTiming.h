@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include "basetypes.h"
+#include "DmaTiming.h"
 #include "timer.h"
 
 struct MpeSchedulerState {
@@ -12,6 +13,7 @@ struct MpeSchedulerState {
     std::array<uint64, 4> nextMpeCycle;
     uint64 mpeCreditTime, cycleFraction;
     unsigned startupFrames;
+    DmaTimingState dma;
 };
 
 struct EmulationTimingState {

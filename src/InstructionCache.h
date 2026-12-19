@@ -137,6 +137,7 @@ struct PacketEntry
   uint32 comboMiscOutputDependencies;
   uint32 flags;
   uint32 liveCount;
+  uint32 ordinal; // how many packets of the block come before it, NOPs included
 };
 
 struct InstructionEntry

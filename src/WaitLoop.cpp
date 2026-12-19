@@ -2,6 +2,7 @@
 
 #include "WaitLoop.h"
 #include "Bios.h"
+#include "DmaTiming.h"
 #include "Handlers.h"
 #include "InstructionCache.h"
 #include "LibretroTiming.h"
@@ -218,13 +219,16 @@ bool ReadControl(Loop &l, MPE &m, uint32 offset)
         case 0x80: return NoteRead(l, &m.commxmit[(offset & 15) >> 2]);
         case 0x81: return (offset & 15) != 12 && NoteRead(l, &m.commrecv[(offset & 15) >> 2]); // commrecv3 takes the packet
         case 0xFF: return true;
+        // The end of a transfer is too near to park the MPE until then; afterwards only the MPE itself changes them
+        case 0x50: return DmaIdle(m, DmaBus::Other);
+        case 0x60: return DmaIdle(m, DmaBus::Main);
         case 0x110: return NoteRead(l, &m.vdmactla);
         case 0x111: return NoteRead(l, &m.vdmactlb);
         case 0x112: return NoteRead(l, &m.vdmaptra);
         case 0x113: return NoteRead(l, &m.vdmaptrb);
     }
     // Registers that only the MPE itself changes, or that every wait watches
-    return reg <= 0x13 || (reg >= 0x1E && reg <= 0x51) || reg == 0x60 || reg == 0x61;
+    return reg <= 0x13 || (reg >= 0x1E && reg <= 0x51) || reg == 0x61;
 }
 
 // The memory access of a packet, before the packet.

@@ -2,6 +2,7 @@
 #include "byteswap.h"
 #include "comm.h"
 #include "dma.h"
+#include "DmaTiming.h"
 #include "mpe.h"
 #include "NuonMemoryMap.h"
 #include "NuonEnvironment.h"
@@ -141,11 +142,11 @@ uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48
     case 0x4F:
       return entrypRegs[(address >> 4) - 0x30];
     case 0x50:
-      return odmactl & 0x60U;
+      return (odmactl & 0x60U) | DmaStatus(*this, DmaBus::Other);
     case 0x51:
       return odmacptr & 0x207FFFF0U;
     case 0x60:
-      return mdmactl & ~((1U << 8) | 0xFU);
+      return (mdmactl & ~((1U << 8) | 0x1FU)) | DmaStatus(*this, DmaBus::Main);
     case 0x61:
       return mdmacptr & 0x207FFFF0U;
     case 0x7E:
@@ -504,9 +505,7 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
       //odmactl: bits 0 through 4 are read only and bits
       //7 through 31 are unused
 
-      //force bits 0 through 4 to 0 since DMA transfers
-      //will execute immediately so commands are never
-      //pending nor does data transfer ever appear active
+      //ReadControlRegister adds bits 0 through 4 (DmaTiming.h)
       odmactl = data & 0x60U;
       return;
     case 0x51:
@@ -532,13 +531,13 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
         //}
 
         DMAOtherBus(*this,dmaflags,baseaddr,intaddr);
-        TriggerInterrupt(INT_ODMADONE | INT_ODMAREADY);
+        DmaStart(*this, DmaBus::Other, (dmaflags >> 16) & 0xFFU, dmaflags & (1U << 13), false, true);
       }
       return;
     case 0x60:
     {
       //mdmactl;
-      //clear pending and active bits since DMA transfers always execute immediately
+      //ReadControlRegister adds the pending and active bits (DmaTiming.h)
 
       uint32 done_cnt_wr = (mdmactl >> 24);
       uint32 done_cnt_rd = (mdmactl >> 16) & 0xFF;
@@ -628,6 +627,7 @@ do_mdmacmd: // for batch commands
           //pointer would leave its 32K byte range.
           if((dmaflags & (1U << 30)) && NextBatchDMACommand(*this, 16))
           {
+            DmaStart(*this, DmaBus::Main, (dmaflags >> 16) & 0xFFU, dmaflags & (1U << 13), false, false);
             goto do_mdmacmd;
           }
           else
@@ -662,8 +662,7 @@ do_mdmacmd: // for batch commands
 
               mdmactl |= (done_cnt_wr << 24);
             }
-            //transfers complete immediately: the command buffer is free again
-            TriggerInterrupt(INT_MDMADONE | INT_MDMAREADY);
+            DmaStart(*this, DmaBus::Main, (dmaflags >> 16) & 0xFFU, dmaflags & (1U << 13), false, true);
           }
           return;
         case 3:
@@ -678,6 +677,7 @@ do_mdmacmd: // for batch commands
           //batch? -> next command (a bilinear command takes two vectors)
           if(ok && (dmaflags & (1U << 30)) && NextBatchDMACommand(*this, 32))
           {
+            DmaStart(*this, DmaBus::Main, DmaPixelLongs(dmaflags, xptr, yptr), dmaflags & (1U << 13), true, false);
             goto do_mdmacmd;
           }
           else
@@ -712,8 +712,7 @@ do_mdmacmd: // for batch commands
 
               mdmactl |= (done_cnt_wr << 24);
             }
-            //transfers complete immediately: the command buffer is free again
-            TriggerInterrupt(INT_MDMADONE | INT_MDMAREADY);
+            DmaStart(*this, DmaBus::Main, DmaPixelLongs(dmaflags, xptr, yptr), dmaflags & (1U << 13), true, true);
           }
           return;
         }

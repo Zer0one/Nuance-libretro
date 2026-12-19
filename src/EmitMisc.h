@@ -40,6 +40,9 @@ struct EmitterVariables
   // block early: how many of the block's packets have not run by then. Emit_ExitBlock
   // takes them off the MPE's packet count, which was made for the whole block when it began.
   uint32 a64ExitNotRun = 0;
+  // Set by SuperBlock::EmitCodeBlock for each packet: how many of the block's packets come after it.
+  // The MPE's packet count has them already, so what tells the time in the block takes them off.
+  uint32 a64PacketsAfter = 0;
   // Set while it emits a delay-slot packet of a branch that may already have been taken
   // (ecuSkipCounter 1, the native convention: one step for the dispatcher to resolve it):
   // 2 for the first slot, 1 for the second. A block that leaves from inside such a packet

@@ -95,7 +95,7 @@ public:
 #ifdef ENABLE_EMULATION_MESSAGEBOXES
   void PrintBlockToFile(SuperBlockCompileType blockType, uint32 size);
 #endif
-  void AddPacketToList(const InstructionCacheEntry &packet, const uint32 index);
+  void AddPacketToList(const InstructionCacheEntry &packet, const uint32 index, const uint32 ahead = 0); // ahead: packets after the last one that packetsProcessed counts
   bool AddInstructionsToList(InstructionCacheEntry &packet, PacketEntry * const pPacketEntry, const uint32 index, const bool bExplicitNOP);
   NativeCodeCacheEntryPoint CompileBlock(const uint32 address, NativeCodeCache &codeCache, bool &bError);
 #ifdef USE_A64_JIT

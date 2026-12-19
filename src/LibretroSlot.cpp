@@ -39,8 +39,9 @@ constexpr uint8 iecStatusMagic[8] = {'N','U','O','N','S','T','1','3'};
 constexpr uint8 cdiInputMagic[8] = {'N','U','O','N','S','T','1','2'};
 constexpr uint8 cdiControlMagic[8] = {'N','U','O','N','S','T','1','1'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 5; // 2: the MPEG decoder of mpeg_hw.cpp; 3: the official CD drive model;
-                                   // 4: one drive record for the shared disc drive; 5: the caches of MPE0 and MPE3
+constexpr uint32 slotRevision = 6; // 2: the MPEG decoder of mpeg_hw.cpp; 3: the official CD drive model;
+                                   // 4: one drive record for the shared disc drive; 5: the caches of MPE0 and MPE3;
+                                   // 6: the DMA transfers on the way
 constexpr size_t headerSize = sizeof(magic) + 4 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
@@ -82,6 +83,11 @@ void transfer(StateIO &io, Devices &d)
               s.lastTimer0Us,s.lastTimer1Us,s.lastVideoUs,s.lastAudioUs,s.mpeCredit,s.schedulerCycle);
     io.values(s.nextMpeCycle);
     io.fields(s.mpeCreditTime,s.cycleFraction,s.startupFrames);
+    for (auto &buses:s.dma.channels)
+        for (auto &c:buses)
+            io.fields(c.previousEnd,c.start,c.end,c.ready,c.done[0],c.done[1]);
+    io.values(s.dma.busFree);
+    io.scalar(s.dma.nextInterrupt);
     io.values(t.timerRates);
     if (s.mpeCreditTime > t.clock.elapsedUs || s.startupFrames > 100) io.reject();
 

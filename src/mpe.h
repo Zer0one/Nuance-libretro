@@ -628,14 +628,15 @@ public:
     Syscall_InterruptTriggered(*this);
   }
 
-  // DMA transfers complete immediately, so the main bus and other bus DMA can always take
-  // a new command: keep their ready interrupts (level triggered) asserted while enabled
+  // The ready interrupts (level triggered) of the main bus and other bus DMA stay asserted while
+  // enabled and the DMA can take a new command
   inline void AssertDMAReady()
   {
-    const uint32 ready = inten1 & (INT_MDMAREADY | INT_ODMAREADY);
-    if(ready & ~intsrc)
-      TriggerInterrupt(ready & ~intsrc);
+    const uint32 ready = inten1 & (INT_MDMAREADY | INT_ODMAREADY) & ~intsrc;
+    if(ready)
+      AssertDMAReady(ready);
   }
+  void AssertDMAReady(uint32 ready);
 
   inline void *GetPointerToMemory() const
   {

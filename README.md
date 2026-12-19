@@ -772,14 +772,46 @@ for instructions and 3 KB for data; the Samsung firmware sets its own.
 
 The shape of the caches is documented by VM Labs; the cycles were measured on a
 Samsung DVD-N501 by others (see [UPSTREAM.md](UPSTREAM.md)). Not modelled, for
-want of a measurement or left for later: writing changed blocks back, the bus
-shared with DMA and how long a DMA takes. There is no setting: the interpreter
-and both JITs count alike, in the libretro core and in the standalone app
-(`src/MemoryWaits.h`).
+want of a measurement or left for later: writing changed blocks back and the
+bus shared with DMA. There is no setting: the interpreter and both JITs count
+alike, in the libretro core and in the standalone app (`src/MemoryWaits.h`).
 
 A branch in the `,nop` form has no delay slots. When it is taken, any of the
 four MPEs is idle for the two cycles that the slots would take, and the
 emulator counts them (`MPE::BranchWithoutDelaySlots`).
+
+### DMA transfer time
+
+A DMA transfer takes time too (`src/DmaTiming.h`). The four MPEs share the Main
+Bus and the Other Bus, and each bus carries one command at a time: a command is
+pending until its turn comes, then active until its data is over. Programs see
+this in `mdmactl` and `odmactl`, in the done and ready interrupts and in the
+BIOS calls that wait for a transfer. The data itself still moves at once, when
+the command is given. A linear transfer of *n* longs takes, in cycles:
+
+| | read | write | the bus is busy afterwards, read / write |
+| --- | --- | --- | --- |
+| Main Bus | 26 + 1.41*n* | 14 + 1.02*n* | 13 + 0.50*n* / 13 + 1.03*n* |
+| Other Bus | 47 + 1.73*n* | 43 + 1.71*n* | 13 + 0.32*n* / 13 + 0.48*n* |
+
+These figures were measured on a Samsung DVD-N501 by others (see
+[UPSTREAM.md](UPSTREAM.md)). **Nobody has measured pixel (bilinear) transfers.**
+They count as 78% of a linear transfer of as many longs, a figure calibrated,
+not measured: with it the invaders of Space Invaders XL march at the pace of
+[a recording of a DVD-N501](https://www.youtube.com/watch?v=yNyr4m1rtK8).
+Seconds for a step of the full fleet:
+
+| Table | DVD-N501 (±0.011) | without DMA time | with it |
+| --- | --- | --- | --- |
+| Classic | 0.928 | 0.760 | 0.917 |
+| Color | 0.933 | 0.780 | 0.937 |
+| Reflector | 1.089 | 0.920 | 1.100 |
+| Overlay | 1.15 | 0.947 | 1.160 |
+
+The figure depends on the 50 cycles of a System Bus miss (above): with 72, about
+50% would fit this game as well. Not modelled, for want of a measurement: the
+motion commands of the MPEG hardware, which still end at once, the priorities of
+the bus, and the bus shared with the caches and the video output.
 
 ### Multi-cycle instructions
 

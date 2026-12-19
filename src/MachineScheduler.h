@@ -15,6 +15,7 @@ constexpr uint64 MACHINE_CYCLES_PER_USEC = MACHINE_CLOCK_HZ / 1000000;
 uint64 MachineCycle();
 inline uint64 MachineTimeUs() { return MachineCycle() / MACHINE_CYCLES_PER_USEC; }
 constexpr uint64 CyclesFromUs(uint64 us) { return us * MACHINE_CYCLES_PER_USEC; }
+DmaTimingState &MachineDma(); // the transfers on the way, on the same clock
 // For a frontend with a loop of its own (nuance-cli), which does not call
 // RunMachineField.
 void SetMachineCycle(uint64 cycle);

@@ -61,6 +61,23 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   without an image of the folder. Save states are unchanged.
 
 ### Changed
+- DMA transfers take time (`src/DmaTiming.cpp`, README "DMA transfer time").
+  The four MPEs share each bus, which carries one command at a time; the pending
+  and active bits, the done and ready interrupts and the BIOS calls that wait
+  follow it. Linear transfers take the cycles measured on a DVD-N501; pixel
+  transfers, which nobody has measured, 78% of them, calibrated on a recording
+  of Space Invaders XL on a DVD-N501. Before, every transfer ended at once. No
+  rule is specific to a game, and the interpreter and the JITs count alike.
+  - Space Invaders XL marches at the pace of the recording, within 2% (before,
+    16 to 18% too fast). Doom's demo draws about 8.7 pictures a second instead
+    of 9.7 (6.3 in a recording of a DVD-N501); a piece in The Next Tetris
+    crosses the playfield in 9.1 to 9.4 s instead of 7.4 to 7.9 s (14 to 15 s in
+    a recording of a Toshiba player). In the same 20 s Tempest 3000 draws 12%
+    fewer pictures, Merlin Racing and Jjangguneun 8%. Films keep their 25
+    pictures a second.
+  - The Samsung logo (LLE) comes half a second later.
+  - Save states hold the transfers on the way (slot revision 6): earlier slots
+    are refused.
 - A taken branch, jump, call or return in the `,nop` form costs its MPE the two
   dead cycles that the hardware has there, in the interpreter and both JITs.
   Doom's demo draws about 9.7 pictures a second instead of 10.1, Tempest 3000 9%

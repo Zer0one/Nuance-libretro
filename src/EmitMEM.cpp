@@ -402,6 +402,26 @@ void Emit_LoadScalarAbsolute(EmitterVariables * const vars, const Nuance &nuance
   }
 }
 
+#ifdef USE_A64_JIT
+// mdmactl or odmactl (the low half of op: its offset). The pending and active bits are those of the cycle of the
+// packet, which the packets after it in the block (the high half) are taken off for.
+static uint32 __fastcall LoadDmaControl(MPE * const mpe, const size_t op)
+{
+  const uint32 after = (uint32)op >> 16;
+  mpe->cycleCounter -= after;
+  const uint32 value = mpe->ReadControlRegister((uint32)op & 0xFFFFU, mpe->reg_union);
+  mpe->cycleCounter += after;
+  return value;
+}
+
+// Once edx has the offset; the value is in eax then
+static void EmitDmaControlLoad(EmitterVariables * const vars)
+{
+  vars->mpe->nativeCodeCache.X86Emit_MOVIR_Ptr((uintptr_t)vars->mpe, x86Reg::x86Reg_ecx);
+  vars->mpe->nativeCodeCache.X86Emit_CALLI((uintptr_t)LoadDmaControl, 0);
+}
+#endif
+
 void Emit_LoadScalarControlRegisterAbsolute(EmitterVariables * const vars, const Nuance &nuance)
 {
   const uint32 destRegIndex = (uint32_t)nuance.fields[FIELD_MEM_TO];
@@ -420,6 +440,9 @@ void Emit_LoadScalarControlRegisterAbsolute(EmitterVariables * const vars, const
 void Emit_LoadScalarLinear(EmitterVariables * const vars, const Nuance &nuance)
 {
   constexpr uint32 l_not_control_reg = 0;
+#ifdef USE_A64_JIT
+  constexpr uint32 l_dma_control = 1, l_end = 2;
+#endif
 
   const uint32 destRegIndex = (uint32_t)nuance.fields[FIELD_MEM_TO];
   const uint32 srcRegIndex = (uint32_t)nuance.fields[FIELD_MEM_FROM];
@@ -435,9 +458,24 @@ void Emit_LoadScalarLinear(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_ANDIR(0xFFF00000, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_CMPIR(MPE_CTRL_BASE, x86Reg::x86Reg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_JCC_Label(X86_CC_NZ, l_not_control_reg);
+#ifdef USE_A64_JIT
+  // The loops that wait for a DMA read its status this way over and over
+  vars->mpe->nativeCodeCache.X86Emit_CMPIR(MPE_CTRL_BASE + 0x600, x86Reg::x86Reg_eax);
+  vars->mpe->nativeCodeCache.X86Emit_JCC_Label(X86_CC_Z, l_dma_control);
+  vars->mpe->nativeCodeCache.X86Emit_CMPIR(MPE_CTRL_BASE + 0x500, x86Reg::x86Reg_eax);
+  vars->mpe->nativeCodeCache.X86Emit_JCC_Label(X86_CC_Z, l_dma_control);
+#endif
   vars->mpe->nativeCodeCache.X86Emit_MOVIM(1, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->interpretNextPacket));
   vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcexec, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->pcexec));
   Emit_ExitBlock(vars);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.SetLabelPointer(l_dma_control);
+  vars->mpe->nativeCodeCache.X86Emit_MOVRR(x86Reg::x86Reg_edx, x86Reg::x86Reg_eax);
+  vars->mpe->nativeCodeCache.X86Emit_SUBIR(MPE_CTRL_BASE - (vars->a64PacketsAfter << 16), x86Reg::x86Reg_edx);
+  EmitDmaControlLoad(vars);
+  vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_eax, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
+  vars->mpe->nativeCodeCache.X86Emit_JMPI_Label(l_end);
+#endif
   vars->mpe->nativeCodeCache.SetLabelPointer(l_not_control_reg);
   vars->mpe->nativeCodeCache.X86Emit_SHRIR(x86Reg::x86Reg_ebx,26);
   vars->mpe->nativeCodeCache.X86Emit_ANDIR(0x3C,x86Reg::x86Reg_ebx);
@@ -445,6 +483,9 @@ void Emit_LoadScalarLinear(EmitterVariables * const vars, const Nuance &nuance)
   vars->mpe->nativeCodeCache.X86Emit_MOVMR(x86Reg::x86Reg_ebp, x86BaseReg::x86BaseReg_eax, x86IndexReg::x86IndexReg_ebx);
   vars->mpe->nativeCodeCache.X86Emit_BSWAP(x86Reg::x86Reg_ebp);
   vars->mpe->nativeCodeCache.X86Emit_MOVRM(x86Reg::x86Reg_ebp, destRegWriteBaseReg, x86IndexReg::x86IndexReg_none, x86ScaleVal::x86Scale_1, destRegDisp);
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.SetLabelPointer(l_end);
+#endif
 
   vars->mpe->nativeCodeCache.patchMgr.ApplyPatches();
 }
@@ -2448,18 +2489,19 @@ void EmitControlRegisterLoad(EmitterVariables * const vars, const uint32 address
       break;
     case (0x500 >> 4):
       //odmactl
-      vars->mpe->nativeCodeCache.X86Emit_MOVMR(destReg, ((uintptr_t)&(vars->mpe->odmactl)));
-      vars->mpe->nativeCodeCache.X86Emit_ANDIR(0x60, destReg);
-      break;
+    case (0x600 >> 4):
+      //mdmactl
+#ifdef USE_A64_JIT
+      vars->mpe->nativeCodeCache.X86Emit_MOVIR_Ptr((address & 0x1FFFU) | (vars->a64PacketsAfter << 16), x86Reg::x86Reg_edx);
+      EmitDmaControlLoad(vars);
+      if(destReg != x86Reg::x86Reg_eax)
+        vars->mpe->nativeCodeCache.X86Emit_MOVRR(destReg, x86Reg::x86Reg_eax);
+#endif
+      break; // x86-64 leaves these to the interpreter (DecodeMEM.cpp)
     case (0x510 >> 4):
       //odmacptr
       vars->mpe->nativeCodeCache.X86Emit_MOVMR(destReg, ((uintptr_t)&(vars->mpe->odmacptr)));
       vars->mpe->nativeCodeCache.X86Emit_ANDIR(0x207FFFF0U, destReg);
-      break;
-    case (0x600 >> 4):
-      //mdmactl
-      vars->mpe->nativeCodeCache.X86Emit_MOVMR(destReg, ((uintptr_t)&(vars->mpe->mdmactl)));
-      vars->mpe->nativeCodeCache.X86Emit_ANDIR(~((1U << 8) | 0xFU), destReg);
       break;
     case (0x610 >> 4):
       //mdmacptr
@@ -3061,7 +3103,7 @@ A64PacketPath A64PacketPathOf(const Nuance &nuance, const bool bHasEmitter, cons
     case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F: // intvec1 intvec2 intsrc intclr intctl
     case 0x10: case 0x11: case 0x12: case 0x13: // inten1 inten1set inten1clr inten2sel
     case 0x2A: case 0x2E: // linpixctl sp
-    case 0x50: case 0x51: case 0x61: // odmactl odmacptr mdmacptr
+    case 0x50: case 0x51: case 0x60: case 0x61: // odmactl odmacptr mdmactl mdmacptr
     case 0x7E: case 0x7F: case 0x80: // comminfo commctl commxmit
       // Reads are plain, writes are not
       return (bLoad && !bVector) ? A64PacketPath::Emitter : A64PacketPath::Reference;

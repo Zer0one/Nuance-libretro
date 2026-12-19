@@ -18,6 +18,7 @@
 #include "NuonMemoryMap.h"
 #include "NuonEnvironment.h"
 #include "WaitLoop.h"
+#include "DmaTiming.h"
 
 extern NuonEnvironment nuonEnv;
 void UnimplementedBilinearDMAHandler(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32 xinfo, const uint32 yinfo, const uint32 intaddr);
@@ -1073,10 +1074,13 @@ void DMALinear(MPE &mpe)
 
   //For the BIOS call, simulate the latency of the call assuming
   //40 cycles of setup time (copying to command buffer, determining
-  //which bus to write to, etc) plus one cycle per long transferred
-  nuonEnv.cycleCounter += (40 + ((flags >> 16) & 0xFF)); //Only 1-127 is valid according to docs but field is 8 bits
+  //which bus to write to, etc) plus the time of the transfer
+  const DmaBus bus = (baseaddr >> 28) >= 4 && (baseaddr >> 28) < 8 ? DmaBus::Main : DmaBus::Other;
+  mpe.waitCycles += 40;
 
   DMALinear(mpe,flags,baseaddr,intaddr);
+  DmaStart(mpe, bus, (flags >> 16) & 0xFF, flags & (1U << 13), false, false); //Only 1-127 is valid according to docs but field is 8 bits
+  DmaWait(mpe, bus);
 }
 
 //Runs a bilinear transfer through the handler table. Returns false when the table has no code for the command's
@@ -1804,10 +1808,12 @@ void DMABiLinear(MPE &mpe)
   const uint32 intaddr = mpe.regs[4];
 
   //For the BIOS call, simulate the latency of the call assuming
-  //25 cycles of setup time plus 1 cycle per pixel transferred (xlen * ylen)
-  nuonEnv.cycleCounter += (25 + (((xinfo >> 16) & 0x3FFU) * ((yinfo >> 16) & 0x3FFU)));
+  //25 cycles of setup time plus the time of the transfer
+  mpe.waitCycles += 25;
 
   DMABiLinear(mpe,flags,baseaddr,xinfo,yinfo,intaddr);
+  DmaStart(mpe, DmaBus::Main, DmaPixelLongs(flags, xinfo, yinfo), flags & (1U << 13), true, false);
+  DmaWait(mpe, DmaBus::Main);
 }
 
 bool NextBatchDMACommand(MPE &mpe, const uint32 cmdSize)
@@ -1826,7 +1832,7 @@ void DMADo(MPE &mpe)
 {
   const uint32 ctrl = mpe.regs[0];
   const uint32 cmdBlock = mpe.regs[1] & 0x3FFFFFF0U;
-  //const uint32 waitFlag = mpe.regs[2];
+  const bool bWait = mpe.regs[2] != 0;
 
   if(ctrl == 0x20500500U)
   {
@@ -1842,7 +1848,9 @@ void DMADo(MPE &mpe)
       //clear all bits except bits 13, 16 - 23, and 28
       dmaflags &= ((1U << 13) | (0xFFU << 16) | (1U << 28));
       DMALinear(mpe,dmaflags,baseaddr,intaddr);
-      mpe.TriggerInterrupt(INT_ODMADONE | INT_ODMAREADY);
+      DmaStart(mpe, DmaBus::Other, (dmaflags >> 16) & 0xFFU, dmaflags & (1U << 13), false, true);
+      if(bWait)
+        DmaWait(mpe, DmaBus::Other);
     }
   }
   else if(ctrl == 0x20500600)
@@ -1861,7 +1869,7 @@ void DMADo(MPE &mpe)
       case 0:
         //linear DMA
         DMALinear(mpe,dmaflags,baseaddr,intaddr);
-        if (!(dmaflags & (1u << 30))) mpe.TriggerInterrupt(INT_MDMADONE);
+        DmaStart(mpe, DmaBus::Main, (dmaflags >> 16) & 0xFFU, dmaflags & (1U << 13), false, !(dmaflags & (1U << 30)));
         break;
       case 2:
       {
@@ -1882,6 +1890,7 @@ void DMADo(MPE &mpe)
           mpe.mdmactl |= MDMACTL_CMD_ERROR;
           return;
         }
+        DmaStart(mpe, DmaBus::Main, DmaPixelLongs(dmaflags, xptr, yptr), dmaflags & (1U << 13), true, !(dmaflags & (1U << 30)));
         break;
       }
       default:
@@ -1894,14 +1903,18 @@ void DMADo(MPE &mpe)
 
     //batch? -> next command (a bilinear command takes two vectors)
     if(!(dmaflags & (1U << 30)) || !NextBatchDMACommand(mpe, (((dmaflags >> 14) & 0x03U) == 3) ? 32 : 16))
+    {
+      if(bWait)
+        DmaWait(mpe, DmaBus::Main);
       return;
+    }
     }
   }
   else
     MessageBox(NULL,"Unhandled DMADo", "DMADo Error", MB_OK);
 }
 
-// as none of the games seem to use waitFlag == 0 above, AND all DMA emulation code is immediate at the moment, just do nothing
 void DMAWait(MPE &mpe)
 {
+  DmaWait(mpe, (mpe.regs[0] == 0x20500500U) ? DmaBus::Other : DmaBus::Main);
 }

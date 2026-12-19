@@ -603,6 +603,7 @@ bool SuperBlock::EmitCodeBlock(NativeCodeCache &codeCache, const bool bContainsB
               codeCache.emitVars.a64ExitNotRun = slotBump; // the packet itself and what follows it do not run
               codeCache.emitVars.a64ExitSlotBump = slotBump;
             }
+            codeCache.emitVars.a64PacketsAfter = packetsProcessed - 1 - pInstruction->packet->ordinal;
           }
           {
             bool bDelayed, bAlways;
@@ -982,8 +983,9 @@ void SuperBlock::PrintBlockToFile(SuperBlockCompileType compileType, uint32 size
 }
 #endif
 
-void SuperBlock::AddPacketToList(const InstructionCacheEntry &packet, const uint32 index)
+void SuperBlock::AddPacketToList(const InstructionCacheEntry &packet, const uint32 index, const uint32 ahead)
 {
+  packets[index].ordinal = packetsProcessed - 1 + ahead;
   packets[index].pcexec = packet.pcexec;
   packets[index].pcroute = packet.pcroute;
   //packets[index].pcfetchnext = packet.pcfetchnext;
@@ -1777,7 +1779,7 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
                 if(!bChain)
                   a64SlotPc[0] = packetDelaySlot1.pcexec;
 #endif
-                AddPacketToList(packetDelaySlot1,numPackets);              
+                AddPacketToList(packetDelaySlot1,numPackets,1);              
                 const bool bPacketAllowsNativeCode = AddInstructionsToList(packetDelaySlot1,&packets[numPackets],numInstructions,bAddNOPDelaySlots);
                 bCanEmitNativeCode = bCanEmitNativeCode && bPacketAllowsNativeCode;
                 numInstructions += (packetDelaySlot1.nuanceCount + 2);
@@ -1803,7 +1805,7 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
                 if(!bChain)
                   a64SlotPc[1] = packetDelaySlot2.pcexec;
 #endif
-                AddPacketToList(packetDelaySlot2,numPackets);              
+                AddPacketToList(packetDelaySlot2,numPackets,2);              
                 const bool bPacketAllowsNativeCode = AddInstructionsToList(packetDelaySlot2,&packets[numPackets],numInstructions,bAddNOPDelaySlots);
                 bCanEmitNativeCode = bCanEmitNativeCode && bPacketAllowsNativeCode;
                 numInstructions += (packetDelaySlot2.nuanceCount + 2);
@@ -1827,7 +1829,7 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
                   InstructionCacheEntry &packetExtra = extra ? packetChain4 : packetChain3;
                   if(!(packetExtra.packetInfo & PACKETINFO_NOP) && (packetExtra.nuanceCount != 0))
                   {
-                    AddPacketToList(packetExtra,numPackets);
+                    AddPacketToList(packetExtra,numPackets,1);
                     const bool bPacketAllowsNativeCode = AddInstructionsToList(packetExtra,&packets[numPackets],numInstructions,false);
                     bCanEmitNativeCode = bCanEmitNativeCode && bPacketAllowsNativeCode;
                     numInstructions += (packetExtra.nuanceCount + 2);

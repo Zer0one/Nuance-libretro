@@ -2101,12 +2101,13 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
       return A64END_EFFECTS;
     pcexec = pcroute = entry.pcroute;
     bEffects = entry.a64PacketEffects;
+    cycleCounter++;
     if(!RunPacketCode(entry))
     {
+      cycleCounter--;
       pcexec = pc;
       return A64END_BAIL; // the interpreter begins the next turn with it, or this one if nothing has run
     }
-    cycleCounter++;
     packetsRun++;
     if(A64_COUNTING) A64_NotePcPackets(mpeIndex, pc, 1);
   }

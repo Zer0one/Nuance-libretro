@@ -36,7 +36,12 @@ static uint64 completedVideoFields = 0;
 static MpeSchedulerState scheduler;
 
 uint64 MachineCycle() { return scheduler.schedulerCycle; }
-void SetMachineCycle(uint64 cycle) { scheduler.schedulerCycle = cycle; }
+void SetMachineCycle(uint64 cycle)
+{
+    scheduler.schedulerCycle = cycle;
+    if (cycle >= scheduler.dma.nextInterrupt) DmaInterrupts(scheduler.dma, cycle);
+}
+DmaTimingState &MachineDma() { return scheduler.dma; }
 
 // The pace. Timers, video fields, audio, the board's devices and the drives
 // all follow the machine clock, and the machine does not run ahead of host time
@@ -165,7 +170,7 @@ uint64_t machineNextEvent = 0;
 static uint64 NextMachineEvent(uint64 nextPoll, uint64 cycle)
 {
     const uint64 disc = discDrive.nextPacket > cycle || DiscDriveCdiModelled() ? discDrive.nextPacket : UINT64_MAX;
-    return std::min({nextPoll, hardwareTimer0.nextInterrupt, playerRaster.next, playerControllers.next, playerAudio.next, disc});
+    return std::min({nextPoll, hardwareTimer0.nextInterrupt, playerRaster.next, playerControllers.next, playerAudio.next, scheduler.dma.nextInterrupt, disc});
 }
 
 // The first cycle at which a round has something to do besides the turns of the
@@ -212,7 +217,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
     const uint64 guestStart = GuestTimeUs(frame_budget_start);
     EnsureSchedulerStarted(guestStart);
     auto &[last_time0, last_time1, last_time2, last_time3, mpeCredit, schedulerCycle,
-           nextMpeCycle, mpeCreditTime, cycleFraction, init_frames] = scheduler;
+           nextMpeCycle, mpeCreditTime, cycleFraction, init_frames, dma] = scheduler;
     // Give the BIOS more execution time during the first 100 frames.
     const uint64 frame_budget_us = (init_frames < 100) ? 50000 : (n501PalRaster ? VideoFieldPeriodUs() : 16000u);
     if (init_frames < 100)
@@ -319,6 +324,8 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
         // One test for the board's devices and the clock check
         const bool due = schedulerCycle >= machineNextEvent;
         if (due) {
+            if (schedulerCycle >= dma.nextInterrupt)
+                DmaInterrupts(dma, schedulerCycle);
             // Only the Samsung firmware programs these devices; idle, they are never due
             if (schedulerCycle >= hardwareTimer0.nextInterrupt)
                 AdvanceAriesTimer0(schedulerCycle);
