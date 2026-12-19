@@ -750,13 +750,16 @@ static void PollRemoteKeys()
         { RETROK_i, 'I' }, { RETROK_z, 'Z' }, { RETROK_p, 'P' }, { RETROK_c, 'C' },
         { RETROK_o, 'O' },
     };
-    int held[std::size(keys) + 11];
+    int held[std::size(keys) + 12];
     unsigned count = 0;
     for (const auto &k : keys)
         if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, k.id)) held[count++] = k.vkey;
     // R3 is the player's POWER (AriesBoard.h), as the keyboard's O
     if (nuonGamepadConnected[0] && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3))
         held[count++] = 'O';
+    // L3 is its DISC MENU, as the keyboard's M
+    if (nuonGamepadConnected[0] && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3))
+        held[count++] = 'M';
     for (unsigned digit = 0; digit < 10; ++digit)
         if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
             input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_KP0 + digit))
@@ -949,6 +952,39 @@ static void RegisterCoreOptions(retro_environment_t cb)
 
 // --- Libretro API ---
 
+// The names that Quick Menu -> Controls shows: the pad's buttons and, with the Samsung player on port 1,
+// what its firmware does with them. L3 and R3 are keys of the remote (PollRemoteKeys).
+static void SetInputDescriptors(retro_environment_t cb, bool player)
+{
+    static const struct { unsigned id; const char *pad, *player; } buttons[] = {
+        { RETRO_DEVICE_ID_JOYPAD_UP, "D-Pad Up", "D-Pad Up (Up)" },
+        { RETRO_DEVICE_ID_JOYPAD_DOWN, "D-Pad Down", "D-Pad Down (Down)" },
+        { RETRO_DEVICE_ID_JOYPAD_LEFT, "D-Pad Left", "D-Pad Left (Left)" },
+        { RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right", "D-Pad Right (Right)" },
+        { RETRO_DEVICE_ID_JOYPAD_A, "A", "A (Enter)" },
+        { RETRO_DEVICE_ID_JOYPAD_B, "B", "B (Return)" },
+        { RETRO_DEVICE_ID_JOYPAD_START, "Start", "Start (Play/Pause)" },
+        { RETRO_DEVICE_ID_JOYPAD_SELECT, "NUON", "NUON (Menu, Select+L+R: Open/Close)" },
+        { RETRO_DEVICE_ID_JOYPAD_L, "L Shoulder", "L (Select+L: Display)" },
+        { RETRO_DEVICE_ID_JOYPAD_R, "R Shoulder", "R (Select+R: Setup Menu)" },
+        { RETRO_DEVICE_ID_JOYPAD_X, "C-Up", "C-Up (Next Chapter)" },
+        { RETRO_DEVICE_ID_JOYPAD_Y, "C-Left", "C-Left (Search Back)" },
+        { RETRO_DEVICE_ID_JOYPAD_L2, "C-Down", "C-Down (Prev Chapter)" },
+        { RETRO_DEVICE_ID_JOYPAD_R2, "C-Right", "C-Right (Search Fwd)" },
+    };
+    static std::array<retro_input_descriptor, NUON_GAMEPAD_PORTS * std::size(buttons) + 3> desc;
+    desc = {};
+    size_t count = 0;
+    for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port)
+        for (const auto &button : buttons)
+            desc[count++] = { port, RETRO_DEVICE_JOYPAD, 0, button.id, player && port == 0 ? button.player : button.pad };
+    if (player) {
+        desc[count++] = { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "Disc Menu" };
+        desc[count++] = { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3, "DVD Power" };
+    }
+    cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, desc.data());
+}
+
 void retro_set_environment(retro_environment_t cb)
 {
     environ_cb = cb;
@@ -963,38 +999,7 @@ void retro_set_environment(retro_environment_t cb)
     static const retro_controller_info ports[] = {{gamepad, 1}, {gamepad, 1}, {nullptr, 0}};
     cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void *)ports);
 
-    static const retro_input_descriptor padButtons[] = {
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "D-Pad Up (DVD Up)" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "D-Pad Down (DVD Down)" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "D-Pad Left (DVD Left)" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right (DVD Right)" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "A (DVD Enter)" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B, "B (DVD Return)" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Start (DVD Title Menu)" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "NUON (DVD NUON Menu)" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L, "L Shoulder" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R, "R Shoulder" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X, "C-Up" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y, "C-Left" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2, "C-Down" },
-        { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2, "C-Right" },
-    };
-    constexpr size_t padDescriptorCount = NUON_GAMEPAD_PORTS * std::size(padButtons);
-    static std::array<retro_input_descriptor, padDescriptorCount + 2> desc{};
-    desc[padDescriptorCount] = {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3, "R3 (DVD Power)"};
-    static const char *const gameLabels[] = {
-        "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "A", "B", "Start", "NUON"
-    };
-    for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port) {
-        for (unsigned i = 0; i < std::size(padButtons); ++i) {
-            auto &button = desc[port * std::size(padButtons) + i];
-            button = padButtons[i];
-            button.port = port;
-            if (port != 0 && i < std::size(gameLabels))
-                button.description = gameLabels[i];
-        }
-    }
-    cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, desc.data());
+    SetInputDescriptors(cb, true);
 }
 
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
@@ -1635,6 +1640,7 @@ static bool LoadContent(std::string path, bool restarting)
     else n501SettingsFile.clear();
     PlayerPowerOn();
     samsungSystemAtLoad = SamsungSystemSelected();
+    SetInputDescriptors(environ_cb, samsungSystemAtLoad);
     playerStateNoticeShown = false;
     CaptureSamsungOnlyOptions();
     if (restarting) UnloadContent(false);

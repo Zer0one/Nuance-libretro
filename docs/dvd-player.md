@@ -111,10 +111,21 @@ The player takes the NUON controller, so Nuance's controller mapping drives it:
 | Button | Player |
 |---|---|
 | D-pad | move in menus |
-| A | select |
-| START | pause / play |
-| NUON | the player's NUON menu (enhanced disc, applications) |
+| A | ENTER |
+| B | RETURN (the manual says EXIT) |
+| START | play / pause |
+| C-up (RetroPad X) / C-down (L2) | next / previous chapter or track |
+| C-left (Y) / C-right (R2) | search back / forward |
+| NUON (Select) | the player's NUON menu (enhanced disc, applications) |
+| NUON + L | DISPLAY |
+| NUON + R | the Setup menu |
+| NUON + L + R | OPEN/CLOSE |
+| L3 | DISC MENU, in the libretro core |
 | R3 | POWER (off and on), in the libretro core |
+
+The firmware gives the NUON controller's buttons these functions, the combinations too; L3 and R3 are
+not on that controller, and the core sends the remote's keys for them. With a BIOS value that has the
+player, Quick Menu → Controls names each button with its function.
 
 The keyboard also works the player's IR remote, while the player runs (both window frontends and
 the libretro core, where the number row gives the digits too):

@@ -75,6 +75,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   dump: without it the content does not start, with a notice, and nothing falls
   back to another value. Saved values stay as they are. Save states still need
   Nuance BIOS (Game Only). The macOS app's `[System]` defaults to `N501` too.
+- Controls: with a BIOS value that has the Samsung player, Quick Menu → Controls
+  names each button of port 1 with its function in the player, the combinations
+  with Select too, for example "C-Down (Prev Chapter)" and "L (Select+L:
+  Display)". With Nuance BIOS (Game Only) it shows the NUON pad's names only. L3
+  is the remote's DISC MENU.
 - The comm bus and the controller ports follow the NUON manual more closely
   (`src/comm.cpp`, `src/AriesControllerBus.h`). A read of a device completes for
   the sender at once, and the device holds its answer while the receive buffer

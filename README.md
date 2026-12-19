@@ -195,7 +195,7 @@ keypad for the digits (enter a title in Movie information and press A to
 confirm), Enter ENTER, Backspace RETURN, Space PLAY, Home TITLE MENU, M DISC
 MENU, End STOP, Page Up/Down previous/next chapter, [ and ] fast reverse/forward,
 U SUBTITLE, L AUDIO, G ANGLE, I DISPLAY, Z ZOOM, P SETUP, C CLEAR and O POWER (see
-[docs/dvd-player.md](docs/dvd-player.md)). R3 on the RetroPad is POWER too.
+[docs/dvd-player.md](docs/dvd-player.md)). On the RetroPad R3 is POWER and L3 is DISC MENU; Quick Menu → Controls names what each button does in the player.
 POWER works as on the player: the firmware stores its settings and the player
 goes to standby, with a black picture, no sound and the front display dark;
 pressed again it switches the player on, which starts it as at power on. A NUON
