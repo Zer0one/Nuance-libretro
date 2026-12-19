@@ -259,6 +259,7 @@ void NuonEnvironment::ResetForReload()
   for(uint32 i = 0; i < 4; i++)
     mpe[i].Reset();
   pendingCommRequests = 0;
+  std::fill(std::begin(commReplies), std::end(commReplies), CommReply{});
   MpegHW_Reset();
   romCtrl = RomCtrlReset;
   debugCtrl = DebugCtrlReset;
@@ -876,6 +877,7 @@ void NuonEnvironment::Init(bool bootMiniBios, bool preserveExternalRam)
 
   bProcessorStartStopChange = false;
   pendingCommRequests = 0;
+  std::fill(std::begin(commReplies), std::end(commReplies), CommReply{});
   romCtrl = RomCtrlReset;
   debugCtrl = DebugCtrlReset;
   busConfig = {};

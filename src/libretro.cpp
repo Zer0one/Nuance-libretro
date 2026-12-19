@@ -1445,6 +1445,15 @@ static void EnterSystemDirectory()
     }
 }
 
+// The comm bus requests that the BIOS start leaves; one that waits for an MPE stays for the first field.
+static void DrainStartupCommRequests()
+{
+    for (uint32 before = nuonEnv.pendingCommRequests + 1; nuonEnv.pendingCommRequests && nuonEnv.pendingCommRequests < before;) {
+        before = nuonEnv.pendingCommRequests;
+        DoCommBusController();
+    }
+}
+
 static void ResetSamsungPlayer(bool chipReset = false)
 {
     const uint32 debugConfig = BeginSamsungBoardReset(chipReset, frontendContentPath, n501Flash);
@@ -1502,8 +1511,7 @@ void retro_reset(void)
 
     t3kScores::Open(scoresPath);
     nuonEnv.mpe[3].Go();
-    while (nuonEnv.pendingCommRequests)
-        DoCommBusController();
+    DrainStartupCommRequests();
     log_printf("libretro: restarted mounted program %s\n", mountedBootPath.c_str());
 }
 
@@ -1804,10 +1812,7 @@ static bool LoadContent(std::string path, bool restarting)
     for(int i=0;i<4;i++) log_printf("libretro: mpe%d inten1=%08X inten2sel=%u intsrc=%08X intctl=%08X mpectl=%08X\n", i, nuonEnv.mpe[i].inten1, nuonEnv.mpe[i].inten2sel, nuonEnv.mpe[i].intsrc, nuonEnv.mpe[i].intctl, nuonEnv.mpe[i].mpectl); fflush(stderr);
     nuonEnv.mpe[3].Go();
     // Process any pending comm requests from BIOS init before starting emulation
-    while (nuonEnv.pendingCommRequests) {
-        log_printf("libretro: processing %d pending comm requests from init\n", nuonEnv.pendingCommRequests); fflush(stderr);
-        DoCommBusController();
-    }
+    DrainStartupCommRequests();
     bRun = true;
     game_loaded = true;
     reportedTargetHz = VideoTargetHz();

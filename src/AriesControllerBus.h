@@ -9,7 +9,8 @@
 // port 1 initiates the paired transfer (VM Labs OEM manual, pp. 264-267).
 struct AriesControllerBus {
     static constexpr uint64 Never = std::numeric_limits<uint64>::max();
-    uint64 next = Never;
+    uint64 next = Never; // the end of the transfer, with its answer
+    uint64 sent = 0; // the end of the command: the transmit buffer is free again
     struct Port {
         bool alive = false;
         unsigned id = 0;
@@ -154,8 +155,11 @@ struct AriesControllerBus {
             !Decode(b, nuonGamepadConnected[1], bus.controller2Tx, inputs[1])) return false;
         ports[0] = a;
         ports[1] = b;
-        // The master shifts a start, command/data flag and 32 payload bits.
-        next = cycle + 68ull * (bus.controllerClock & 0xfff);
+        // The master shifts a start, command/data flag and 32 payload bits, and then as many for the
+        // answer. preScale is half a period of the clock (OEM manual, pp. 264-266).
+        const uint64 burst = 34ull * 2 * (bus.controllerClock & 0xfff);
+        sent = cycle + burst;
+        next = sent + (ports[0].reply || ports[1].reply ? burst : 0);
         MachineEventAt(next);
         return true;
     }

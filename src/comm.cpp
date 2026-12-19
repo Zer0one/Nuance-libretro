@@ -34,19 +34,19 @@ void RestoreCommTransmitter(uint32 id) { currentTransmitID = id & 3; }
 // comminfo and commctl of the packet it took. The Samsung DVD-N501 firmware reads comminfo after
 // commrecv in MPE1's CD handler; a packet from MPE0 in between made it drop a CD packet.
 static constexpr uint64 COMM_PACKET_TRANSFER_CYCLES = 4;
-static uint64 commRecvEmptied[4];
+static CommRecvMark commRecvMarks[4];
 
 void CommRecvBufferEmptied(uint32 mpe)
 {
-  if(mpe < 4) commRecvEmptied[mpe] = MachineCycle();
+  if(mpe < 4) commRecvMarks[mpe] = {MachineCycle(), MachineCycle() + MpeTurnCycles(nuonEnv.mpe[mpe])};
 }
 
 uint64 CommRecvReadyCycle(uint32 mpe, uint64 cycle)
 {
-  // A machine cycle below the mark is a new scheduler epoch: the buffer has long been free.
-  const uint64 ready = commRecvEmptied[mpe & 3] + COMM_PACKET_TRANSFER_CYCLES;
-  return (cycle < commRecvEmptied[mpe & 3] || cycle >= ready) ? cycle : ready;
+  return std::max(cycle, commRecvMarks[mpe & 3].turn + COMM_PACKET_TRANSFER_CYCLES);
 }
+
+CommRecvMark (&CommRecvMarks())[4] { return commRecvMarks; }
 
 struct BusRegister
 {
@@ -237,7 +237,6 @@ static bool DecodeMainDmaPacket(const uint32 (&words)[4], MainDmaConfig &next, b
         if(data != 0) return false;
         break;
       case 0x60: // DREG_DMA0
-        if(data & ~MainDmaConfig::BootControlBits) return false;
         next.control = data;
         break;
       case 0xe0: // DREG_DMA0 read: one response scalar per packet.
@@ -276,8 +275,40 @@ static bool DecodeMainDmaPacket(const uint32 (&words)[4], MainDmaConfig &next, b
   return true;
 }
 
+// A packet from a device into the receive buffer of an MPE, which the caller has found free.
+static void ReceiveCommReply(MPE &receiver, uint32 source, const NuonEnvironment::CommReply &reply)
+{
+  std::copy_n(reply.data, 4, receiver.commrecv);
+  receiver.comminfo = (receiver.comminfo & 0xffu) | (reply.comminfo << 16);
+  receiver.commctl = (receiver.commctl & ~COMM_SOURCE_ID_BITS) | (source << 16) | COMM_RECV_BUFFER_FULL_BIT;
+  receiver.TriggerInterrupt(INT_COMMRECV);
+}
+
+static bool DeliverHeldCommReply()
+{
+  for(uint32 i = 0; i < 16; i++)
+  {
+    auto &reply = nuonEnv.commReplies[i];
+    if(!reply.held) continue;
+    MPE &receiver = nuonEnv.mpe[reply.receiver & 3u];
+    // The transfer begins when the receiver reads the packet before this one, after the waits of its
+    // turn. The player's new boot stage clears the receive interrupt two packets after such a read; it
+    // must not find the one of this packet already.
+    if((receiver.commctl & COMM_DISABLED_BITS) ||
+       MachineCycle() < commRecvMarks[reply.receiver & 3u].read + COMM_PACKET_TRANSFER_CYCLES) continue;
+    ReceiveCommReply(receiver, 0x40u + i, reply);
+    reply.held = 0;
+    nuonEnv.pendingCommRequests--;
+    return true;
+  }
+  return false;
+}
+
 void DoCommBusController(void)
 {
+  // The bus carries one packet at a time.
+  if(DeliverHeldCommReply())
+    return;
 
   bool bLocked = false;
   bool bPending = false;
@@ -321,8 +352,10 @@ void DoCommBusController(void)
 
   // Logical targets 00-3F are MPEs (OEM Rev. 26, pp. 161-163).
   // A packet to an unassigned ID has no receiver, for the player's firmware and for games (Ballistic
-  // sends one on its title): the same transmit failure/retry path as a disabled receive buffer.
-  if(target < 0x40)
+  // sends one on its title): the same transmit failure/retry path as a disabled receive buffer. The
+  // devices end at 4B. The receive interrupt of the player's firmware turns a target such as 45 into
+  // 65 on purpose, for the sender that it interrupted to send its packet again.
+  if(target < 0x40 || target > COMM_ID_SPB)
   {
     // The bus is still moving a packet into the target's receive buffer.
     if(target < 4 && CommRecvReadyCycle(target, MachineCycle()) != MachineCycle())
@@ -383,6 +416,20 @@ void DoCommBusController(void)
   else
   {
     MPE &sender = nuonEnv.mpe[currentTransmitID];
+    // A device that still holds the answer to a read has its own receive buffer full (OEM Rev. 26,
+    // p. 164), and so has the host port until it is drained.
+    auto &deviceReply = nuonEnv.commReplies[target & 15u];
+    if(deviceReply.held || (target == COMM_ID_EXTERNAL_HOST && nuonEnv.busConfig.hostReceive.full))
+    {
+      if(!(sender.commctl & COMM_XMIT_RETRY_BIT))
+      {
+        sender.commctl = (sender.commctl & ~COMM_XMIT_BUFFER_FULL_BIT) | COMM_XMIT_FAILED_BIT;
+        --nuonEnv.pendingCommRequests;
+      }
+      if(!bLocked)
+        currentTransmitID = (currentTransmitID + 1) & 3u;
+      return;
+    }
     // The player's firmware, LLE or HLE, drives the Aries devices: the VDG's raster, the scanout and the
     // audio DMA. PE_CommDevice keeps the official models for a PE a program loads itself ([PresentationEngine]).
     const bool playerDevices = PlayerDrivesAriesDevices();
@@ -573,20 +620,6 @@ void DoCommBusController(void)
         return;
       }
     }
-    // A read needs a free receive slot. Preserve an unread packet and use
-    // the same retry/failure convention as an MPE-to-MPE transfer.
-    if(((dmaReply || (reg.value && !write)) && (sender.commctl & COMM_DISABLED_BITS)) ||
-       (target == COMM_ID_EXTERNAL_HOST && nuonEnv.busConfig.hostReceive.full))
-    {
-      if(!(sender.commctl & COMM_XMIT_RETRY_BIT))
-      {
-        sender.commctl = (sender.commctl & ~COMM_XMIT_BUFFER_FULL_BIT) | COMM_XMIT_FAILED_BIT;
-        --nuonEnv.pendingCommRequests;
-      }
-      if(!bLocked)
-        currentTransmitID = (currentTransmitID + 1) & 3u;
-      return;
-    }
     // Complete the outgoing packet before delivering any read response.
     nuonEnv.mpe[currentTransmitID].commctl &= (~COMM_XMIT_BUFFER_FULL_BIT);
     nuonEnv.mpe[currentTransmitID].TriggerInterrupt(INT_COMMXMIT);
@@ -595,40 +628,46 @@ void DoCommBusController(void)
       nuonEnv.busConfig.mainDma = nextDma;
     if(dmaReply || (reg.value && !write))
     {
+      NuonEnvironment::CommReply reply{};
+      reply.receiver = currentTransmitID;
       if(dmaReply)
       {
         // NIC11 reads the response vector and saves its first scalar.
-        sender.commrecv[0] = dmaControlReply;
-        sender.commrecv[1] = sender.commrecv[2] = sender.commrecv[3] = 0;
+        reply.data[0] = dmaControlReply;
       }
       else if(spbCommand)
       {
-        std::copy_n(samsungSpb.command.begin(), 4, sender.commrecv);
+        std::copy_n(samsungSpb.command.begin(), 4, reply.data);
         static const bool traceSpb = getenv("NUANCE_PERF_EVENTS") != nullptr;
         if(traceSpb)
         {
           char line[128];
           snprintf(line, sizeof(line), "N501 SPB readback MPE%u: %08x %08x %08x %08x",
-                   currentTransmitID, sender.commrecv[0], sender.commrecv[1], sender.commrecv[2], sender.commrecv[3]);
+                   currentTransmitID, reply.data[0], reply.data[1], reply.data[2], reply.data[3]);
           EngineLog(line);
         }
       }
       else if(cdiIo || cdiConfig)
       {
-        sender.commrecv[0] = *reg.value;
-        sender.commrecv[1] = sender.commrecv[2] = sender.commrecv[3] = 0;
+        reply.data[0] = *reg.value;
       }
       else
       {
-        sender.commrecv[0] = (spb || target == COMM_ID_DEBUG) ? 0 : address << 16;
-        sender.commrecv[1] = spb ? 0 : *reg.value;
-        sender.commrecv[2] = 0;
-        sender.commrecv[3] = spb ? *reg.value : 0;
+        reply.data[0] = (spb || target == COMM_ID_DEBUG) ? 0 : address << 16;
+        reply.data[1] = spb ? 0 : *reg.value;
+        reply.data[3] = spb ? *reg.value : 0;
       }
-      sender.comminfo = (sender.comminfo & 0xffu) | ((cdiIo || cdiConfig) ? 0x80u << 16 : 0);
-      sender.commctl = (sender.commctl & ~COMM_SOURCE_ID_BITS) |
-                       (target << 16) | COMM_RECV_BUFFER_FULL_BIT;
-      sender.TriggerInterrupt(INT_COMMRECV);
+      reply.comminfo = (cdiIo || cdiConfig) ? 0x80u : 0;
+      // The read is complete for the sender. Its answer waits in the device while an unread packet is
+      // in the receive buffer.
+      if(sender.commctl & COMM_DISABLED_BITS)
+      {
+        reply.held = 1;
+        deviceReply = reply;
+        nuonEnv.pendingCommRequests++;
+      }
+      else
+        ReceiveCommReply(sender, target, reply);
     }
     else if(reg.value)
     {

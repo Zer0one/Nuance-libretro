@@ -39,5 +39,9 @@ void DoCommBusController(void);
 // crossed the comm bus. These give the first cycle at which MPE mpe can receive again.
 void CommRecvBufferEmptied(uint32 mpe);
 uint64 CommRecvReadyCycle(uint32 mpe, uint64 cycle);
+// When an MPE last emptied its buffer, in machine cycles: the start of that turn, and the read itself.
+// Part of the state; zero in a new scheduler epoch.
+struct CommRecvMark { uint64 turn, read; };
+CommRecvMark (&CommRecvMarks())[4];
 
 #endif

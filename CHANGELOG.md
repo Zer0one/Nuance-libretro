@@ -65,11 +65,18 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   video, audio, the timers and the disc drive keep their real time
   (`src/MpeClock.h`, README "MPE clock"). It applies at once. At 100% the
   machine is the same as before, field by field. Save states hold the fraction
-  of a cycle of each MPE (slot revision 7): earlier slots are refused. Known
-  limit: Samsung DVD-N501 (Full Player Experience) can stop at the logo when it
-  starts at 200% (README).
+  of a cycle of each MPE and the answers that comm bus devices hold (slot
+  revision 8): earlier slots are refused.
 
 ### Changed
+- The comm bus and the controller ports follow the NUON manual more closely
+  (`src/comm.cpp`, `src/AriesControllerBus.h`). A read of a device completes for
+  the sender at once, and the device holds its answer while the receive buffer
+  is full; before, the read itself waited. A controller's answer takes its own
+  34 bits after the command. A packet to an ID above `$4B`, where no device is,
+  fails instead of pausing the player. Samsung DVD-N501 (Full Player
+  Experience) no longer stops at the logo when a controller answers just after
+  its new boot stage has emptied the buffer, as it did with MPE Clock at 200%.
 - DMA transfers take time (`src/DmaTiming.cpp`, README "DMA transfer time").
   The four MPEs share each bus, which carries one command at a time; the pending
   and active bits, the done and ready interrupts and the BIOS calls that wait

@@ -654,7 +654,7 @@ bool StartAriesControllers(uint32 word)
 
 uint32 AriesControllerStatus()
 {
-    return MachineCycle() < playerControllers.next && playerControllers.next != AriesControllerBus::Never ? 1u << 31 : 0;
+    return MachineCycle() < playerControllers.sent && playerControllers.next != AriesControllerBus::Never ? 1u << 31 : 0;
 }
 
 uint32 ReadAriesAudioPointer() { return playerAudio.pointer; }

@@ -40,9 +40,10 @@ constexpr uint8 iecStatusMagic[8] = {'N','U','O','N','S','T','1','3'};
 constexpr uint8 cdiInputMagic[8] = {'N','U','O','N','S','T','1','2'};
 constexpr uint8 cdiControlMagic[8] = {'N','U','O','N','S','T','1','1'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 7; // 2: the MPEG decoder of mpeg_hw.cpp; 3: the official CD drive model;
+constexpr uint32 slotRevision = 8; // 2: the MPEG decoder of mpeg_hw.cpp; 3: the official CD drive model;
                                    // 4: one drive record for the shared disc drive; 5: the caches of MPE0 and MPE3;
-                                   // 6: the DMA transfers on the way; 7: the fraction of a cycle of each MPE
+                                   // 6: the DMA transfers on the way; 7: the fraction of a cycle of each MPE;
+                                   // 8: the answers held by the comm bus devices
 constexpr size_t headerSize = sizeof(magic) + 4 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
@@ -280,7 +281,7 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     if (hasBoardOutput) {
         fields.fields(bus.mainDma.control, bus.audioDmaControl, bus.audioDmaBase);
         fields.values(bus.gpioOutputs);
-        if (!fields.good() || (bus.mainDma.control & ~MainDmaConfig::BootControlBits) ||
+        if (!fields.good() || (bus.mainDma.control & ~MainDmaConfig::ControlBits) ||
             !AriesBusConfig::PassiveAudioDma(bus.audioDmaControl) || (bus.audioDmaBase & 1023u) ||
             ((bus.gpioOutputs[0] | bus.gpioOutputs[1]) & ~0x33333333u)) return false;
     }

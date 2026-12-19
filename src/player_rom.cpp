@@ -171,6 +171,7 @@ void PlayerROM_LoadGame(MPE& mpe)
   for(uint32 i = 0; i < 4; i++)
     nuonEnv.mpe[i].Reset();
   nuonEnv.pendingCommRequests = 0;
+  std::fill(std::begin(nuonEnv.commReplies), std::end(nuonEnv.commReplies), NuonEnvironment::CommReply{});
   MPE& mpe3 = nuonEnv.mpe[3];
   InitBios(mpe3);
   const uint32 entryPoint = mpe3.LoadCoffBuffer(file.data() + offset, (uint32)(file.size() - offset));

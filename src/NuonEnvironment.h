@@ -58,9 +58,9 @@ public:
 // after memory setup; a player reset starts with the SDRAM disabled.
 struct MainDmaConfig
 {
-  // NIC11 reads the control word, sets these bits in its saved copy and
-  // writes it back. Bus arbitration timing is not modeled.
-  static constexpr uint32 BootControlBits = 0x7f0080u;
+  // NIC11 reads the control word, sets 0x7f0080 in its saved copy and writes it back. The bits are
+  // kept for the next read: bus arbitration timing is not modeled.
+  static constexpr uint32 ControlBits = 0xffffffu;
   uint32 control = 0;
   static constexpr uint32 EnableMemory = 1u << 18;
   uint32 memory = EnableMemory;
@@ -423,6 +423,15 @@ public:
   uint32 cycleCounter;
   uint64 loopCycles; // ExecuteCycle() calls since Init(), the clock of deterministic timing (see timer.h)
   uint32 pendingCommRequests;
+  // The answer of a comm bus device to a read, held by the device until the reader's receive buffer
+  // is free (comm.cpp). Indexed by the device's ID - 0x40; each one held counts in pendingCommRequests.
+  struct CommReply
+  {
+    uint32 data[4];
+    uint32 comminfo;
+    uint32 receiver;
+    uint32 held;
+  } commReplies[16] = {};
   uint32 mainChannelUpperLimit, mainChannelLowerLimit;
   uint32 overlayChannelUpperLimit, overlayChannelLowerLimit;
 

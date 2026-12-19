@@ -840,13 +840,6 @@ gains less, while with the Samsung firmware the whole player slows down. Save
 states load at any setting: the option in force applies, not the one they were
 saved with.
 
-Samsung DVD-N501 (Full Player Experience) can stop at the Samsung logo when it
-starts at 200%. The firmware polls the controllers while it starts, and an
-answer that arrives just after it has emptied the receive buffer, to move on to
-its player, blocks it. Of the 64 combinations of speed, controllers, video
-system and stored settings, one does: 200%, a controller in port 1 only, video
-system PAL and no stored settings. Start it once at 100%, then go back to 200%.
-
 ### Multi-cycle instructions
 
 The dot product, multiplication and load instructions take two cycles to
@@ -938,6 +931,10 @@ reading `commrecv3` accepts the next packet only 4 cycles later
 (`COMM_PACKET_TRANSFER_CYCLES`, an estimate). Without it, a packet waiting for
 that buffer arrived before the receiver read the `comminfo` of the packet it
 had taken. The Samsung DVD-N501 firmware reads `comminfo` after `commrecv`.
+
+A read of a device completes for the sender at once; the device holds its answer,
+and takes no other packet, until the receive buffer is free. Packets to an ID
+without a device or an MPE fail as they do for a full receive buffer.
 
 On MPE3 the BIOS's level 2 comm interrupt handler only queues each received packet
 (up to 63) and raises level 1 interrupt 3. The level 1 handler for interrupt 3 then
