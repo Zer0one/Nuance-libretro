@@ -435,6 +435,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- An interrupt that a program unmasks is taken after the packet that follows the
+  write to `intctl`, as the pipeline does (OEM Rev. 26, p. 27), in the
+  interpreter and both JITs. Doom's return from a routine on its stack was lost.
 - Samsung DVD-N501 (Full Player Experience): a program may load the audio output
   words over the comm bus with the audio DMA off and the digital output on.
   Iron Soldier 3 paused the player there; its picture still stays black.

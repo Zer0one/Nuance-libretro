@@ -354,6 +354,8 @@ void MPE::WriteControlRegister(const uint32 address, const uint32 data)
     case 0xF:
       //intctl
       intctl |= (data & 0xAAU);
+      if(intctl & (data << 1) & 0xAAU)
+        intctl |= INTCTL_HOLD;
       intctl &= ~((data << 1) & 0xAAU);
       return;
     case 0x10:

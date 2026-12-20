@@ -333,6 +333,10 @@ public:
   uint32 intvec2;
   uint32 intsrc;
   uint32 intclr; // unused, always reads as zero
+  // Set in intctl, where no program sees it, from a write that clears a mask to the end of the next
+  // packet: that one is in the execute stage when the interrupt is recognized, which kills only the
+  // packets behind it (OEM Rev. 26, p. 27)
+  static constexpr uint32 INTCTL_HOLD = 1U << 8;
   uint32 intctl;
   uint32 inten1;
   uint32 inten1set;

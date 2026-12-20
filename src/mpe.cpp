@@ -2039,7 +2039,8 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
       if(bCacheShapeChanged)
         return A64END_ICACHE_INVALIDATE;
     }
-    if(!ecuSkipCounter && InterruptDue())
+    // A mask cleared a packet ago: the top of FetchDecodeExecute lets one more run before it looks
+    if((intctl & INTCTL_HOLD) || (!ecuSkipCounter && InterruptDue()))
       return A64END_INTERRUPT;
 
     // (pcexec itself is only touched once the code there is known to run, so that
@@ -2131,7 +2132,7 @@ inline void MPE::RunBlock(const NativeCodeCacheEntry &block)
 // then that is to be called. Plain: the turn has changed nothing but this MPE and memory.
 MPE::CompiledTurn MPE::RunCompiledTurn()
 {
-  if(A64_COUNTING || !(mpectl & MPECTRL_MPEGO) || interpretNextPacket || bCacheShapeChanged || breakpointAddress || (excephalten & excepsrc) || pcexec >= ROM_BIOS_BASE)
+  if(A64_COUNTING || !(mpectl & MPECTRL_MPEGO) || interpretNextPacket || (intctl & INTCTL_HOLD) || bCacheShapeChanged || breakpointAddress || (excephalten & excepsrc) || pcexec >= ROM_BIOS_BASE)
     return CompiledTurn::None;
 
   uint32 packetsRun = 0, noBlockLookup;
@@ -2205,7 +2206,9 @@ bool MPE::FetchDecodeExecute()
     // SPEC NOTE: "Both level-1 and level-2 interrupts are temporarily blocked
     // during the execution of any 'taken-jump' instruction and its first delay slot."
     // Only ecuSkipCounter is gated here, so interrupts can fire one packet earlier than on real hardware after a taken bra/jmp/jsr/rts/rti
-    if(intsrc && (ecuSkipCounter == 0))
+    if(intctl & INTCTL_HOLD)
+      intctl &= ~INTCTL_HOLD;
+    else if(intsrc && (ecuSkipCounter == 0))
     {
       //Test imaskHw2 bit
       if((intctl & (1U << 5)) == 0)
