@@ -181,15 +181,10 @@ static void ResetPlayerBoard(const bool chipReset)
 // The NIC11 image of [PlayerROM], with the core's checks and messages (in the log)
 static bool ReadPlayerFlash(std::vector<uint8> &flash)
 {
-  switch (ReadSamsungFlash(nuonEnv.playerROMFile, flash)) {
-    case SamsungFlashRead::Ok: return true;
-    case SamsungFlashRead::Missing:
-      fprintf(stderr, "Samsung DVD-N501 requires the NIC11 image named by [PlayerROM]: %s\n", nuonEnv.playerROMFile.c_str());
-      return false;
-    default:
-      fprintf(stderr, "Samsung DVD-N501: incorrect NIC11 flash image (expected XAA v1.2): %s\n", nuonEnv.playerROMFile.c_str());
-      return false;
-  }
+  if (ReadSamsungFlash(nuonEnv.playerROMFile, flash) == SamsungFlashRead::Ok)
+    return true;
+  fprintf(stderr, "Samsung DVD-N501: incorrect NIC11 flash image (expected XAA v1.2): %s\n", nuonEnv.playerROMFile.c_str());
+  return false;
 }
 
 // As in the core: the player's settings file, in the data directory with the firmware's name and .nv,
@@ -268,7 +263,14 @@ bool Load(const char* file)
   static bool s_loadedOnce = false;
   const std::string& playerROM = nuonEnv.playerROMFile;
   std::string actualFile;
-  if (nuonEnv.samsungSystem) {
+  // Without the firmware's dump Nuance BIOS (Game Only) runs, as in the core
+  FILE* const dump = nuonEnv.samsungSystem ? fopen(playerROM.c_str(), "rb") : nullptr;
+  if (dump)
+    fclose(dump);
+  else if (nuonEnv.samsungSystem)
+    fprintf(stderr, "%s requires a BIOS dump. Using BIOS: Nuance BIOS (Game Only)\nNo dump at [PlayerROM]: %s\n",
+            nuonEnv.samsungHle ? "Nuance BIOS + Samsung Player" : "Samsung DVD-N501", playerROM.c_str());
+  if (dump) {
     // [System] NUON_PLAYER or N501: every disc goes to the player, games too, as in the core
     std::vector<uint8> flash;
     if (!ReadPlayerFlash(flash))
@@ -299,7 +301,9 @@ bool Load(const char* file)
     }
   } else {
     // [System] NUON, Nuance BIOS (Game Only), plays NUON games only: the official [PlayerROM] routing is off
-    nuonEnv.playerROMFile.clear();
+    // (a path without a file plays nothing; it stays for the next content)
+    if (!nuonEnv.samsungSystem)
+      nuonEnv.playerROMFile.clear();
     actualFile = ResolveGameFile(file);
     const char *kind = actualFile.empty() ? PlayerOnlyDiscKind(file)
                      : IsEnhancedMovieProgram(actualFile) ? "NUON Enhanced DVD" : nullptr;

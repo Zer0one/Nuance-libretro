@@ -10,7 +10,9 @@ player runs. **Samsung DVD-N501 (Full Player Experience)** (`N501`), the default
 document (earlier Full), boots the whole firmware from reset on the board model. **Nuance BIOS (Game
 Only)** (`NUON`) plays NUON games only, without a dump. **Nuance BIOS + Samsung Player**
 (`NUON_PLAYER`), called **HLE** (earlier Fast), runs the player's presentation engine and application on
-the emulator's BIOS and HAL. None falls back to another: what the selected one lacks is refused with a notice.
+the emulator's BIOS and HAL. None falls back to another: what the selected one
+lacks is refused with a notice. Only without the firmware's dump does `NUON` run in place of the other two, with a
+notice.
 
 ## Using it
 

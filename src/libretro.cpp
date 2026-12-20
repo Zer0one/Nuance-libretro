@@ -823,7 +823,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
     };
     static retro_core_option_v2_definition options[] = {
         { "nuance_system", "BIOS (Restart)", nullptr,
-          "Samsung DVD-N501 runs the original firmware from reset and plays every disc. Nuance BIOS (Game Only) runs NUON games without a dump and has save states. Nuance BIOS + Samsung Player runs the player's software on the emulator's BIOS and HAL. The two with the player need nuance/dvd-n501_xaa_ver1.2.nic11 in the system directory. Restart to apply.",
+          "Samsung DVD-N501 runs the original firmware from reset and plays every disc. Nuance BIOS (Game Only) runs NUON games without a dump and has save states. Nuance BIOS + Samsung Player runs the player's software on the emulator's BIOS and HAL. The two with the player need nuance/dvd-n501_xaa_ver1.2.nic11 in the system directory; without it Nuance BIOS (Game Only) runs. Restart to apply.",
           nullptr, "system",
           {{ "n501", BIOS_SAMSUNG_N501 }, { "nuon", BIOS_GAME_ONLY }, { "nuon_player", BIOS_SAMSUNG_PLAYER }}, BIOS_DEFAULT },
         // Not shown: the former Firmware Emulation, read once from saved options (ConvertSavedBiosOption)
@@ -1232,16 +1232,20 @@ static bool LoadContent(std::string path, bool restarting);
 static void UnloadContent(bool releaseRenderer);
 static void SwitchSamsungPlayerOff(const char *before);
 
+// Set while content loads: the selected BIOS needs the Samsung firmware's dump and there is none, so
+// Nuance BIOS (Game Only) runs, with a notice. The only fallback; the saved option stays.
+static bool samsungFlashMissing = false;
+
 // Nuance BIOS + Samsung Player (HLE): the emulator's BIOS and HAL under the firmware's PE and player
 static bool HleSelected()
 {
-    return !strcmp(CoreOption("nuance_system", BIOS_DEFAULT), "nuon_player");
+    return !samsungFlashMissing && !strcmp(CoreOption("nuance_system", BIOS_DEFAULT), "nuon_player");
 }
 
 // The player runs: Nuance BIOS + Samsung Player (HLE) or Samsung DVD-N501 (LLE, from reset)
 static bool SamsungSystemSelected()
 {
-    return HleSelected() || !strcmp(CoreOption("nuance_system", BIOS_DEFAULT), "n501");
+    return HleSelected() || (!samsungFlashMissing && !strcmp(CoreOption("nuance_system", BIOS_DEFAULT), "n501"));
 }
 
 // Options saved before the single BIOS option: System Samsung DVD-N501 with Firmware Emulation HLE
@@ -1289,6 +1293,15 @@ static std::string SamsungFlashPath()
     const char* system = nullptr;
     environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system);
     return system && *system ? std::string(system) + "/nuance/dvd-n501_xaa_ver1.2.nic11" : std::string();
+}
+
+static void CheckSamsungFlash()
+{
+    samsungFlashMissing = false;
+    if (!SamsungSystemSelected()) return;
+    FILE *file = fopen(SamsungFlashPath().c_str(), "rb");
+    samsungFlashMissing = !file;
+    if (file) fclose(file);
 }
 
 static std::string SamsungEepromPath()
@@ -1375,18 +1388,9 @@ static void FirmwareNotice(const char *text)
 
 static bool ReadSamsungFlash(std::vector<uint8> &image)
 {
-    switch (ReadSamsungFlash(SamsungFlashPath(), image)) {
-    case SamsungFlashRead::Ok:
-        return true;
-    case SamsungFlashRead::Missing:
-        FirmwareNotice(HleSelected()
-            ? BIOS_SAMSUNG_PLAYER " requires nuance/dvd-n501_xaa_ver1.2.nic11 in the system directory."
-            : BIOS_SAMSUNG_N501 " requires nuance/dvd-n501_xaa_ver1.2.nic11 in the system directory.");
-        return false;
-    default:
-        FirmwareNotice("Samsung DVD-N501: incorrect NIC11 flash image (expected XAA v1.2).");
-        return false;
-    }
+    if (ReadSamsungFlash(SamsungFlashPath(), image) == SamsungFlashRead::Ok) return true;
+    FirmwareNotice("Samsung DVD-N501: incorrect NIC11 flash image (expected XAA v1.2).");
+    return false;
 }
 
 static retro_disk_control_callback playerDiskControl = {
@@ -1484,6 +1488,7 @@ void retro_reset(void)
     // Restart is the player's POWER off and on: the firmware stores its settings first
     SwitchSamsungPlayerOff("restart");
 
+    CheckSamsungFlash();
     const bool runningSamsung = !n501Flash.empty();
     if (samsungHleSelectedAtLoad || HleSelected() || SamsungSystemSelected() != runningSamsung || n501Settings != SelectedPlayerSettings()) {
         if (LoadContent(frontendContentPath, true)) {
@@ -1621,6 +1626,13 @@ static bool LoadContent(std::string path, bool restarting)
     }
 #endif
     std::vector<uint8> flash;
+    CheckSamsungFlash();
+    if (samsungFlashMissing) {
+        const bool player = !strcmp(CoreOption("nuance_system", BIOS_DEFAULT), "nuon_player");
+        log_printf("libretro: no Samsung firmware dump: %s\n", SamsungFlashPath().c_str());
+        Notice(RETRO_LOG_WARN, player ? BIOS_SAMSUNG_PLAYER " requires a BIOS dump. Using BIOS: " BIOS_GAME_ONLY
+                                      : "Samsung DVD-N501 requires a BIOS dump. Using BIOS: " BIOS_GAME_ONLY, 5000);
+    }
     const bool hle = HleSelected();
     if (SamsungSystemSelected()) {
         // The same image and the same check in LLE and HLE; HLE boots the player from the file

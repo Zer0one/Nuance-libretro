@@ -56,7 +56,9 @@ git for-each-ref --no-merged=upstream/master --format='%(refname:short)' refs/re
 - The BIOS option has three values, in this order: Samsung DVD-N501 (Full
   Player Experience) (LLE, the original firmware from reset), the default;
   Nuance BIOS (Game Only); Nuance BIOS + Samsung Player (HLE). None falls
-  back to another: what a value lacks is refused with a notice. Retiring Nuance
+  back to another: what a value lacks is refused with a notice. One exception:
+  when the two Samsung values miss the firmware dump, Nuance BIOS (Game Only)
+  runs, with a notice; the saved value stays. Retiring Nuance
   BIOS + Samsung Player requires evidence that Samsung DVD-N501 (Full
   Player Experience) covers its use cases.
 - Prefer shared machine behavior and one save-state contract. The interpreter is

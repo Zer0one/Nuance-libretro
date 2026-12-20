@@ -72,8 +72,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - BIOS option: **Samsung DVD-N501 (Full Player Experience)**, the original
   firmware from reset, is now the first value and the default, before **Nuance
   BIOS (Game Only)** and **Nuance BIOS + Samsung Player**. It needs the NIC11
-  dump: without it the content does not start, with a notice, and nothing falls
-  back to another value. Saved values stay as they are. Save states still need
+  dump. Without it, this value and Nuance BIOS + Samsung Player give way to
+  Nuance BIOS (Game Only), with the notice "Samsung DVD-N501 requires a BIOS
+  dump. Using BIOS: Nuance BIOS (Game Only)"; nothing else falls back. Saved
+  values stay as they are. Save states still need
   Nuance BIOS (Game Only). The macOS app's `[System]` defaults to `N501` too.
 - Controls: with a BIOS value that has the Samsung player, Quick Menu → Controls
   names each button of port 1 with its function in the player, the combinations
