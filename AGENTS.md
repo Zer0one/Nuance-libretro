@@ -26,6 +26,8 @@ project working.
 - From `upstream`: full merges only. From comparison remotes: port single
   changes and credit the source commit. Record each integration in UPSTREAM.md
   in the same commit.
+- Before starting each ROADMAP item, fetch `upstream` and report any new
+  official commits.
 - Contributions to the official project go as pull requests from this fork,
   only with Andrea's explicit ok.
 - Never force-push, rebase or amend published commits.
