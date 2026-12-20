@@ -13,6 +13,7 @@
 #include "hal_n501.h"
 #include "mpe.h"
 #include "pe_loader.h"
+#include "PlayerDisc.h"
 #include "player_rom.h"
 #include "timer.h"
 #include "FlashEEPROM.h"
@@ -518,9 +519,9 @@ uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContent
         samsungFrontPanel = {};
         discDrive = {};
         playerDisk = {};
-        discDrive.disc = DiscSource::openDvd(frontendContentPath.c_str());
-        if (!discDrive.disc && !frontendContentPath.empty())
-            discDrive.cd = CdMedium::Open(frontendContentPath.c_str());
+        PlayerDisc disc = OpenPlayerDisc(frontendContentPath);
+        discDrive.disc = std::move(disc.dvd);
+        discDrive.cd = std::move(disc.cd);
         playerDisk.image = discDrive.disc;
         playerDisk.cd = discDrive.cd;
     }

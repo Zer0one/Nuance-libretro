@@ -1103,6 +1103,26 @@ void Reply(const uint32 target, const uint32 source, const uint32 w0, const uint
 
 } // namespace
 
+namespace
+{
+// The main and OSD channels' windows
+constexpr uint32 WINDOW_REGISTERS[] = { VDG2_MAIN_HSTEP, VDG2_MAIN_HSTART, VDG2_MAIN_HEND, VDG2_OSD_HSTART, VDG2_OSD_HEND,
+  VDG2_PIX_VSTART, VDG2_PIX_VEND, VDG2_OSD_VSTART, VDG2_OSD_VEND, VDG2_PIX_PLEN };
+uint32 keptWindows[std::size(WINDOW_REGISTERS)];
+bool bWindowsKept = false;
+uint64 windowsSet = 0; // cycle of the last change
+
+void SwapKeptWindows()
+{
+  for(uint32 i = 0; i < std::size(WINDOW_REGISTERS); i++)
+  {
+    const uint32 now = vdgRegs2[WINDOW_REGISTERS[i]];
+    SetVDGRegister(WINDOW_REGISTERS[i], keptWindows[i], true);
+    keptWindows[i] = now;
+  }
+}
+} // namespace
+
 void PE_ResetDisplay()
 {
   vdgCtrl1 = 0;
@@ -1139,6 +1159,8 @@ void PE_ResetDisplay()
   spCurrentField = 0;
   bOsdFetchSetUp = false;
   filmFrame[0].rows = filmFrame[1].rows = 0;
+  bWindowsKept = false;
+  windowsSet = 0;
 }
 
 // The registers of the display that a packet to the VDG ($41) or the DMA controller ($47) writes.
@@ -1147,6 +1169,9 @@ void PE_SetDisplayRegisters(const uint32 target, const uint32 packet[4])
 {
   if(target == COMM_ID_MAIN_DMA)
   {
+    //the main channel's fetch is set up for the next field: the last one's windows are no longer needed
+    if(std::any_of(packet, packet + 4, [](const uint32 word) { return (word >> 24) == DMAC_FORMAT; }))
+      bWindowsKept = false;
     for(uint32 i = 0; i < 4; i++)
       if(!(packet[i] >> 30))
         SetDMACRegister(packet[i]);
@@ -1168,6 +1193,35 @@ void PE_SetDisplayRegisters(const uint32 target, const uint32 packet[4])
   for(uint32 i = 0; i < 4; i += 2)
     if(packet[i] >> 31)
       SetVDGRegister(packet[i] & 0x3FFFFFFFU, packet[i + 1], false);
+}
+
+void PE_KeepWindows(const uint32 packet[4])
+{
+  const auto window = [](const uint32 reg) { return std::find(std::begin(WINDOW_REGISTERS), std::end(WINDOW_REGISTERS), reg) != std::end(WINDOW_REGISTERS); };
+  bool bWindow = false;
+  if((packet[0] >> 30) == 1)
+    bWindow = std::any_of(packet, packet + 4, [&](const uint32 word) { return !(word >> 31) && window((word >> 24) & 0x3FU); });
+  else
+    for(uint32 i = 0; i < 4; i += 2)
+      bWindow |= (packet[i] >> 31) && window(VDGRegister2(packet[i] & 0x3FFFFFFFU));
+  if(!bWindow)
+    return;
+  const uint64 now = MachineCycle();
+  const auto shown = [now](const uint32 first, const uint32 end) {
+    return vdgRegs2[first] && vdgRegs2[end] > vdgRegs2[first] && playerRaster.Passed(vdgRegs2[first], windowsSet, now);
+  };
+  if(shown(VDG2_PIX_VSTART, VDG2_PIX_VEND) || shown(VDG2_OSD_VSTART, VDG2_OSD_VEND))
+  {
+    for(uint32 i = 0; i < std::size(WINDOW_REGISTERS); i++)
+      keptWindows[i] = vdgRegs2[WINDOW_REGISTERS[i]];
+    bWindowsKept = true;
+  }
+  windowsSet = now;
+}
+
+bool PE_WindowsKept()
+{
+  return bWindowsKept;
 }
 
 uint32 PE_VDGRegister(const uint32 reg)
@@ -1197,7 +1251,12 @@ static void SetApertureByRaster()
 bool PE_ShowFilm()
 {
   SetApertureByRaster();
-  return ShowMpegFrame();
+  if(!bWindowsKept)
+    return ShowMpegFrame();
+  SwapKeptWindows();
+  const bool bShown = ShowMpegFrame();
+  SwapKeptWindows();
+  return bShown;
 }
 
 void PE_ShowOverlay()
@@ -1205,7 +1264,12 @@ void PE_ShowOverlay()
   SetApertureByRaster();
   for(uint32 i = 0; i < 2; i++)
     spFieldsSinceSetup[i]++;
+  if(bWindowsKept)
+    SwapKeptWindows();
   UpdateOsd();
+  if(bWindowsKept)
+    SwapKeptWindows();
+  bWindowsKept = false;
 }
 
 void PE_RefreshDisplay()

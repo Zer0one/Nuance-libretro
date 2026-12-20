@@ -509,7 +509,7 @@ means observed in the register writes but not explained by that code.
 | 8 | 16-19 | `$F` from the BIOS. Bit 19 is clear in some MPEG line lists. Unknown |
 | 9 | 0-2 | stream: 7 pixmap, 5 MPEG 4:2:0 planes, 1 bytes (a subpicture's, `$1801`) |
 | 9 | 3-6 | MPEG: chroma phase of the line or field; 0 for a pixmap |
-| 9 | 7-10 | pixmap: NUON pixel type. MPEG: 2, and bit 10 in some lists of enlarged pictures (probably chroma interpolation) |
+| 9 | 7-10 | pixmap: NUON pixel type; 9, 10 and 11 are the first, second and third 16-bit map of a buffer with one Z map, each a whole picture after the one before (Freefall 3050 A.D.). MPEG: 2, and bit 10 in some lists of enlarged pictures (probably chroma interpolation) |
 | 9 | 11-13 | vertical filter: 3 none, 1 or 5 two-tap, 0 or 4 four-tap |
 | 9 | 14 | row distance counts 32 bytes instead of 16 (cluster pixmaps, and row skips over 7) |
 | 9 | 15 | 1 for pixmaps and progressive MPEG, 0 for interlaced MPEG (seen) |
@@ -567,6 +567,11 @@ field as they arrive, and draws a field's subpicture once the PE starts the next
 parity. The first row of the OSD fetch (DMA channel 1 register `$A` bits 12-23), which the PE sets
 up just before, tells which field it is. While the player opens its panel it sets up no OSD fetch
 for about 10 fields; the fields still alternate.
+
+The BIOS's list for a field ends by closing the windows: near line `$108` it sets them to one line,
+then sends the command that ends the field, and opens them again at the top of the next. The film
+and the OSD are drawn at the field's end, so `PE_KeepWindows` keeps the windows that the beam has
+gone through until then. Without it Iron Soldier 3 showed only the last line of its picture.
 
 The first column of the full display depends on the raster: `$21F` with lines of 3432 clocks (NTSC),
 `$237` with 3456 (PAL), from VDG `$0A`.

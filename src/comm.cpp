@@ -105,10 +105,9 @@ static BusRegister FindBusRegister(uint32 target, uint32 address, bool write, ui
     // In slave mode capture advances only on external bit/word clocks.
     if(address == 0x204 && !(data & 0x80000000u))
       return {&bus.audioInput2Format, AriesBusConfig::ExternalInputFormatMask};
-    // With CDI disabled it can be selected as the destination without
-    // delivering bytes. Active streams and the power-on-only lock need a device.
-    if(address == 0x208 && !(data & ~0xffu) &&
-       (!(data & 4u) || AriesBusConfig::CdiDisabled(bus.cdiConfig)))
+    // The CDI as the destination, its input on or off: the disc drive delivers through it
+    // (AdvanceDiscInput). The power-on-only lock needs a device.
+    if(address == 0x208 && !(data & ~0xffu))
       return {&bus.audioInput2Route, 0xffu};
   }
   return {nullptr, 0};
@@ -137,7 +136,7 @@ static void UpdateAriesScanout()
   const auto &v = scanout;
   // Once the field list ends, leave its picture on screen as the next
   // field's registers arrive. An explicit VDG disable still blanks video.
-  if((v.fieldComplete || v.mode >= 16) && v.videoEnabled && v.mainEnabled) return;
+  if((v.fieldComplete || v.mode >= 16 || PE_WindowsKept()) && v.videoEnabled && v.mainEnabled) return;
   const auto &w = v.mainWindow;
   if(!v.videoEnabled || !v.mainEnabled ||
      !VidShowDisplayChannel(v.mode, v.main, {w.left, w.right, w.top, w.bottom}, v.originX, v.originY))
@@ -209,6 +208,7 @@ static void ApplyVideoControlPacket(const uint32 (&words)[4])
       case 0x8000012cu: WriteAriesRasterTiming(0x24, words[1]); break;
     }
   }
+  PE_KeepWindows(words);
   PE_SetDisplayRegisters(COMM_ID_VDG, words);
   // The display's switches and the main channel's window. The OSD and the subpicture are drawn at the end
   // of the field. Most packets only move the interrupt line.
@@ -723,19 +723,14 @@ void DoCommBusController(void)
     {
       if(playerDevices) ApplyVideoControlPacket(sender.commxmit);
       //vdg target
-      uint32 cmdValue = nuonEnv.mpe[currentTransmitID].commxmit[0];
-      switch(cmdValue >> 31)
+      //a packet with bit 31 set holds two register writes
+      for(uint32 i = 0; (i < 4) && (nuonEnv.mpe[currentTransmitID].commxmit[0] >> 31); i += 2)
       {
-        case 0:
-          break;
-        case 1:
-          cmdValue &= 0x7FFFFFFF;
-          if((cmdValue >= 0x200) && (cmdValue < 0x300))
-          {
-            //write VDG clut entry
-            vdgCLUT[cmdValue - 0x200] = SwapBytes(nuonEnv.mpe[currentTransmitID].commxmit[1]);
-          }
-          break;
+        const uint32 cmdValue = nuonEnv.mpe[currentTransmitID].commxmit[i];
+        const uint32 entry = (cmdValue & 0x3FFFFFFFU) - 0x200U;
+        //write VDG clut entry
+        if((cmdValue >> 31) && (entry < 0x100U))
+          vdgCLUT[entry] = SwapBytes(nuonEnv.mpe[currentTransmitID].commxmit[i + 1]);
       }
     }
 

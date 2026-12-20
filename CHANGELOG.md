@@ -435,12 +435,29 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Video CD with Samsung DVD-N501 (Full Player Experience): Pulp Fiction stopped
+  after 6 seconds. While the input of the coded data interface is off or in
+  reset, the bytes from the disc are lost, as in the chip; before, they reached
+  an MPE and filled the firmware's message queue. The memory waits of 18
+  December had exposed it.
+- Games that did not play with Samsung DVD-N501 (Full Player Experience) now do,
+  without a rule for any of them:
+  - Freefall 3050 A.D.: the audio DMA runs with every valid divider of the serial
+    clock, and the display shows the pixel types 9, 10 and 11 (three pictures
+    with one Z map).
+  - Iron Soldier 3: the picture and the OSD are drawn with the windows that the
+    beam went through. The BIOS closes them just before the field ends, and only
+    the last line was left. A colour table packet writes both of its entries.
+  - Doom: a data CD is in the player's drive. The firmware shows VM Labs' notice
+    for uncertified programs; A starts the game. Audio input 2 can be routed to
+    the coded data interface while its input is on.
 - An interrupt that a program unmasks is taken after the packet that follows the
   write to `intctl`, as the pipeline does (OEM Rev. 26, p. 27), in the
   interpreter and both JITs. Doom's return from a routine on its stack was lost.
+- Samsung DVD-N501 (Full Player Experience): a program file without a disc is
+  refused with a notice. The player stayed at its logo.
 - Samsung DVD-N501 (Full Player Experience): a program may load the audio output
   words over the comm bus with the audio DMA off and the digital output on.
-  Iron Soldier 3 paused the player there; its picture still stays black.
 - Samsung DVD-N501 with **PAL (50 Hz)**: the player could stay in its 525-line
   raster, with the picture cropped and up to 1.5 s ahead of the sound. The race
   in the firmware was decided by the missing memory waits. Riddick now switches

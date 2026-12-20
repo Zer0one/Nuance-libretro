@@ -22,6 +22,7 @@ static const Case cases[] = {
   { "VLM-2, 180 x 120 of a 360 pixel pitch", 2, { 0x4069DA00, 0, 0x0F405A, 0x10AA07, 0x00F0, 180, 0x1000, 0x2000 }, Kind::Pixmap, 4, 0x4069DA00, 360, 180, 120, 1, 2 },
   { "VLM-2, from column 16 and row 8", 2, { 0x4069DA00, 0, 0x0F405A, 0x10AA07, 0x80F0, 0x100B4, 0x1000, 0x2000 }, Kind::Pixmap, 4, 0x4069DA00 + 8 * 1440 + 64, 360, 180, 120, 1, 2 },
   { "menu overlay, 8-bit CLUT, woven", 9, { 0x40200000, 0, 0x0F002D, 0x209987, 0x10F0, 360, 0x2000, 0x4000 }, Kind::Pixmap, 3, 0x40200000, 720, 720, 480, 2, 1 },
+  { "second of three 16-bit maps, woven", 1, { 0x40200000, 0, 0x0F002D, 0x209D07, 0x10F0, 360, 0, 0x4000 }, Kind::Pixmap, 2, 0x40200000 + 480 * 360 * 2, 360, 360, 480, 2, 1 },
   { "MPEG planes, shown by the presentation code", 16, { 0x40300000, 0x40354600, 0x0F002D, 0x22196D, 1, 360, 0, 0x4001 }, Kind::Unsupported, 0, 0, 0, 0, 0, 0, 0 },
   { "subpicture byte stream", 2, { 0x40300000, 0, 0x0F0040, 0x1801, 0x00F0, 64, 0, 0x4000 }, Kind::Unsupported, 0, 0, 0, 0, 0, 0, 0 },
   { "32-bit pixels in the 16-bit mode", 1, { 0x401BA800, 0, 0x0F005A, 0x22DA07, 0x00F0, 720, 0, 0x4000 }, Kind::Unsupported, 4, 0, 0, 0, 0, 0, 0 },

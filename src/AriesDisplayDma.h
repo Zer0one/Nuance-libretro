@@ -68,13 +68,17 @@ inline AriesDisplaySource DecodeAriesDisplay(const uint32_t mode, const AriesDis
   uint32_t pitchUnit;  // pixels in 16 bytes
   uint32_t columnUnit; // pixels per unit of register $B
   uint32_t shownMode;
-  // Types 5 and 6 are 2 and 4 with a Z map, which the display does not fetch
+  // Types 5 and 6 are 2 and 4 with a Z map, which the display does not fetch; types 9, 10 and 11
+  // are 2 with two more buffers and one Z map
   switch(type)
   {
     case 1: s.pixelType = 1; pitchUnit = 32; columnUnit = 4; shownMode = ARIES_MODE_CLUT4; break;
     case 3: s.pixelType = 3; pitchUnit = 16; columnUnit = 2; shownMode = ARIES_MODE_CLUT8; break;
     case 2:
-    case 5: s.pixelType = 2; pitchUnit = 8; columnUnit = 1; shownMode = expanded ? ARIES_MODE_32BIT : ARIES_MODE_16BIT; break;
+    case 5:
+    case 9:
+    case 10:
+    case 11: s.pixelType = 2; pitchUnit = 8; columnUnit = 1; shownMode = expanded ? ARIES_MODE_32BIT : ARIES_MODE_16BIT; break;
     case 4:
     case 6: s.pixelType = 4; pitchUnit = 4; columnUnit = 1; shownMode = ARIES_MODE_32BIT; break;
     default: return s;
@@ -110,7 +114,9 @@ inline AriesDisplaySource DecodeAriesDisplay(const uint32_t mode, const AriesDis
   const uint32_t top = first - first % s.rowSkip;
   s.height = s.rowSkip * (uint32_t)(((uint64_t)s.step * s.fieldLines + ARIES_STEP_ONE - 1) / ARIES_STEP_ONE);
   s.kind = AriesDisplaySource::Kind::Pixmap;
-  s.base = dma.base + (top * s.pitch + s.left) * 16 / pitchUnit;
+  // Types 9, 10 and 11 are the first, second and third map of the buffer, as the MPEs' DMA writes them
+  const uint32_t map = (type >= 9) ? type - 9 : 0;
+  s.base = dma.base + ((map * s.height + top) * s.pitch + s.left) * 16 / pitchUnit;
   return s;
 }
 

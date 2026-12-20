@@ -47,12 +47,13 @@ public:
             return true;
         }
         if (reg == 0) {
-            // NIC11 uses a 64-bit frame, ACLK / 2 IEC clock, SBCLK / 2.
-            // Only mute, polarity and the two framing resets change in this mode.
-            if (!AriesBusConfig::N501AudioClockSupported(data)) return false;
+            // NIC11 uses a 64-bit frame, ACLK / 2 IEC clock, SBCLK / 2. A game can start its DMA with
+            // other dividers (Freefall 3050 A.D. has none set until the firmware writes its own).
+            if (!AriesBusConfig::AudioClockDivider(data)) return false;
             const bool wasHeld = bus.serialAudio & (1u << 7);
             if ((bus.serialAudio ^ data) & (1u << 5)) blockStart = cycle + FrameCycles();
             bus.serialAudio = data & AriesBusConfig::SerialAudioMask;
+            divider = AriesBusConfig::AudioClockDivider(data);
             if (bus.serialAudio & (1u << 7)) next = Never;
             else if (active && wasHeld) MachineEventAt(next = cycle + FrameCycles());
             return true;
@@ -67,7 +68,8 @@ public:
         // use the same circular buffer and half/wrap interrupt semantics.
         const uint32 layout = data & ~0x3e6u;
         if ((layout != ENABLE_AUDIO_DMA && layout != (ENABLE_AUDIO_DMA | STREAM_EIGHT_32_BIT)) ||
-            !(data & 0xe0u) || !AriesBusConfig::N501AudioClockSupported(bus.serialAudio)) return false;
+            !(data & 0xe0u) || !AriesBusConfig::AudioClockDivider(bus.serialAudio)) return false;
+        divider = AriesBusConfig::AudioClockDivider(bus.serialAudio);
         const uint32 size = AriesBusConfig::AudioDmaAlignment(data);
         if (!InMainBus(bus.audioDmaBase, size) || (bus.audioDmaBase & (size - 1)) || !(bus.mainDma.memory & MainDmaConfig::EnableMemory)) return false;
         if (active && ((data ^ bus.audioDmaControl) & ~0x300u)) return false;
@@ -85,7 +87,9 @@ public:
 
     void Advance(NuonEnvironment &env, uint64 cycle) {
         while (next != Never && cycle >= next) {
-            if (queued < Capacity) {
+            // The host is given frames at the standard dividers' rate, whatever the DMA's is
+            for (outputPhase += divider; outputPhase >= StandardDivider; outputPhase -= StandardDivider) {
+                if (queued >= Capacity) continue;
                 const unsigned index = (head + queued) % Capacity;
                 const bool muted = env.busConfig.serialAudio & (1u << 23);
                 // In 32-bit DMA mode dataAlign selects which 24 bits feed the DAC.
@@ -96,7 +100,7 @@ public:
                 output[index*2+1] = muted ? 0 : int16_t((uint16(sample[4]) << 8) | sample[5]);
                 ++queued;
             }
-            if (digitalSink && (env.busConfig.iecControl & AriesBusConfig::IecEnable) &&
+            if (digitalSink && divider == StandardDivider && (env.busConfig.iecControl & AriesBusConfig::IecEnable) &&
                 !(env.busConfig.serialAudio & (1u << 5))) {
                 const unsigned index = next <= blockStart ? 0 : unsigned(((next - blockStart) / FrameCycles()) % 192);
                 digitalSink(index, DigitalSubframe(env.busConfig, 0, index),
@@ -104,8 +108,9 @@ public:
             }
             Fetch(env, next);
             next += FrameCycles();
-            sampleFraction += 54000000 % sampleRate;
-            if (sampleFraction >= sampleRate) { ++next; sampleFraction -= sampleRate; }
+            const uint64 aclk = uint64(sampleRate) * StandardDivider;
+            sampleFraction += 54000000ull * divider % aclk;
+            if (sampleFraction >= aclk) { ++next; sampleFraction -= aclk; }
         }
     }
 
@@ -128,8 +133,12 @@ private:
         return base >= MAIN_BUS_BASE && base - MAIN_BUS_BASE <= MAIN_BUS_SIZE - size;
     }
     // Scheduler cycles are Aries system clocks at 54 MHz.
-    uint64 FrameCycles() const { return 54000000 / sampleRate; }
-    unsigned sampleFraction = 0;
+    // ACLK is 256 times the disc's rate, so its frames take 256 ACLK cycles at the standard dividers.
+    static constexpr uint32 StandardDivider = 256;
+    uint64 FrameCycles() const { return 54000000ull * divider / (uint64(sampleRate) * StandardDivider); }
+    uint32 divider = StandardDivider;
+    uint32 outputPhase = 0;
+    uint64 sampleFraction = 0;
     static constexpr unsigned Capacity = 4096;
     unsigned head = 0, queued = 0;
     std::array<int16_t,Capacity*2> output{};

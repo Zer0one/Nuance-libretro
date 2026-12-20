@@ -14,6 +14,14 @@ struct AriesRasterTimer {
 
     uint64_t Period() const { return uint64_t(lineTicks) * lines; }
 
+    // True if the beam has been on this line of a field (one-based) between two moments
+    bool Passed(uint32_t line, uint64_t from, uint64_t to) const {
+        if (!lineTicks || !lines || from < origin) return false;
+        const uint64_t field = Period() / 2;
+        const uint64_t phase = (from - origin) % field, start = uint64_t(line - 1) * lineTicks;
+        return phase <= start && to - from > start - phase;
+    }
+
     bool Advance(uint64_t cycle) {
         if (next == Never || cycle < next) return false;
         const uint64_t period = Period();

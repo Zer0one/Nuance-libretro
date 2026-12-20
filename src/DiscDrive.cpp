@@ -82,8 +82,7 @@ static void WriteAudioInput2(uint32_t format, uint32_t route)
 {
     auto &bus = nuonEnv.busConfig;
     bus.audioInput2Format = format & AriesBusConfig::ExternalInputFormatMask;
-    if (!(route & 4u) || AriesBusConfig::CdiDisabled(bus.cdiConfig))
-        bus.audioInput2Route = route & 0xffu;
+    bus.audioInput2Route = route & 0xffu;
 }
 
 void HalDriveConfigureCdi(uint32_t mode)
@@ -237,6 +236,15 @@ void AdvanceDiscInput(uint64_t cycle)
         const bool throughCdi=(bus.audioInput2Route & 4) != 0;
         const unsigned target=throughCdi ? dest : (bus.audioInput2Format>>16)&127;
         drive.nextPacket=cycle+128;
+        // With its input off or in reset the CDI takes nothing: the disc turns on and those bytes
+        // are lost, to every MPE. The player's firmware leaves it so, with MPE3 as the receiver,
+        // from the moment it stops a read until it has found the next one.
+        if (throughCdi && !drive.trayOpen && (bus.cdiConfig & 3) != 2) {
+            uint32_t lost[4];
+            unsigned tag,period;
+            drive.nextPacket=drive.cd->NextPacket(true,lost,tag,period) ? cycle+period : DiscDrive::Never;
+            return;
+        }
         if (drive.trayOpen || target>=4 || ((bus.audioInput2Format >> 24) & 63) == 63 ||
             (bus.audioInput2Format & 0x8000u) || (throughCdi && (bus.cdiConfig & (1u<<26)))) return;
         auto& receiver=nuonEnv.mpe[target];

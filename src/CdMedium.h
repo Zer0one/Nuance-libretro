@@ -39,6 +39,16 @@ public:
         medium->tracks.push_back({150, 150, end, 0, 150, end, false});
         return medium;
     }
+    // A data CD's image file: an ISO 9660 volume that fits a CD (99 minutes)
+    static std::shared_ptr<CdMedium> OpenData(const char* path) {
+        auto image = DiscSource::open(path);
+        char volume[6];
+        bool eof = false;
+        if (!image || image->byteSize() > 99ull * 60 * 75 * 2048 ||
+            image->readAt(16 * 2048, volume, sizeof(volume), eof) != sizeof(volume) ||
+            memcmp(volume, "\1CD001", sizeof(volume))) return {};
+        return FromDataImage(std::move(image));
+    }
 
     ~CdMedium() { if (file) chd_close(file); }
     const std::vector<Track>& Tracks() const { return tracks; }

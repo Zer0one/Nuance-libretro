@@ -89,6 +89,16 @@ struct AriesBusConfig
     // At 12.288 MHz the boot clock configuration supplies 48 kHz frames.
     return (ctrl & 0xc01fd300u) == 0x100u;
   }
+  // ACLK cycles for each sample frame: prescaler, bit clock divider and bits of a frame
+  // (OEM Rev. 26, pp. 224-226). 0 for the encodings the manual leaves unused.
+  static uint32 AudioClockDivider(uint32 ctrl)
+  {
+    static constexpr uint32 bits[4] = { 64, 48, 32, 0 };
+    const uint32 bitScale = (ctrl >> 8) & 3;
+    if (bitScale == 3) return 0;
+    const uint32 prescale = (ctrl & (1u << 12)) ? 1 : 2 * (((ctrl >> 14) & 0x7fu) + 1);
+    return (prescale << bitScale) * bits[ctrl >> 30];
+  }
   // Precharge, mode-register set and manual refresh finish synchronously.
   static constexpr uint32 SdramLatchedMask = ~(7u << 15);
 

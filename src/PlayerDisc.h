@@ -6,6 +6,27 @@
 #include "CdMedium.h"
 #include "DiscSource.h"
 
+// The disc in the drive of the Samsung DVD-N501 (LLE): a DVD, or else a CD, one of data (Doom) too.
+// Neither for anything that is not a disc, such as a program on its own.
+struct PlayerDisc {
+    std::shared_ptr<DiscSource> dvd;
+    std::shared_ptr<CdMedium> cd;
+    explicit operator bool() const { return dvd || cd; }
+};
+
+inline PlayerDisc OpenPlayerDisc(const std::string& path)
+{
+    PlayerDisc disc;
+    if (path.empty())
+        return disc;
+    disc.dvd = DiscSource::openDvd(path.c_str());
+    if (!disc.dvd)
+        disc.cd = CdMedium::Open(path.c_str());
+    if (!disc)
+        disc.cd = CdMedium::OpenData(path.c_str());
+    return disc;
+}
+
 // What Nuance BIOS (Game Only) tells about a disc it does not play. The core and the
 // macOS app show "<kind> Playback not supported with BIOS: Nuance BIOS (Game Only)".
 

@@ -1630,6 +1630,10 @@ static bool LoadContent(std::string path, bool restarting)
         NoticeNotSupported("Start without a disc", BIOS_GAME_ONLY);
         return false;
     }
+    if (!flash.empty() && !path.empty() && !OpenPlayerDisc(path)) {
+        NoticeNotSupported("Program without a disc", BIOS_SAMSUNG_N501);
+        return false;
+    }
     if (restarting) StopEmuThread();
     if (!nuonEnv.flashEEPROM.SaveIfChanged()) {
         log_printf("libretro: could not write previous flash save\n");

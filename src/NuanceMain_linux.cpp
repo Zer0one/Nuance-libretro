@@ -273,6 +273,10 @@ bool Load(const char* file)
     std::vector<uint8> flash;
     if (!ReadPlayerFlash(flash))
       return false;
+    if (!nuonEnv.samsungHle && *file && !OpenPlayerDisc(file)) {
+      fprintf(stderr, "Program without a disc not supported with BIOS: Samsung DVD-N501 (Full Player Experience)\n");
+      return false;
+    }
     PreparePlayerSettings();
     PlayerPowerOn();
     if (!nuonEnv.samsungHle) {

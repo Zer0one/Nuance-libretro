@@ -52,6 +52,10 @@ AriesDisplayDma PE_DisplayChannelDMA(const uint32 channel);
 // The first column and line of the full display. Line 0, the whole display whatever the window, while
 // the raster is not the selected television system's (the player starts with 525 lines).
 void PE_DisplayOrigin(uint32& column, uint32& line);
+// Before a packet to the VDG changes the display's windows, in LLE. The firmware closes them below the
+// picture and only then ends the field: the field keeps the windows the beam went through.
+void PE_KeepWindows(const uint32 packet[4]);
+bool PE_WindowsKept();
 // At the end of each field in LLE: the main channel shows the film's MPEG frame (false, with
 // nothing changed, if there is none), and the overlay channel the OSD, over the subpicture if any.
 bool PE_ShowFilm();
