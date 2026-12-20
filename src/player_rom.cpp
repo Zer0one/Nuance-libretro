@@ -81,8 +81,51 @@ bool PlayerROM_IsLoaded()
   return !rom.empty();
 }
 
+//The ROM disk mounted on /rom/ (PlayerROM_MountDisk): its address, 0 for the flash's own
+static uint32 mountedDisk;
+//Bytes from the ROM disk's address to the end of its bus
+static uint32 MountedDiskSpace()
+{
+  if(mountedDisk - MAIN_BUS_BASE < MAIN_BUS_SIZE)
+    return MAIN_BUS_BASE + MAIN_BUS_SIZE - mountedDisk;
+  if(mountedDisk - SYSTEM_BUS_BASE < SYSTEM_BUS_SIZE)
+    return SYSTEM_BUS_BASE + SYSTEM_BUS_SIZE - mountedDisk;
+  return 0;
+}
+static const uint8* MountedDisk()
+{
+  const uint8* const p = MountedDiskSpace() >= 32 * 64 ? (const uint8*)nuonEnv.GetPointerToMemory(3, mountedDisk, false) : nullptr;
+  return (p && !memcmp(p, "NUONROM-DISK", 12)) ? p : nullptr;
+}
+
+bool PlayerROM_MountDisk(uint32 address)
+{
+  //-1: /rom/ is the flash's own again
+  mountedDisk = (address == 0xFFFFFFFFu) ? 0 : address;
+  if(!mountedDisk || MountedDisk())
+    return true;
+  mountedDisk = 0;
+  return false;
+}
+
 const uint8* PlayerROM_File(const char* name, uint32& size)
 {
+  if(const uint8* const disk = MountedDisk())
+  {
+    for(uint32 entry = 32; entry < 32 * 64; entry += 32)
+    {
+      const uint8* const e = disk + entry;
+      if(e[0] == 0)
+        break;
+      if(strncmp((const char*)e, name, 16) != 0)
+        continue;
+      const uint32 offset = ReadBE32(e + 16), length = ReadBE32(e + 20);
+      if(offset > MountedDiskSpace() || length > MountedDiskSpace() - offset)
+        return nullptr;
+      size = length;
+      return disk + offset;
+    }
+  }
   if(rom.empty())
     return nullptr;
   const uint8* const dir = &rom[PLAYER_ROM_DIRECTORY];
@@ -105,6 +148,9 @@ const uint8* PlayerROM_File(const char* name, uint32& size)
 
 uint32 PlayerROM_Address(const uint8* p)
 {
+  if(const uint8* const disk = MountedDisk())
+    if(p >= disk && p < disk + MountedDiskSpace())
+      return mountedDisk + (uint32)(p - disk);
   return ROM_BIOS_BASE + (uint32)(p - rom.data());
 }
 
@@ -129,6 +175,7 @@ bool PlayerROM_Boot(MPE& mpe, const char* path)
   VidConfig(mpe);
   memcpy(mpe.regs, regs, sizeof(regs));
   bPlayerRunning = true;
+  mountedDisk = 0;
   HAL_Reset();
   if(!discImage.empty())
     PE_SetDiscImage(discImage);
@@ -154,7 +201,12 @@ void PlayerROM_LoadGame(MPE& mpe)
   constexpr uint32 BLES_HEADER = 0x54;
   const char* const path = (const char*)nuonEnv.GetPointerToMemory(mpe.mpeIndex, mpe.regs[0]);
   std::vector<uint8> file;
-  if(!bPlayerRunning || !path || strncmp(path, "/udf/", 5) != 0 || !PlayerROM_ReadDiscFile(path + 5, file) ||
+  //an enhanced CD's loader, from the ROM disk the player mounted on /rom/
+  uint32 romSize = 0;
+  const uint8* const romFile = (bPlayerRunning && path && !strncmp(path, "/rom/", 5)) ? PlayerROM_File(path + 5, romSize) : nullptr;
+  if(romFile)
+    file.assign(romFile, romFile + romSize);
+  if(!bPlayerRunning || !path || (!romFile && (strncmp(path, "/udf/", 5) != 0 || !PlayerROM_ReadDiscFile(path + 5, file))) ||
      file.size() < BLES_HEADER || memcmp(file.data(), "Bles", 4) != 0)
   {
     mpe.regs[0] = (uint32)-1;

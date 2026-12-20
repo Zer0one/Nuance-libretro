@@ -108,7 +108,10 @@ struct DiscDrive
   void PlayCd(uint32_t address, uint64_t cycle)
   {
     if (trayOpen || !cd) return;
-    sector = address;
+    // On a data track the pickup lands before the target and the sector ahead of it comes first:
+    // the player's sector reader finds a sector's sync only in a stream it already reads
+    const auto* track = cd->At(address);
+    sector = (track && !track->audio && address > track->first) ? address - 1 : address;
     cd->Seek(sector);
     offset = 0;
     nextPacket = cycle + DiscSeekCycles(CdSeekCycles);

@@ -80,6 +80,8 @@ struct RomFile
   uint32 pos;
 };
 static RomFile romFiles[8];
+// "/rom/" opened as a file: the ROM file system
+static const uint8 romDevice = 0;
 // Files of the disc in the player ("/udf/<path>"), read whole when they are first opened
 static std::map<std::string, std::vector<uint8>> discFiles;
 
@@ -328,7 +330,17 @@ void FileOpen(MPE &mpe)
     mode = (mode & _S_IREAD) | _S_IWRITE;
 
     char* pPath = (char*)nuonEnv.GetPointerToBiosParam(mpe, path);
-    if(!strncmp("/rom/",pPath,5))
+    if(!strcmp("/rom/",pPath))
+    {
+      //the ROM file system itself, for FileIoctl
+      const int32 fd = OpenRomFile(&romDevice, 0);
+      if(fd >= 0)
+      {
+        mpe.regs[0] = fd;
+        return;
+      }
+    }
+    else if(!strncmp("/rom/",pPath,5))
     {
       uint32 size;
       const uint8* const data = PlayerROM_File(pPath + 5, size);
@@ -493,11 +505,18 @@ void FileWrite(MPE &mpe)
 
 // FileIoctl request for a ROM file: its address in the flash
 constexpr uint32 FILE_IOCTL_ROM_ADDRESS = 0x30000;
+// FileIoctl request on "/rom/": the ROM disk at the address in argp serves /rom/ (-1: the flash's own)
+constexpr uint32 FILE_IOCTL_ROM_DISK = 0x30003;
 
 void FileIoctl(MPE &mpe)
 {
   if(const RomFile* const rom = FindRomFile(mpe.regs[0]))
   {
+    if(mpe.regs[1] == FILE_IOCTL_ROM_DISK && rom->data == &romDevice)
+    {
+      mpe.regs[0] = PlayerROM_MountDisk(mpe.regs[2]) ? 0 : (uint32)-1;
+      return;
+    }
     if(mpe.regs[1] == FILE_IOCTL_ROM_ADDRESS)
     {
       *(uint32*)nuonEnv.GetPointerToBiosParam(mpe, mpe.regs[2], sizeof(uint32)) = SwapBytes(PlayerROM_Address(rom->data));

@@ -1709,7 +1709,8 @@ static bool LoadContent(std::string path, bool restarting)
     // Find game file
     log_printf("libretro: ResolveGameFile(%s)...\n", path.c_str()); fflush(stderr);
     std::string gamePath;
-    auto cd = hle && !path.empty() ? CdMedium::Open(path.c_str()) : nullptr;
+    // HLE: the drive takes a CD as LLE does, a data CD (Doom) too, which the player reads itself
+    auto cd = hle && !path.empty() ? OpenPlayerDisc(path).cd : nullptr;
     if (cd) {
         PlayerROM_SetDisc(path, std::move(cd));
         gamePath = SamsungFlashPath();

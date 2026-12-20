@@ -452,6 +452,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Doom with Nuance BIOS + Samsung Player: the player took its data CD for a
+  DVD and could not read it. It now gets the CD as with Samsung DVD-N501, a
+  data-track seek lands one sector before the target (the player's sector
+  reader needs the stream to be running when the target's sync comes), the
+  emulated HAL writes the firmware's CDI configuration, and the Nuance BIOS
+  mounts the disc's ROM disk on `/rom/` (`FileIoctl` `$30003`), starts its
+  loader from there and empties the instruction cache in `CacheConfigX`.
 - Video CD with Samsung DVD-N501 (Full Player Experience): Pulp Fiction stopped
   after 6 seconds. While the input of the coded data interface is off or in
   reset, the bytes from the disc are lost, as in the chip; before, they reached

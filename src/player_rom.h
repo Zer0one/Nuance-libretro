@@ -39,6 +39,9 @@ bool PlayerROM_IsLoaded();
 const uint8* PlayerROM_File(const char* name, uint32& size);
 // Flash address ($F0000000 up) of a byte of the loaded ROM
 uint32 PlayerROM_Address(const uint8* p);
+// A ROM disk ("NUONROM-DISK", the flash's directory format) at a guest address serves /rom/ until
+// it is unmounted (address -1): the player mounts an enhanced CD's, which holds its loader and program
+bool PlayerROM_MountDisk(uint32 address);
 
 // Loads the player application from the ROM at path into the MPE and sets its entry point. The
 // flash at $F0000000 shows the ROM while the player runs (the player reads ui.dat from there).

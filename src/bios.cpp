@@ -227,6 +227,9 @@ static void CacheConfigX(MPE &mpe)
 {
   if(mpe.HasCaches())
     mpe.ConfigureCaches(mpe.regs[0], mpe.regs[1]);
+  //the caches start empty: code read into DRAM since then runs (an enhanced CD's loader reads
+  //its program over itself, then calls CacheConfigX and starts it)
+  mpe.bInvalidateInstructionCaches = true;
 }
 
 bool IsCacheBiosHandler(const NuonBiosHandler handler)

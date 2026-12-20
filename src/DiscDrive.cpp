@@ -96,9 +96,10 @@ void HalDriveConfigureCdi(uint32_t mode)
         WriteAudioInput2(0x3f000000u, 0);
 }
 
-// The CDI configuration and CSS control DRIVECONFIGURECDI sets for the mode
+// The CDI configuration and CSS control DRIVECONFIGURECDI sets for the mode. The HAL ORs its word at
+// $80772280 (bit 17, never changed) into every CDI configuration it writes ($807708AE, $8077095C)
 static bool HalCdMode() { return discDrive.halCdiMode == 1 || discDrive.halCdiMode == 2; }
-static uint32_t HalCdiConfig() { return HalCdMode() ? 0x23bdf004u : 0x03bbc004u; }
+static uint32_t HalCdiConfig() { return (HalCdMode() ? 0x23bdf004u : 0x03bbc004u) | 0x00020000u; }
 
 void HalDriveResetCdi()
 {
