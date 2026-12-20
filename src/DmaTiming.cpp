@@ -92,7 +92,7 @@ void DmaWait(MPE &mpe, const DmaBus bus)
   // The MPE's cycles until then: fewer machine cycles each if MPE Clock is above 100%
   const uint64 now = MpeTime(mpe), end = ChannelOf(mpe, bus).end * MPE_TIME_PARTS;
   if(end > now)
-    mpe.waitCycles += (uint32)((end - now + mpeCycleParts - 1) / mpeCycleParts);
+    mpe.waitCycles += (uint32)((end - now + MpeCyclePartsAt(mpe.pcexec) - 1) / MpeCyclePartsAt(mpe.pcexec));
 }
 
 uint64 DmaInterrupts(DmaTimingState &dma, const uint64 cycle)

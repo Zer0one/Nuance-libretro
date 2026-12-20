@@ -82,8 +82,15 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   machine is the same as before, field by field. Save states hold the fraction
   of a cycle of each MPE and the answers that comm bus devices hold (slot
   revision 8): earlier slots are refused. The option warns that some content
-  may not start above 100%: Space Invaders XL does not get past its title with
-  the Samsung DVD-N501 (LLE) (ROADMAP).
+  may not start above 100%.
+- **Samsung DVD-N501: MPE Clock Scope** (System; `[MpeClockScope]` in the
+  macOS app), for Samsung DVD-N501 (Full Player Experience): **Games Only**, the
+  default, keeps the player's resident firmware (kernel, BIOS and HAL, the top
+  megabyte of system RAM) at its real speed while the game is overclocked;
+  **All Code**, the former behaviour, overclocks it too. With Games Only, Space
+  Invaders XL plays at 125, 150 and 200%, and Ballistic, Merlin Racing and
+  Jjangguneun Monmallyeo 3 at 200%, where they stopped; Doom gains less (its
+  demo 45 pictures in 300 fields at 200% against 58 with All Code, 27 at 100%).
 
 ### Changed
 - BIOS option: **Samsung DVD-N501 (Full Player Experience)**, the original

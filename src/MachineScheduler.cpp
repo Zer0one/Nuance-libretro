@@ -46,6 +46,16 @@ DmaTimingState &MachineDma() { return scheduler.dma; }
 
 std::atomic<unsigned> mpeClock{MpeClockNative};
 uint32 mpeCycleParts = MPE_TIME_PARTS;
+std::atomic<bool> mpeClockAllCode{false};
+bool MpeClockAllCodeFromName(const char *name)
+{
+    return !_stricmp(name, "AllCode") || !_stricmp(name, "all_code");
+}
+uint32 MpeCyclePartsAt(const uint32 pc)
+{
+    return (nuonEnv.executePlayerFlash && !mpeClockAllCode.load(std::memory_order_relaxed) &&
+            pc - SAMSUNG_FIRMWARE_RESIDENT_BASE < SAMSUNG_FIRMWARE_RESIDENT_SIZE) ? MPE_TIME_PARTS : mpeCycleParts;
+}
 unsigned MpeClockFromName(const char *name)
 {
     const int percent = std::atoi(name);
@@ -53,7 +63,7 @@ unsigned MpeClockFromName(const char *name)
 }
 static uint64 PartsInTurn(const MPE &mpe)
 {
-    return scheduler.mpeFraction[mpe.mpeIndex] + (mpe.cycleCounter + mpe.waitCycles) * mpeCycleParts;
+    return scheduler.mpeFraction[mpe.mpeIndex] + (mpe.cycleCounter + mpe.waitCycles) * MpeCyclePartsAt(mpe.pcexec);
 }
 uint64 MpeTime(const MPE &mpe) { return scheduler.schedulerCycle * MPE_TIME_PARTS + PartsInTurn(mpe); }
 uint32 MpeTurnCycles(const MPE &mpe) { return uint32(PartsInTurn(mpe) / MPE_TIME_PARTS); }
@@ -305,6 +315,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
                     if (nextMpeCycle[i] <= schedulerCycle) {
                         if constexpr (waitLoops) WaitLoopTurnStarts(i);
                         for (uint64 alone = 0;;) {
+                            const uint32 turnPc = mpe.pcexec; // the turn's time follows its first packet's code
 #ifdef USE_A64_JIT
                             const auto turn = mpe.RunCompiledTurn();
                             if (turn == MPE::CompiledTurn::None) mpe.FetchDecodeExecute();
@@ -313,7 +324,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
 #endif
                             const uint32 packets = mpe.cycleCounter;
                             perf_packets[i] += packets;
-                            const uint64 parts = mpeFraction[i] + uint64(mpe.TurnLength()) * mpeCycleParts;
+                            const uint64 parts = mpeFraction[i] + uint64(mpe.TurnLength()) * MpeCyclePartsAt(turnPc);
                             mpeFraction[i] = uint32(parts % MPE_TIME_PARTS);
                             const uint64 next = nextMpeCycle[i] = schedulerCycle + parts / MPE_TIME_PARTS;
 #ifdef USE_A64_JIT

@@ -459,7 +459,7 @@ void SetLimit(Loop &l)
 
 void Park(Loop &l, MPE &m)
 {
-    const auto length = [&](const Turn &t) { return t.cycles * mpeCycleParts; };
+    const auto length = [&](const Turn &t) { return t.cycles * MpeCyclePartsAt(m.pcexec); };
     uint32 time = 0, packets = 0;
     for (uint32 i = 0; i < l.turns; ++i) {
         Turn &t = l.turn[i];
