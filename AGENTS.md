@@ -128,6 +128,10 @@ Samsung firmware: `system/nuance/dvd-n501_xaa_ver1.2.nic11`.
   Virtual input never proves physical controller behavior.
 - `nuance-cli` (README "Headless runner") gives preliminary evidence; delivery is
   checked in the installed RetroArch core.
+- Samsung DVD-N501 (LLE) is the reference path: every change is tested there
+  first, with a reduced set (at least one game, one DVD, one Video CD and one
+  audio CD); at each milestone, check that every BIOS value behaves as expected.
+  Report only unexpected differences: they are bugs, fixed or put in ROADMAP.md.
 - A shared machine change gets a control run: Space Invaders XL with Nuance BIOS.
   A save-state change gets a real save/load round trip.
 - Say what was verified: built, started, in RetroArch, in game. Name disc, BIOS,
