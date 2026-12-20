@@ -874,10 +874,34 @@ uint32 HexBytes(const char* hex, uint8* const out)
 }
 } // namespace
 
+// The NUON program on a disc (NUON.RUN) is signed; the firmware's ring at $8079BBFC (flash $1CC5C)
+// holds one key for them, VM Labs Application Signing Key 2000-02-18 (key ID F45346AF23C0CC1A),
+// which signs the US and European discs. Korean discs are signed with key 06091C3328159818, which
+// it lacks. The verifier at $807992D4 (flash $1A334) returns 2 for a key that is not in the ring,
+// in mv_s #2,r0 in the delay slot of the branch that leaves; the patch returns 0 there, the result
+// of a valid signature. A signature of a key in the ring is still checked. The same verifier
+// checks the player's own signed files, at $80786B80.
+constexpr uint32 foreignKeyResult = 0x1A3B8;
+
+static bool N501PatchDiscKeys(uint8* const flash, const uint32 size)
+{
+  if(!n501Settings.foreignDiscs)
+    return true;
+  if(foreignKeyResult + 2 > size || flash[foreignKeyResult] != 0xDC || flash[foreignKeyResult + 1] != 0x02)
+  {
+    fprintf(stderr, "N501: the firmware's signature check differs at flash $%X; NUON Disc Region not applied\n", foreignKeyResult);
+    return false;
+  }
+  flash[foreignKeyResult + 1] = 0x00; // mv_s #0,r0
+  fprintf(stderr, "N501: firmware starts NUON discs signed with keys it lacks\n");
+  return true;
+}
+
 bool N501PatchFirmware(uint8* const flash, const uint32 size)
 {
+  const bool keys = N501PatchDiscKeys(flash, size);
   if(!n501Settings.regionMask && !n501Settings.pal)
-    return true;
+    return keys;
   uint8 before[32];
   for(const FirmwarePatch& patch : firmwarePatches)
   {
@@ -906,14 +930,14 @@ bool N501PatchFirmware(uint8* const flash, const uint32 size)
     }
   }
   fprintf(stderr, "N501: firmware HAL set to DVD region mask $%02X, %s\n", region, n501Settings.pal ? "NTSC and PAL" : "NTSC");
-  return true;
+  return keys;
 }
 
 void HAL_TransferState(StateIO& io)
 {
   io.values(settings);
   io.values(nv);
-  io.fields(bNVLoaded, bNVReadOnly, fileTvSystem, n501Settings.regionMask, n501Settings.pal);
+  io.fields(bNVLoaded, bNVReadOnly, fileTvSystem, n501Settings.regionMask, n501Settings.pal, n501Settings.foreignDiscs);
   {
     std::lock_guard<std::mutex> lock(irLock);
     io.values(irQueue);

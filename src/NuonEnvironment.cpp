@@ -1749,6 +1749,12 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           n501Settings.regionMask = !_stricmp(line,"All") ? 0xFF :
             (line[0] >= '1' && line[0] <= '8' && !line[1]) ? uint16(1u << (line[0] - '1')) : 0;
         }
+        else if (_strnicmp(&line[1],"NUONDiscRegion]",sizeof("NUONDiscRegion]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          n501Settings.foreignDiscs = _stricmp(line,"Firmware") != 0;
+        }
         else if (_strnicmp(&line[1],"DVDVideoSystem]",sizeof("DVDVideoSystem]")) == 0)
         {
           tokenType = ReadConfigLine(configFile,line);

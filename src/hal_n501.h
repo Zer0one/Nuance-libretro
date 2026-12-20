@@ -27,12 +27,17 @@ void HAL_Reset();
 // The player's settings that the options change. The firmware's HAL fixes the DVD regions and the
 // TV systems the player supports (region 1, NTSC: a US player); the TV system it outputs is kept in
 // the player's EEPROM. regionMask 0 keeps the firmware's region; pal adds PAL to the supported
-// systems and selects PAL output.
+// systems and selects PAL output. foreignDiscs (NUON Disc Region, Auto) lets the firmware start NUON
+// programs signed with a key it lacks, as Korean discs are; false keeps its check.
 struct N501PlayerSettings
 {
   uint16 regionMask = 0;
   bool pal = false;
-  bool operator==(const N501PlayerSettings& o) const { return regionMask == o.regionMask && pal == o.pal; }
+  bool foreignDiscs = true;
+  bool operator==(const N501PlayerSettings& o) const
+  {
+    return regionMask == o.regionMask && pal == o.pal && foreignDiscs == o.foreignDiscs;
+  }
   bool operator!=(const N501PlayerSettings& o) const { return !(*this == o); }
 };
 extern N501PlayerSettings n501Settings;
@@ -65,7 +70,8 @@ bool N501WriteSettingsFile(const uint8* eeprom);
 // N501WriteSettingsFile calls, with or without a file: the player storing its settings (AriesBoard.h, POWER)
 extern uint32 n501SettingsWrites;
 // The settings in the HAL of a copy of the XAA v1.2 flash (2 MB, at $F0000000), as a region free
-// firmware has them. False, and the copy unchanged, if the HAL isn't the one the patch is for.
+// firmware has them, and with foreignDiscs its signature check for NUON discs (NUON Disc Region).
+// False, and that part of the copy unchanged, if the code isn't the one the patch is for.
 bool N501PatchFirmware(uint8* flash, uint32 size);
 // Loads the HAL of the player firmware ROM and points the entries the model leaves to it at its
 // code: IRGETEXTCONTROLEVENT and IRGENERATEEXTCONTROLEVENT, which turn the remote's keys into the

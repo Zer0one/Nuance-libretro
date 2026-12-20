@@ -56,8 +56,15 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Samsung Player, in games, films, menus, Video CDs and audio CDs: the slot holds
   the player's board, flash, EEPROM, drive, front panel, HAL model and
   presentation engine with the machine. One slot format for the three BIOS values
-  (slot revision 10): earlier slots are refused, and so is a slot of another BIOS
+  (slot revision 11): earlier slots are refused, and so is a slot of another BIOS
   value, with a notice, or of another disc.
+- **Samsung DVD-N501: NUON Disc Region (Restart)** (System; `[NUONDiscRegion]`
+  in the macOS app). NUON programs are signed, and the XAA v1.2 firmware knows
+  only the key of the US and European discs. **Auto**, the default, lets it start
+  the discs signed with a key it lacks, such as Jjangguneun Monmallyeo 3 (Korea),
+  which it refused; the others still pass its check. **USA and Europe (Default)**
+  keeps the firmware's check alone. The core's copy of the flash is changed, the
+  file never. Slot revision 11.
 - **Nuance BIOS: Disc Access Mode** (System; `[DiscAccessMode]` in the macOS
   app): **Direct (Nuance)**, the default, as before, or **Emulated Drive**.
   With Emulated Drive the Nuance BIOS's `MediaRead` reads a file by sector from
