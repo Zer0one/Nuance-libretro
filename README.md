@@ -836,7 +836,9 @@ faster, not only smoother:
 | Space Invaders XL, a step of the full fleet, Classic (s) | 0.917 | 0.800 | 0.727 | 0.640 |
 
 The option does not make the machine an Aries 3: Doom's build for that chip
-looks at the chip's identifier. Some programs may misbehave above 100%. The host
+looks at the chip's identifier. Some programs may not start or misbehave above
+100%, above all through the Samsung DVD-N501 firmware (Space Invaders XL does not
+get past its title in LLE). The host
 has more to run, up to about twice as much at 200%; if it cannot keep up, a game
 gains less, while with the Samsung firmware the whole player slows down. Save
 states load at any setting: the option in force applies, not the one they were

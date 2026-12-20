@@ -856,7 +856,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
           {{ "auto", "Automatic" }, { "interpreter", "Interpreter" }, { "jit", "JIT" }}, "auto" },
 #endif
         { "nuance_mpe_clock", "MPE Clock (Overclock)", nullptr,
-          "Speed of the four NUON processors and of their waits for memory. Video, audio, timers, DMA transfers and the disc drive keep their real speed. Above 100%, games that do not wait for the display (Doom, The Next Tetris) run smoother but also play faster, some games may misbehave, and the host needs more power. Applies at once.",
+          "Speed of the four NUON processors and of their waits for memory. Video, audio, timers, DMA transfers and the disc drive keep their real speed. Above 100%, games that do not wait for the display (Doom, The Next Tetris) run smoother but also play faster, some games may not start or may misbehave (above all through the Samsung DVD-N501 firmware), and the host needs more power. Applies at once.",
           nullptr, "system",
           {{ "100", "100% (Native)" }, { "125", "125%" }, { "150", "150%" }, { "200", "200%" }}, "100" },
         { "nuance_disc_drive_speed", "Disc Drive Speed", nullptr,

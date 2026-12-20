@@ -81,7 +81,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   (`src/MpeClock.h`, README "MPE clock"). It applies at once. At 100% the
   machine is the same as before, field by field. Save states hold the fraction
   of a cycle of each MPE and the answers that comm bus devices hold (slot
-  revision 8): earlier slots are refused.
+  revision 8): earlier slots are refused. The option warns that some content
+  may not start above 100%: Space Invaders XL does not get past its title with
+  the Samsung DVD-N501 (LLE) (ROADMAP).
 
 ### Changed
 - BIOS option: **Samsung DVD-N501 (Full Player Experience)**, the original
