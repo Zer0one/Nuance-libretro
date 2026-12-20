@@ -27,16 +27,18 @@ void HAL_Reset();
 // The player's settings that the options change. The firmware's HAL fixes the DVD regions and the
 // TV systems the player supports (region 1, NTSC: a US player); the TV system it outputs is kept in
 // the player's EEPROM. regionMask 0 keeps the firmware's region; pal adds PAL to the supported
-// systems and selects PAL output. foreignDiscs (NUON Disc Region, Auto) lets the firmware start NUON
-// programs signed with a key it lacks, as Korean discs are; false keeps its check.
+// systems and selects PAL output. discAccept (NUON Disc Region): 0 keeps the firmware's signature
+// check, 1 (Auto) accepts NUON programs signed with a key it lacks, as Korean discs are, 2 (Allow
+// Foreign Region) accepts any signature the firmware does not recognise. The program's content is
+// always checked afterwards, so a modified program is still refused.
 struct N501PlayerSettings
 {
   uint16 regionMask = 0;
   bool pal = false;
-  bool foreignDiscs = true;
+  uint8 discAccept = 1;
   bool operator==(const N501PlayerSettings& o) const
   {
-    return regionMask == o.regionMask && pal == o.pal && foreignDiscs == o.foreignDiscs;
+    return regionMask == o.regionMask && pal == o.pal && discAccept == o.discAccept;
   }
   bool operator!=(const N501PlayerSettings& o) const { return !(*this == o); }
 };

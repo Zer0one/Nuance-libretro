@@ -847,8 +847,8 @@ static void RegisterCoreOptions(retro_environment_t cb)
           { "1", "Region 1 (US, Canada, US Territories)" }, { "2", "Region 2 (Europe, Japan, Middle East, South Africa)" }, { "3", "Region 3 (Southeast Asia, South Korea, Taiwan, Hong Kong)" }, { "4", "Region 4 (Latin America, Caribbean, Oceania)" },
           { "5", "Region 5 (Russia, South Asia, Much of Africa)" }, { "6", "Region 6 (Mainland China)" }, { "7", "Region 7 (Reserved)" }, { "8", "Region 8 (International Airlines and Ships)" }}, "firmware" },
         { "nuance_n501_disc_region", "Samsung DVD-N501: NUON Disc Region (Restart)", nullptr,
-          "NUON games and films are signed for a region. Auto keeps the firmware's check for its own region and starts the discs of the others, such as Korean ones. USA and Europe (Default) is the firmware's region alone: it refuses the others. Only Samsung DVD-N501 (Full Player Experience) checks the disc.",
-          nullptr, "system", {{ "auto", "Auto" }, { "firmware", "USA and Europe (Default)" }}, "auto" },
+          "NUON programs are signed, and the player knows only the key of US and European discs. Auto also starts discs signed for another region, such as Korean ones, and still checks the rest. USA and Europe (Default) keeps the player's own check alone. Allow Foreign Region lets the player load discs from regions other than its own; the program's content is still checked, so a modified program is still refused. Only Samsung DVD-N501 (Full Player Experience) checks the disc.",
+          nullptr, "system", {{ "auto", "Auto" }, { "firmware", "USA and Europe (Default)" }, { "allow_foreign", "Allow Foreign Region" }}, "auto" },
 #ifdef NUANCE_CORE_CPU_OPTION
         { "nuance_cpu_engine", "CPU Engine (Reload Content)", nullptr,
           "Select how the NUON processors execute code. Automatic uses the configured engine; it takes the interpreter where the JIT fails its self-test and, outside Apple silicon, for the Samsung DVD-N501 firmware. Reload content to apply.",
@@ -935,7 +935,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_system", "BIOS (Restart); n501|nuon|nuon_player" },
         { "nuance_n501_video_system", "Samsung DVD-N501: DVD Video System (Restart); firmware|pal" },
         { "nuance_n501_dvd_region", "Samsung DVD-N501: DVD Region (Restart); firmware|all|1|2|3|4|5|6|7|8" },
-        { "nuance_n501_disc_region", "Samsung DVD-N501: NUON Disc Region (Restart); auto|firmware" },
+        { "nuance_n501_disc_region", "Samsung DVD-N501: NUON Disc Region (Restart); auto|firmware|allow_foreign" },
 #ifdef NUANCE_DVD_PLAYBACK
         { "nuance_n501_video_decoder", "Samsung DVD-N501: DVD Video Decoder; hardware|ffmpeg" },
 #endif
@@ -1297,7 +1297,8 @@ static N501PlayerSettings SelectedPlayerSettings()
     if (SamsungSystemSelected()) {
         settings.regionMask = SelectedDvdRegion();
         settings.pal = PalProfileSelected();
-        settings.foreignDiscs = strcmp(CoreOption("nuance_n501_disc_region", "auto"), "firmware") != 0;
+        const char* discRegion = CoreOption("nuance_n501_disc_region", "auto");
+        settings.discAccept = !strcmp(discRegion, "firmware") ? 0 : !strcmp(discRegion, "allow_foreign") ? 2 : 1;
     }
     return settings;
 }

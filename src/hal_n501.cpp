@@ -877,23 +877,35 @@ uint32 HexBytes(const char* hex, uint8* const out)
 // The NUON program on a disc (NUON.RUN) is signed; the firmware's ring at $8079BBFC (flash $1CC5C)
 // holds one key for them, VM Labs Application Signing Key 2000-02-18 (key ID F45346AF23C0CC1A),
 // which signs the US and European discs. Korean discs are signed with key 06091C3328159818, which
-// it lacks. The verifier at $807992D4 (flash $1A334) returns 2 for a key that is not in the ring,
-// in mv_s #2,r0 in the delay slot of the branch that leaves; the patch returns 0 there, the result
-// of a valid signature. A signature of a key in the ring is still checked. The same verifier
-// checks the player's own signed files, at $80786B80.
-constexpr uint32 foreignKeyResult = 0x1A3B8;
+// it lacks. The verifier at $807992D4 (flash $1A334) reports a bad signature by returning a code in
+// the delay slot of the branch that leaves: 1 when the signature block fails its first check
+// ($80799334, flash $1A394, mv_s #1,r0), 2 when the disc's key is not in the ring ($80799358, flash
+// $1A3B8, mv_s #2,r0). Writing 0 over the code makes that path report a valid signature instead.
+// Auto clears the key code; Allow Foreign Region clears both. A signature the firmware does accept is
+// still verified, and the program's content is always checked afterwards. The same verifier checks
+// the player's own signed files, at $80786B80.
+struct DiscSignaturePatch { uint32 offset; uint8 code; };
+constexpr DiscSignaturePatch discSignaturePatches[] = {
+  { 0x1A3B8, 0x02 }, // key not in the ring: Auto and Allow Foreign Region
+  { 0x1A394, 0x01 }, // signature not recognised: Allow Foreign Region only
+};
 
 static bool N501PatchDiscKeys(uint8* const flash, const uint32 size)
 {
-  if(!n501Settings.foreignDiscs)
-    return true;
-  if(foreignKeyResult + 2 > size || flash[foreignKeyResult] != 0xDC || flash[foreignKeyResult + 1] != 0x02)
+  const uint32 count = n501Settings.discAccept >= 2 ? 2 : n501Settings.discAccept;
+  for(uint32 i = 0; i < count; i++)
   {
-    fprintf(stderr, "N501: the firmware's signature check differs at flash $%X; NUON Disc Region not applied\n", foreignKeyResult);
-    return false;
+    const DiscSignaturePatch& patch = discSignaturePatches[i];
+    if(patch.offset + 2 > size || flash[patch.offset] != 0xDC || flash[patch.offset + 1] != patch.code)
+    {
+      fprintf(stderr, "N501: the firmware's signature check differs at flash $%X; NUON Disc Region not applied\n", patch.offset);
+      return false;
+    }
+    flash[patch.offset + 1] = 0x00; // mv_s #0,r0
   }
-  flash[foreignKeyResult + 1] = 0x00; // mv_s #0,r0
-  fprintf(stderr, "N501: firmware starts NUON discs signed with keys it lacks\n");
+  if(count)
+    fprintf(stderr, "N501: NUON disc signatures accepted (%s)\n",
+            n501Settings.discAccept >= 2 ? "any unrecognised signature (foreign region)" : "keys the firmware lacks");
   return true;
 }
 
@@ -937,7 +949,7 @@ void HAL_TransferState(StateIO& io)
 {
   io.values(settings);
   io.values(nv);
-  io.fields(bNVLoaded, bNVReadOnly, fileTvSystem, n501Settings.regionMask, n501Settings.pal, n501Settings.foreignDiscs);
+  io.fields(bNVLoaded, bNVReadOnly, fileTvSystem, n501Settings.regionMask, n501Settings.pal, n501Settings.discAccept);
   {
     std::lock_guard<std::mutex> lock(irLock);
     io.values(irQueue);

@@ -63,8 +63,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   only the key of the US and European discs. **Auto**, the default, lets it start
   the discs signed with a key it lacks, such as Jjangguneun Monmallyeo 3 (Korea),
   which it refused; the others still pass its check. **USA and Europe (Default)**
-  keeps the firmware's check alone. The core's copy of the flash is changed, the
-  file never. Slot revision 11.
+  keeps the firmware's check alone. **Allow Foreign Region** lets the player load
+  discs from regions other than its own; the program's content is still checked,
+  so a modified program is still refused. The core's copy of the flash is changed,
+  the file never. Slot revision 12.
 - **Nuance BIOS: Disc Access Mode** (System; `[DiscAccessMode]` in the macOS
   app): **Direct (Nuance)**, the default, as before, or **Emulated Drive**.
   With Emulated Drive the Nuance BIOS's `MediaRead` reads a file by sector from
