@@ -26,6 +26,8 @@ extern void (*onMissingCommDevice)(uint32 sender, uint32 target);
 bool DiscDriveHasModeledLeadIn();
 bool DiscDriveCdiModelled();
 void ResetAriesScanout();
+class StateIO;
+void TransferAriesScanout(StateIO &io); // save states
 void WriteAriesRasterTiming(uint32 reg, uint32 data);
 bool StartAriesControllers(uint32 word);
 uint32 AriesControllerStatus();

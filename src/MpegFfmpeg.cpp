@@ -45,65 +45,64 @@ public:
 
   void Reset() override
   {
-    data.clear();
-    scanned = 0;
-    slices = false;
-    fieldPicture = false;
-    pictureEnd = 0;
-    taken = haveFrame = false;
+    stream.data.clear();
+    stream.scanned = 0;
+    stream.slices = false;
+    stream.fieldPicture = false;
+    stream.pictureEnd = 0;
+    stream.taken = haveFrame = false;
+    waitForKey = false;
     if(context)
       avcodec_flush_buffers(context);
   }
 
   void Receive(const uint64 position, const uint8 a, const uint8 b) override
   {
-    if(data.empty())
-      dataStart = position;
-    data.push_back(a);
-    data.push_back(b);
+    if(stream.data.empty())
+      stream.dataStart = position;
+    stream.data.push_back(a);
+    stream.data.push_back(b);
     Scan();
   }
 
   bool TakePicture(const uint64 position) override
   {
     // The end may have been read ahead, and the picture decoded already
-    const bool ended = pictureEnd >= position;
+    const bool ended = stream.pictureEnd >= position;
     // FFmpeg takes every picture: the MPEG hardware model never decodes one in its place. A picture
     // FFmpeg cannot decode (before a sequence header, or without the reference pictures it needs, as
     // after a jump) leaves the frame as it was. Fields of a frame coded one by one are not handled
     // yet (no test disc has them): the user is told once.
-    if((ended ? endedFieldPicture : fieldPicture) && !fieldNoticeShown)
+    if((ended ? stream.endedFieldPicture : stream.fieldPicture) && !fieldNoticeShown)
     {
       fieldNoticeShown = true;
       EngineNotice("Field-coded MPEG-2 pictures not supported with DVD Video Decoder: FFmpeg");
     }
     if(!ended)
       haveFrame = false;
-    taken = true;
-    planes[0] = planes[1] = {};
-    takenAt = position;
+    stream.taken = true;
+    stream.planes[0] = stream.planes[1] = {};
+    stream.takenAt = position;
     return true;
   }
 
   bool PictureEnd(uint64& position) override
   {
-    if(pictureEnd < takenAt)
+    if(stream.pictureEnd < stream.takenAt)
       return false;
-    position = pictureEnd;
+    position = stream.pictureEnd;
     return true;
   }
 
   void Destination(const bool chroma, const uint32 base, const uint32 stride) override
   {
-    if(!taken)
+    if(!stream.taken)
       return;
-    planes[chroma] = { base, stride };
+    stream.planes[chroma] = { base, stride };
     Store();
   }
 
 private:
-  struct Plane { uint32 base, stride; };
-
   void Close()
   {
     avcodec_free_context(&context);
@@ -114,41 +113,41 @@ private:
   // Look for start codes. The first one after the slices ends the picture
   void Scan()
   {
-    while(scanned + 4 <= data.size())
+    while(stream.scanned + 4 <= stream.data.size())
     {
-      if(data[scanned] || data[scanned + 1] || data[scanned + 2] != 1)
+      if(stream.data[stream.scanned] || stream.data[stream.scanned + 1] || stream.data[stream.scanned + 2] != 1)
       {
-        scanned++;
+        stream.scanned++;
         continue;
       }
-      const uint8 code = data[scanned + 3];
+      const uint8 code = stream.data[stream.scanned + 3];
       const bool extension = code == EXTENSION_START_CODE;
-      if(extension && scanned + 7 > data.size())
+      if(extension && stream.scanned + 7 > stream.data.size())
         return; // the fields read below have not arrived
       if(code != PICTURE_START_CODE && code <= LAST_SLICE_START_CODE)
-        slices = true;
+        stream.slices = true;
       else
       {
-        if(slices)
+        if(stream.slices)
           EndPicture();
         if(code == PICTURE_START_CODE)
-          fieldPicture = false;
-        else if(extension && (data[scanned + 4] >> 4) == PICTURE_CODING_EXTENSION)
-          fieldPicture = (data[scanned + 6] & 3) != 3; // picture_structure
+          stream.fieldPicture = false;
+        else if(extension && (stream.data[stream.scanned + 4] >> 4) == PICTURE_CODING_EXTENSION)
+          stream.fieldPicture = (stream.data[stream.scanned + 6] & 3) != 3; // picture_structure
       }
-      scanned += 4;
+      stream.scanned += 4;
     }
   }
 
   void EndPicture()
   {
-    pictureEnd = dataStart + scanned;
-    endedFieldPicture = fieldPicture;
-    Decode((int)scanned);
-    data.erase(data.begin(), data.begin() + scanned);
-    dataStart += scanned;
-    scanned = 0;
-    slices = false;
+    stream.pictureEnd = stream.dataStart + stream.scanned;
+    stream.endedFieldPicture = stream.fieldPicture;
+    Decode((int)stream.scanned);
+    stream.data.erase(stream.data.begin(), stream.data.begin() + stream.scanned);
+    stream.dataStart += stream.scanned;
+    stream.scanned = 0;
+    stream.slices = false;
     Store();
   }
 
@@ -157,55 +156,49 @@ private:
     haveFrame = false;
     if(!context || av_new_packet(packet, size) < 0)
       return;
-    std::copy_n(data.begin(), size, packet->data);
+    std::copy_n(stream.data.begin(), size, packet->data);
     const int sent = avcodec_send_packet(context, packet);
     av_packet_unref(packet);
     if(sent < 0)
       return;
     // None for the first field of a frame
     haveFrame = avcodec_receive_frame(context, frame) >= 0 && frame->format == AV_PIX_FMT_YUV420P;
+    if(haveFrame && frame->pict_type == AV_PICTURE_TYPE_I)
+      waitForKey = false;
+    haveFrame &= !waitForKey;
   }
 
   // The frame is in SDRAM as a raster of luminance and a raster of Cr, Cb pairs
   void Store()
   {
-    if(!taken || !haveFrame || !planes[0].stride || !planes[1].stride || pictureEnd < takenAt)
+    if(!stream.taken || !haveFrame || !stream.planes[0].stride || !stream.planes[1].stride || stream.pictureEnd < stream.takenAt)
       return;
     const uint32 width = (uint32)frame->width, height = (uint32)frame->height;
-    for(const Plane& plane : planes)
+    for(const Plane& plane : stream.planes)
       if(width > plane.stride || (plane.base & (MAIN_BUS_SIZE - 1)) + plane.stride * height > MAIN_BUS_SIZE)
         return;
     uint8* const memory = nuonEnv.mainBusDRAM;
     for(uint32 y = 0; y < height; y++)
-      std::copy_n(frame->data[0] + y * frame->linesize[0], width, memory + (planes[0].base & (MAIN_BUS_SIZE - 1)) + y * planes[0].stride);
+      std::copy_n(frame->data[0] + y * frame->linesize[0], width, memory + (stream.planes[0].base & (MAIN_BUS_SIZE - 1)) + y * stream.planes[0].stride);
     for(uint32 y = 0; y < height / 2; y++)
     {
       const uint8* const cb = frame->data[1] + y * frame->linesize[1];
       const uint8* const cr = frame->data[2] + y * frame->linesize[2];
-      uint8* const to = memory + (planes[1].base & (MAIN_BUS_SIZE - 1)) + y * planes[1].stride;
+      uint8* const to = memory + (stream.planes[1].base & (MAIN_BUS_SIZE - 1)) + y * stream.planes[1].stride;
       for(uint32 x = 0; x < width / 2; x++)
       {
         to[x * 2] = cr[x];
         to[x * 2 + 1] = cb[x];
       }
     }
-    taken = haveFrame = false;
+    stream.taken = haveFrame = false;
   }
 
   AVCodecContext* context = nullptr;
   AVPacket* packet = nullptr;
   AVFrame* frame = nullptr;
-  std::vector<uint8> data;             // received and not yet given to FFmpeg
-  size_t scanned = 0;
-  uint64 dataStart = 0;                // their position in the stream
-  bool slices = false;                 // the data hold slices of the current picture
-  bool fieldPicture = false;           // a picture is one field
-  uint64 pictureEnd = 0;               // of the last complete picture
-  bool endedFieldPicture = false;
-  bool taken = false, haveFrame = false;
-  uint64 takenAt = 0;
+  bool haveFrame = false;
   bool fieldNoticeShown = false;
-  Plane planes[2] = {};
 };
 
 }

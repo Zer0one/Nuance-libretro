@@ -76,6 +76,7 @@ struct Pace {
     bool active = false;          // the last field ran at this pace
     bool keepUp = false;          // the clock keeps up with host time (a game), else the machine slows down
     uint64 guestBase = 0;         // guest time (usec) at cycle 0
+    bool restored = false;        // guestBase comes from a saved state
     uint64 lookedUs = 0;          // host time of the last look
     int64_t dueUs = 0;            // host time at which the field is due
     bool fieldOpen = false;       // the field has not ended yet
@@ -164,8 +165,11 @@ bool WriteAriesTimer0(uint32 reload)
 
 EmulationTimingState CaptureEmulationTiming()
 {
-    const auto clock = CaptureGuestClock(useconds_since_start());
+    auto clock = CaptureGuestClock(useconds_since_start());
     EnsureSchedulerStarted(clock.elapsedUs);
+    // Between two fields guest time can follow host time, also while the frontend is paused: the
+    // machine is where its own clock is.
+    if (pace.active || pace.restored) clock.elapsedUs = pace.guestBase + MachineTimeUs();
     return {clock, scheduler, {nuonEnv.timer_rate[0], nuonEnv.timer_rate[1], nuonEnv.timer_rate[2]}};
 }
 
@@ -174,6 +178,8 @@ void RestoreEmulationTiming(const EmulationTimingState &state)
     RestoreGuestClock(state.clock, useconds_since_start());
     scheduler = state.scheduler;
     pace = {};
+    pace.restored = true;
+    pace.guestBase = state.clock.elapsedUs - state.scheduler.schedulerCycle / MACHINE_CYCLES_PER_USEC;
     std::copy(state.timerRates.begin(), state.timerRates.end(), nuonEnv.timer_rate);
     schedulerEpoch = ++emuClockEpoch;
     lastHostTimingCheck = 0;
@@ -255,8 +261,9 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
     uint64 nextPoll = 0;
     if (paced) {
         if (!pace.active) {
+            const uint64 guestBase = pace.restored ? pace.guestBase : guestStart - schedulerCycle / MACHINE_CYCLES_PER_USEC;
             pace = {};
-            pace.guestBase = guestStart - schedulerCycle / MACHINE_CYCLES_PER_USEC;
+            pace.guestBase = guestBase;
         }
         pace.keepUp = keepUp;
         followMachineClock();
@@ -522,7 +529,7 @@ MachineFieldEnd RunMachineField(const MachineFieldOptions &options)
     // presentation engine and a program's CD in the drive keep the clock going
     // while the MPEs wait; a game keeps up with host time.
     if (options.fastForward && options.fastClockRate == 0.0) {
-        pace.active = false;
+        pace.active = pace.restored = false;
         return RunField<false>(options, false);
     }
     return RunField<true>(options, !(nuonEnv.bPEPump || DiscDriveCdiModelled()));

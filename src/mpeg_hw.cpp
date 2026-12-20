@@ -1242,6 +1242,27 @@ void MpegHW_TransferState(StateIO& io, const bool apply)
     for(auto& row : component)
       io.values(row);
   io.fields(m.haveResidual, inUse, coprFlags);
+  io.fields(b.pictureTaken, b.received);
+  if(!io.reading())
+  {
+    bool decoder = mpegPictureDecoder != nullptr;
+    io.scalar(decoder);
+    if(decoder)
+      mpegPictureDecoder->TransferState(io, false);
+  }
+  else
+  {
+    bool decoder = false;
+    io.scalar(decoder);
+    //the decoder's part comes last: without a decoder now, the hardware model goes on with the picture
+    if(decoder && mpegPictureDecoder)
+      mpegPictureDecoder->TransferState(io, apply);
+    else if(decoder)
+      MpegPictureDecoder::SkipState(io);
+    if(apply && mpegPictureDecoder && !decoder)
+      mpegPictureDecoder->Reset();
+    b.pictureTaken &= decoder && mpegPictureDecoder;
+  }
 
   if(b.rd > 7 || b.rd > b.fifo.size() * 8 || b.mcuWrite > 1 || b.vdmaOffset[0] > 14 || b.vdmaOffset[1] > 14 ||
      (coprFlags & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)))

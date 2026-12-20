@@ -3,6 +3,7 @@
 #include "comm.h"
 #include "joystick.h"
 #include "MachineEvent.h"
+#include "LibretroStateIO.h"
 #include <limits>
 
 // Both controller ports share the clock. Port 2's output is latched before
@@ -143,6 +144,13 @@ struct AriesControllerBus {
         }
         p.reply = true;
         return true;
+    }
+
+    void TransferState(StateIO &io) {
+        io.fields(next, sent);
+        for (auto &p : ports)
+            io.fields(p.alive, p.id, p.discoveryId, p.channel, p.requestBit, p.reply, p.data, p.state);
+        for (auto &i : inputs) io.fields(i.buttons, i.x, i.y);
     }
 
     bool Start(const AriesBusConfig &bus, uint32 first, uint64 cycle) {

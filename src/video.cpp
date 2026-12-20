@@ -15,6 +15,7 @@
 #include "NuonMemoryMap.h"
 #include "ShaderProgram.h"
 #include "EngineLog.h"
+#include "LibretroStateIO.h"
 #include "video.h"
 #include "AriesDisplayDma.h"
 #ifdef LIBRETRO
@@ -2121,6 +2122,33 @@ unsigned perfVidSyncFields = 0; // fields the game asked to wait for, summed
 static uint32 scheduleFps = 0;
 static double frameLimitDue = 0.0;
 
+
+void TransferVidChannel(StateIO &io, VidChannel &c)
+{
+  io.fields(c.dmaflags, c.base, c.dest_xoff, c.dest_yoff, c.dest_width, c.dest_height,
+            c.src_xoff, c.src_yoff, c.src_width, c.src_height, c.clut_select, c.alpha, c.vfilter, c.hfilter);
+  io.values(c.reserved);
+}
+
+void TransferPresentation(StateIO &io)
+{
+  io.scalar(bPresentation);
+  TransferVidChannel(io, presentationMainChannel);
+  TransferVidChannel(io, presentationOverlayChannel);
+  io.fields(bPresentationMainChannelActive, bPresentationOverlayChannelActive, presentationChannelState);
+  io.fields(presentationChroma, presentationFrameHeight, presentationTop, presentationShownHeight);
+  auto &c = presentationColumns;
+  io.fields(c.stride, c.left, c.shownWidth, c.step, c.x);
+  uint32 main = PE_HostPicture(presentationPixels), overlay = PE_HostPicture(presentationOverlayPixels);
+  io.fields(main, overlay);
+  if(io.reading())
+  {
+    presentationPixels = PE_HostPicturePixels(main);
+    presentationOverlayPixels = PE_HostPicturePixels(overlay);
+    if((main && !presentationPixels) || (overlay && !presentationOverlayPixels))
+      io.reject();
+  }
+}
 
 void CaptureVideoState(LibretroVideoState &s)
 {

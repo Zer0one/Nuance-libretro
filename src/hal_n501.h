@@ -91,6 +91,9 @@ const char* RemoteKeyName(uint8 key);
 // While set, RemoteKey hands each key number pressed to this instead of pressing it: a frontend that
 // changes its input only between frames presses it at the next frame (FrameLoop.h)
 extern void (*remoteKeyHook)(uint8 key);
+// Save states: the HAL model, with the player's settings and the DVD region and TV system it runs with
+class StateIO;
+void HAL_TransferState(StateIO& io);
 // Disc type the drive reports (DRIVEGETDETECTEDDISKTYPE): 0 for the DVD image in the player, -2
 // for no disc. The N501 PE takes 1 as a dual layer DVD, 2 as a CD and 3 as a video CD.
 int32 HAL_DetectedDiscType();

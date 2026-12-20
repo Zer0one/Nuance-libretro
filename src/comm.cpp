@@ -131,6 +131,15 @@ void ResetAriesScanout()
   scanout = {};
 }
 
+void TransferAriesScanout(StateIO &io)
+{
+  auto &v = scanout;
+  auto &d = v.main;
+  io.fields(d.base, d.chroma, d.layout, d.fetch, d.lines, d.columns, d.phase, d.step);
+  io.fields(v.mainWindow.left, v.mainWindow.right, v.mainWindow.top, v.mainWindow.bottom,
+            v.originX, v.originY, v.mode, v.videoEnabled, v.mainEnabled, v.fieldComplete);
+}
+
 static void UpdateAriesScanout()
 {
   const auto &v = scanout;

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "basetypes.h"
+#include "LibretroStateIO.h"
+#include <vector>
 
 // Optional high-level replacement for the macroblock work of the MPEG hardware: FFmpeg
 // decodes whole pictures from the bits that the bit shifter receives. The MPEG driver on
@@ -36,6 +38,50 @@ public:
   virtual bool PictureEnd(uint64& position) = 0; // false until its data have arrived
   // The driver writes a macroblock to a plane of the frame at base
   virtual void Destination(bool chroma, uint32 base, uint32 stride) = 0;
+  // Save states. Read with apply, the state is put in place. The pictures that the next ones refer
+  // to are not in it: the frames stay as they are until the next picture that needs none.
+  void TransferState(StateIO& io, const bool apply)
+  {
+    Stream s = stream;
+    s.Transfer(io);
+    if(apply && io.good())
+    {
+      Reset();
+      stream = std::move(s);
+      waitForKey = true;
+    }
+  }
+  static void SkipState(StateIO& io)
+  {
+    Stream s;
+    s.Transfer(io);
+  }
+
+protected:
+  struct Plane { uint32 base, stride; };
+  struct Stream
+  {
+    std::vector<uint8> data;             // received and not yet given to the decoder
+    uint32 scanned = 0;
+    uint64 dataStart = 0;                // their position in the stream
+    bool slices = false;                 // the data hold slices of the current picture
+    bool fieldPicture = false;           // a picture is one field
+    uint64 pictureEnd = 0;               // of the last complete picture
+    bool endedFieldPicture = false;
+    bool taken = false;
+    uint64 takenAt = 0;
+    Plane planes[2] = {};
+    void Transfer(StateIO& io)
+    {
+      io.blob(data, 4U << 20);
+      io.fields(scanned, dataStart, slices, fieldPicture, pictureEnd, endedFieldPicture, taken, takenAt,
+                planes[0].base, planes[0].stride, planes[1].base, planes[1].stride);
+      if(scanned > data.size())
+        io.reject();
+    }
+  };
+  Stream stream;
+  bool waitForKey = false; // no picture to refer to since a saved state
 };
 
 // Null: the MPEG hardware model decodes every macroblock

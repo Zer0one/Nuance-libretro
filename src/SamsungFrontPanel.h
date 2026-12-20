@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include "LibretroStateIO.h"
 
 // What the front display shows, for any frontend to present (SamsungFrontPanel::View).
 struct SamsungFrontPanelView {
@@ -25,6 +26,11 @@ struct SamsungFrontPanel {
     SamsungFrontPanelView View() const;
     // The libretro core's overlay (SamsungFrontPanel.cpp).
     void Draw(unsigned width, unsigned height) const;
+
+    void TransferState(StateIO &io) {
+        io.fields(initialized, state, medium, indicators, repeat, special, speed, intensity);
+        io.values(numbers);
+    }
 
     bool initialized = false;
     uint8_t state = 0, medium = 0, indicators = 0, repeat = 0;

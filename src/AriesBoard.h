@@ -67,6 +67,16 @@ bool PlayerFirmwareRunning();
 // video and audio.
 bool PlayerDrivesAriesDevices();
 
+// Save states (LLE and HLE): the board with the drive, the tray and the remote, written or put in
+// place. The media are the mounted ones: the slot's disc must be the same (SamsungMediumIdentity).
+// After a rejected read the caller puts the state from before back.
+class StateIO;
+void TransferSamsungBoard(StateIO &io);
+// The audio DMA of a slot just read stays within the main bus memory, with the registers in bus
+bool PlayerAudioConsistent(const struct AriesBusConfig &bus);
+// False without a disc; id tells the player's disc from another
+bool SamsungMediumIdentity(uint32 &id);
+
 // Disc tray and medium, for the host's disc control.
 bool SamsungPlayerHasMedia();
 // The player's tray command: MIC2 command 07 or 08 in Full, TRAYOPEN or TRAYCLOSE in Fast. Closing

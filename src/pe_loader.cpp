@@ -24,6 +24,7 @@
 #include "player_rom.h"
 #include "hal_n501.h"
 #include "iso9660.h"
+#include "LibretroStateIO.h"
 
 // Disc images can be larger than 2 GB
 #if defined(_MSC_VER)
@@ -1078,6 +1079,9 @@ void PumpTimer(const uint32 which, const bool bRefresh)
     nuonEnv.mpe[i].TriggerInterrupt(bit);
 }
 
+uint8 semaphores[256]; // of the DMA controller
+uint8 semaphoreRegister;
+
 void InvalidateCode()
 {
   for(uint32 i = 0; i < 4; i++)
@@ -1217,6 +1221,133 @@ void PE_KeepWindows(const uint32 packet[4])
     bWindowsKept = true;
   }
   windowsSet = now;
+}
+
+void PE_TransferState(StateIO& io)
+{
+  io.fields(bLoaded, nuonEnv.bPEPump, nuonEnv.bPEVideoInterrupt, n501PalRaster);
+  io.values(savedPETable);
+  io.values(savedHALTable);
+  io.values(savedIRAM);
+  io.values(savedDTRAM);
+  io.fields(savedMPE3.intvec1, savedMPE3.intvec2, savedMPE3.intctl, savedMPE3.inten1, savedMPE3.inten2sel, savedMPE3.sp);
+  io.fields(peTimeCounted, timerPre, halTable);
+  io.values(savedTimerRate);
+  for(SystemTimer& t : timer)
+  {
+    io.fields(t.bRunning, t.clocks, t.start, t.due, t.raised);
+    if(t.bRunning && !t.clocks)
+      io.reject();
+  }
+  io.values(semaphores);
+  io.scalar(semaphoreRegister);
+  io.values(lastSeek);
+  io.scalar(discFileSector);
+
+  io.fields(audioDMABase, audioDMACtrl, bAudio, audioFrameBytes, audioRightOffset, audioSSCtrl, audioHalfFrames, audioStart, audioDue, audioRaised);
+  if(io.reading())
+  {
+    delete[] audioPeriod;
+    audioPeriod = nullptr;
+    if(bAudio && (!audioHalfFrames || audioHalfFrames > 65536))
+    {
+      bAudio = false;
+      io.reject();
+    }
+    if(bAudio)
+      audioPeriod = new uint8[audioHalfFrames * 4];
+  }
+  //the program's buffer, as the memory it is in and the place there
+  uint32 bank = nuonEnv.AudioMemoryBank(savedAudio.buffer), offset = savedAudio.buffer ? uint32(savedAudio.buffer - nuonEnv.AudioMemory(bank)) : 0;
+  io.fields(savedAudio.rate, savedAudio.bufferSize, savedAudio.channelMode, savedAudio.oldChannelMode, bank, offset);
+  if(io.reading())
+  {
+    uint8* const memory = nuonEnv.AudioMemory(bank, offset);
+    savedAudio.buffer = memory ? memory + offset : nullptr;
+  }
+
+  io.fields(vidVint, videoPalRaster, videoStart, videoLine, videoLastLine, bVidVintNew);
+  io.fields(vdgCtrl1, vdgPixVstart, vdgPixVend, vdgPixPlen, vdgOsdHstart, vdgOsdHend, vdgOsdVstart, vdgOsdVend);
+  io.fields(dmacMainBase, dmacMainBase2, dmacMainStep, dmacMainLine, dmacMainFetch, dmacMainFormat, dmacMainRows, dmacMainPhase,
+            dmacOsdBase, dmacSpBase, dmacHighlightBase);
+  io.scalar(peApertureHeight);
+  if(peApertureHeight != VIDEO_HEIGHT_NTSC && peApertureHeight != VIDEO_HEIGHT_PAL)
+    io.reject();
+  io.values(vdgRegs2);
+  for(auto& channel : dmacRegs)
+    io.values(channel);
+  io.values(keptWindows);
+  io.fields(bWindowsKept, windowsSet, bDisplayFrameKnown, bDisplayTaken, displayField);
+
+  //the subpicture's fields, and the overlay composed last
+  for(SpField* const fields : { spField, spShown })
+    for(uint32 i = 0; i < 2; i++)
+    {
+      SpField& f = fields[i];
+      io.fields(f.bValid, f.address, f.hstart, f.hend, f.vstart, f.vend, f.color, f.contrast, f.clutFirst);
+      if(f.bValid && (f.address < MAIN_BUS_BASE || f.address - MAIN_BUS_BASE >= MAIN_BUS_SIZE || f.clutFirst > 0xF0))
+        io.reject();
+      if(!io.length(f.highlights, 16, 60))
+        return;
+      for(SpHighlight& h : f.highlights)
+      {
+        io.fields(h.vstart, h.vend, h.entries);
+        for(auto& entry : h.entry)
+          io.values(entry);
+        if(h.entries > std::size(h.entry))
+          io.reject();
+      }
+    }
+  io.values(spFieldsSinceSetup);
+  io.fields(spCurrentField, bOsdFetchSetUp, spPixelsShown);
+  if(spCurrentField > 1 || spPixelsShown > 1)
+  {
+    io.reject();
+    spCurrentField = spPixelsShown = 0;
+  }
+  std::vector<uint32>& overlay = spPixels[spPixelsShown];
+  if(!io.length(overlay, SP_WIDTH * VIDEO_HEIGHT_PAL, 4))
+    return;
+  io.bytes(overlay.data(), overlay.size() * 4);
+
+  //the film's frames
+  for(FilmFrame& film : filmFrame)
+  {
+    io.fields(film.base, film.chroma, film.pitch, film.rows);
+    io.blob(film.pixels, PRESENTATION_CHROMA * 3 / 2);
+    if(film.pitch > ALLOCATED_TEXTURE_WIDTH || film.rows > VIDEO_HEIGHT_PAL || (film.rows && film.pixels.size() != PRESENTATION_CHROMA * 3 / 2))
+    {
+      film.rows = 0;
+      io.reject();
+    }
+  }
+  io.scalar(filmFetched);
+  if(filmFetched > 1)
+  {
+    filmFetched = 0;
+    io.reject();
+  }
+}
+
+uint32 PE_HostPicture(const uint8* const pixels)
+{
+  for(uint32 i = 0; pixels && i < 2; i++)
+  {
+    if(pixels == filmFrame[i].pixels.data())
+      return 1 + i;
+    if(pixels == (const uint8*)spPixels[i].data())
+      return 3 + i;
+  }
+  return 0;
+}
+
+const uint8* PE_HostPicturePixels(const uint32 picture)
+{
+  if(picture == 1 || picture == 2)
+    return filmFrame[picture - 1].pixels.empty() ? nullptr : filmFrame[picture - 1].pixels.data();
+  if(picture == 3 || picture == 4)
+    return spPixels[picture - 3].empty() ? nullptr : (const uint8*)spPixels[picture - 3].data();
+  return nullptr;
 }
 
 bool PE_WindowsKept()
@@ -1694,8 +1825,6 @@ bool PE_CommDevice(const uint32 source, const uint32 target, const uint32 packet
   {
     //DMA controller: up to four commands; the MCU semaphore commands and every command with
     //bit 31 set are answered with one packet
-    static uint8 semaphores[256];
-    static uint8 semaphoreRegister;
     PE_SetDisplayRegisters(target, packet);
     for(uint32 i = 0; i < 4; i++)
     {

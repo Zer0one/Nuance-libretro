@@ -58,6 +58,16 @@ struct DiscDrive
   }
   std::optional<uint32_t> lastPosition;
 
+  // All but the medium and the frame on its way, which the caller gives back
+  void TransferState(StateIO &io)
+  {
+    io.fields(halModel, programDisc, halCdiMode, trayOpen, mediaSince, sectorsRead, readFailed);
+    io.optional(requestedSector);
+    io.fields(nextPacket, mediumSize, sector, offset, continuing, readGeneration);
+    io.optional(lastPosition);
+    if (offset >= frame.bytes.size() || offset % 16) io.reject();
+  }
+
   void SetTray(bool open, uint64_t cycle)
   {
     if (trayOpen == open) return;

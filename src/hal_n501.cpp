@@ -13,6 +13,7 @@
 #include "AriesBoard.h"
 #include "SamsungFrontDisplay.h"
 #include "EngineLog.h"
+#include "LibretroStateIO.h"
 
 extern NuonEnvironment nuonEnv;
 
@@ -906,6 +907,25 @@ bool N501PatchFirmware(uint8* const flash, const uint32 size)
   }
   fprintf(stderr, "N501: firmware HAL set to DVD region mask $%02X, %s\n", region, n501Settings.pal ? "NTSC and PAL" : "NTSC");
   return true;
+}
+
+void HAL_TransferState(StateIO& io)
+{
+  io.values(settings);
+  io.values(nv);
+  io.fields(bNVLoaded, bNVReadOnly, fileTvSystem, n501Settings.regionMask, n501Settings.pal);
+  {
+    std::lock_guard<std::mutex> lock(irLock);
+    io.values(irQueue);
+    io.fields(irHead, irCount);
+    if(irHead >= IR_QUEUE_SIZE || irCount > IR_QUEUE_SIZE)
+    {
+      irHead = irCount = 0;
+      io.reject();
+    }
+  }
+  io.fields(irMode, frontDisplay.mode, frontDisplay.noDiscTimer, frontDisplayTimer);
+  io.values(frontDisplay.cache);
 }
 
 void HAL_InstallROMEntries(MPE& mpe)

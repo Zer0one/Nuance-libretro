@@ -10,6 +10,14 @@ struct SamsungSpb {
     std::array<uint8, 128> encoderRegisters{};
     std::optional<unsigned> encoderNext;
 
+    void TransferState(StateIO &io) {
+        eeprom.TransferState(io);
+        io.values(command);
+        io.scalar(completed);
+        io.values(encoderRegisters);
+        io.optional(encoderNext);
+    }
+
     bool WriteEncoder(const uint32 (&words)[4]) {
         const bool start = (words[0] >> 16) == 0x0388;
         if (start && ((words[0] >> 8) & 7) != 1) return false;

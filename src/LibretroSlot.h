@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include "joystick.h"
 
@@ -15,11 +16,16 @@ struct SlotInput {
     bool controllerReady, scoresReady;
 };
 
+// What a slot belongs to: another one refuses it. The boot file of the two BIOS values with the
+// Samsung player is the player's firmware.
 struct SlotContent {
-    uint32_t boot, volume;
+    enum System : uint32_t { Nuance, SamsungHle, SamsungLle };
+    uint32_t system, boot, volume;
     bool disc;
 };
 
 size_t GameplaySlotSize();
+// The BIOS value (SlotContent::System) of a slot of this build's format
+std::optional<uint32_t> GameplaySlotSystem(const void *data, size_t size);
 bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotContent &content);
 bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const SlotContent &content, const std::string &bootPrefix);

@@ -10,6 +10,7 @@
 #include "CdSector.h"
 #include "DiscSource.h"
 #include "DiscSpeed.h"
+#include "LibretroStateIO.h"
 
 // Absolute MSF 00:02:00 corresponds to logical sector zero. Track alignment in a
 // CHD is storage padding and must never enter the TOC or the PCM stream.
@@ -142,6 +143,21 @@ public:
         offset = cursor.offset;
         cycleRemainder = cursor.remainder;
         return true;
+    }
+    void TransferState(StateIO &io) {
+        Cursor cursor = Where();
+        io.fields(cursor.position, cursor.offset, cursor.remainder, tocEntry, codedWidth, codedHeight);
+        if (io.reading() && io.good() && !Resume(cursor)) io.reject();
+    }
+    // Tells the disc from another: its tracks and the sector with a data disc's volume descriptor
+    uint32_t Identity() {
+        uint32_t id = uint32_t(tracks.size());
+        const auto add = [&id](uint32_t v) { for (unsigned i = 0; i < 32; i += 8) id = (id ^ (v >> i & 255)) * 16777619u; };
+        for (const Track& t : tracks) { add(t.first); add(t.index1); add(t.end); add(t.audio); }
+        Frame volume;
+        if (!tracks.front().audio && Read(tracks.front().index1 + 16, volume))
+            for (const uint8_t byte : volume) id = (id ^ byte) * 16777619u;
+        return id;
     }
     std::array<uint8_t,5> ReadToc() {
         // MIC2 command 42 returns a five-byte lead-in Q descriptor. Command

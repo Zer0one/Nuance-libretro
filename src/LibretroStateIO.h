@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <type_traits>
 
@@ -51,6 +52,14 @@ public:
     }
     template<class... Ts> void fields(Ts &...vs) { (scalar(vs), ...); }
     template<class A> void values(A &a) { for (auto &v : a) scalar(v); }
+    template<class T> void optional(std::optional<T> &v) {
+        bool has = v.has_value();
+        scalar(has);
+        if (!has) { if (reading()) v.reset(); return; }
+        T value = v.value_or(T{});
+        scalar(value);
+        if (reading()) v = value;
+    }
     template<class C> bool length(C &items, size_t max, size_t minBytes) {
         if (!reading() && items.size() > max) { reject(); return false; }
         uint32_t n = static_cast<uint32_t>(items.size());

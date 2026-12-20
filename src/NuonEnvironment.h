@@ -123,7 +123,7 @@ struct AriesBusConfig
   static constexpr uint32 CdiGetIntermediateMaster = 6;
   uint32 cdiCommand = CdiHalt;
   uint32 cdiReadGeneration = 0;
-  // Only used by the original player firmware, which has no Save State support.
+  // Only used by the original player firmware.
   static constexpr unsigned NoCdiReceiver = 4;
   unsigned pendingCdiReceiver = NoCdiReceiver;
   uint32 cdiSectorId = 0;
@@ -298,6 +298,10 @@ public:
   // build consumes the same ring from its miniaudio callback.
   uint32 DrainAudioRing(int16_t* dst, uint32 maxFrames);
 
+  // The memory that a program's audio buffer is in: the MPEs' local memory (0-3), the main bus (4) or
+  // the system bus (5); 6 for none. AudioMemory is nullptr for none and for an offset outside it.
+  uint32 AudioMemoryBank(const uint8* buffer);
+  uint8* AudioMemory(uint32 bank, uint32 offset = 0);
   bool CaptureAudioState(struct LibretroAudioState &state);
   bool RestoreAudioState(const struct LibretroAudioState &state);
 

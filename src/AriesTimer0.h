@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include "MachineEvent.h"
+#include "LibretroStateIO.h"
 
 // Aries system timer 0 and its shared 8-bit prescaler. Time is expressed
 // in 54 MHz system-clock cycles. Writes replace holding registers. Each
@@ -14,6 +15,8 @@ struct AriesTimer0 {
     uint32_t prescale = 0;
     uint32_t reload = 0;
     uint32_t count = 0;
+
+    void TransferState(StateIO &io) { io.fields(nextTick, nextInterrupt, prescale, reload, count); }
 
     void UpdateDeadline() {
         // An interrupt is raised on reaching one, not on reloading zero.

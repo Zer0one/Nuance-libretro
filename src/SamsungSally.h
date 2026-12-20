@@ -2,6 +2,7 @@
 #define SAMSUNG_SALLY_H
 
 #include "basetypes.h"
+#include "LibretroStateIO.h"
 #include <array>
 #include <algorithm>
 
@@ -21,6 +22,17 @@ struct SamsungSally
   bool haveDriveStatus = false;
   std::array<uint8,5> secondReply{};
   bool positionAvailable = false;
+  void TransferState(StateIO& io)
+  {
+    io.fields(panelModeRx, panelDataRx, status, count, frontPanelMode, receiveCount);
+    io.values(tx);
+    io.scalar(txSize);
+    io.values(driveStatus);
+    io.scalar(haveDriveStatus);
+    io.values(secondReply);
+    io.scalar(positionAvailable);
+    if (txSize > sizeof(tx)) io.reject();
+  }
   void ReceivePosition(const std::array<uint8,10>& reply)
   {
     if (status & 1) return;

@@ -351,6 +351,21 @@ auto AudioMemoryBanks(NuonEnvironment &machine)
 }
 }
 
+uint32 NuonEnvironment::AudioMemoryBank(const uint8* const buffer)
+{
+  const auto banks = AudioMemoryBanks(*this);
+  uint32 bank = 0;
+  while(bank < banks.size() && !(buffer >= banks[bank].data() && buffer < banks[bank].data() + banks[bank].size()))
+    bank++;
+  return bank;
+}
+
+uint8* NuonEnvironment::AudioMemory(const uint32 bank, const uint32 offset)
+{
+  const auto banks = AudioMemoryBanks(*this);
+  return (bank < banks.size() && offset < banks[bank].size()) ? banks[bank].data() : nullptr;
+}
+
 bool NuonEnvironment::CaptureAudioState(LibretroAudioState &s)
 {
   const auto banks = AudioMemoryBanks(*this);
@@ -402,7 +417,7 @@ bool NuonEnvironment::RestoreAudioState(const LibretroAudioState &s)
     dma = bank.data() + s.dmaOffset;
   }
   if (s.periodBytes && (!s.sampleRate || s.periodBytes != s.bufferBytes / 2)) return false;
-  const uint32 capacity = s.periodBytes * AUDIO_RING_SLOTS;
+  const uint32 capacity = AudioRingBytes(s.periodBytes, s.sampleRate, AUDIO_RING_SLOTS, AUDIO_RING_MIN_MS);
   if (s.queued.size() > capacity || (s.queued.size() | s.readPosition) % 4) return false;
 
   if (capacity != audioRingSize) {

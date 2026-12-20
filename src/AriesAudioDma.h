@@ -1,5 +1,6 @@
 #pragma once
 #include "NuonEnvironment.h"
+#include "LibretroStateIO.h"
 #include "MachineEvent.h"
 #include <algorithm>
 #include <array>
@@ -122,6 +123,19 @@ public:
         head = (head + count) % Capacity;
         queued -= count;
         return count;
+    }
+
+    void TransferState(StateIO &io) {
+        io.fields(sampleRate, next, pointer, baseWritten, divider, outputPhase, sampleFraction, head, queued, blockStart);
+        io.values(output);
+        io.values(frame);
+        if ((sampleRate != Rate && sampleRate != 44100) || !divider || outputPhase >= StandardDivider ||
+            head >= Capacity || queued > Capacity) io.reject();
+    }
+    // The DMA as a saved state gives it reads within the main bus memory
+    bool Consistent(const AriesBusConfig &bus) const {
+        const uint32 size = AriesBusConfig::AudioDmaAlignment(bus.audioDmaControl);
+        return next == Never || (InMainBus(bus.audioDmaBase, size) && pointer < size && !(pointer & 3));
     }
 
     static bool IsSampleRegister(uint32 reg) {

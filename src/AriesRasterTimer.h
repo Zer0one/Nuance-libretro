@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include "MachineEvent.h"
+#include "LibretroStateIO.h"
 
 // The VDG compares one horizontal 54 MHz tick and one line in the raster.
 // Both compare coordinates are one-based (VM Labs OEM manual, pp. 192, 196).
@@ -11,6 +12,11 @@ struct AriesRasterTimer {
     uint32_t lineTicks = 0, lines = 0, horizontal = 0, vertical = 0;
     uint64_t origin = 0, next = Never;
     bool configured = false;
+
+    void TransferState(StateIO &io) {
+        io.fields(lineTicks, lines, horizontal, vertical, origin, next, configured);
+        if (next != Never && !Period()) io.reject();
+    }
 
     uint64_t Period() const { return uint64_t(lineTicks) * lines; }
 

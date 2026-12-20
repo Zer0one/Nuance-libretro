@@ -52,6 +52,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   firmware keeps navigation, menus, sound and subtitles. On an Apple M4 the
   Riddick film goes from 56% to 70% of real time in Fast and from 59% to 72% in
   Full. Only in builds with `NUANCE_DVD_PLAYBACK`.
+- Save states with Samsung DVD-N501 (Full Player Experience) and Nuance BIOS +
+  Samsung Player, in games, films, menus, Video CDs and audio CDs: the slot holds
+  the player's board, flash, EEPROM, drive, front panel, HAL model and
+  presentation engine with the machine. One slot format for the three BIOS values
+  (slot revision 10): earlier slots are refused, and so is a slot of another BIOS
+  value, with a notice, or of another disc.
 - **Nuance BIOS: Disc Access Mode** (System; `[DiscAccessMode]` in the macOS
   app): **Direct (Nuance)**, the default, as before, or **Emulated Drive**.
   With Emulated Drive the Nuance BIOS's `MediaRead` reads a file by sector from
@@ -75,8 +81,7 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   dump. Without it, this value and Nuance BIOS + Samsung Player give way to
   Nuance BIOS (Game Only), with the notice "Samsung DVD-N501 requires a BIOS
   dump. Using BIOS: Nuance BIOS (Game Only)"; nothing else falls back. Saved
-  values stay as they are. Save states still need
-  Nuance BIOS (Game Only). The macOS app's `[System]` defaults to `N501` too.
+  values stay as they are. The macOS app's `[System]` defaults to `N501` too.
 - Controls: with a BIOS value that has the Samsung player, Quick Menu → Controls
   names each button of port 1 with its function in the player, the combinations
   with Select too, for example "C-Down (Prev Chapter)" and "L (Select+L:
@@ -253,9 +258,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   content; Automatic tells when it takes the interpreter, and outside Apple
   silicon CPU Engine JIT also runs the Samsung firmware with the JIT. Renderer
   OpenGL without an OpenGL context says why the content does not start. PAL
-  with an EEPROM whose settings fail their checksum, save states while the
-  player runs in HLE, and a Samsung-only option changed while a NUON game runs
-  give a notice instead of being ignored.
+  with an EEPROM whose settings fail their checksum and a Samsung-only option
+  changed while a NUON game runs give a notice instead of being ignored.
 - The scheduler runs the Samsung board's raster timer, controller bus and audio
   DMA by their own state (idle, they are never due; they are cleared when the
   content is unloaded), and the reset request and the external host by the

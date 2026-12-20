@@ -474,6 +474,12 @@ static bool slotContentIdentified;
 static bool IdentifySlotContent(const std::string &path)
 {
     slotContent = {};
+    if (!n501Flash.empty()) {
+        slotContent.system = SlotContent::SamsungLle;
+        slotContent.boot = uint32_t(mz_crc32(MZ_CRC32_INIT, n501Flash.data(), n501Flash.size()));
+        slotContent.disc = SamsungMediumIdentity(slotContent.volume);
+        return true;
+    }
     FILE *boot = fopen(path.c_str(), "rb");
     if (!boot) return false;
     std::array<unsigned char, 32768> buffer;
@@ -489,7 +495,10 @@ static bool IdentifySlotContent(const std::string &path)
     slotContent.boot = uint32_t(crc);
     // Only the Tempest 3000 high score option depends on the title.
     tempest3000Loaded = bytes == 5294842 && crc == tempestBootCrc;
-    if (!g_ISOPath.empty()) {
+    if (PlayerROM_IsPlayerRunning()) {
+        slotContent.system = SlotContent::SamsungHle;
+        slotContent.disc = SamsungMediumIdentity(slotContent.volume);
+    } else if (!g_ISOPath.empty()) {
         ISO9660Reader disc;
         if (!disc.open(g_ISOPath.c_str()) || !disc.readAt(16, buffer.data(), 2048)) return false;
         slotContent.disc = true;
@@ -823,7 +832,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
     };
     static retro_core_option_v2_definition options[] = {
         { "nuance_system", "BIOS (Restart)", nullptr,
-          "Samsung DVD-N501 runs the original firmware from reset and plays every disc. Nuance BIOS (Game Only) runs NUON games without a dump and has save states. Nuance BIOS + Samsung Player runs the player's software on the emulator's BIOS and HAL. The two with the player need nuance/dvd-n501_xaa_ver1.2.nic11 in the system directory; without it Nuance BIOS (Game Only) runs. Restart to apply.",
+          "Samsung DVD-N501 runs the original firmware from reset and plays every disc. Nuance BIOS (Game Only) runs NUON games without a dump. Nuance BIOS + Samsung Player runs the player's software on the emulator's BIOS and HAL. The two with the player need nuance/dvd-n501_xaa_ver1.2.nic11 in the system directory; without it Nuance BIOS (Game Only) runs. Restart to apply.",
           nullptr, "system",
           {{ "n501", BIOS_SAMSUNG_N501 }, { "nuon", BIOS_GAME_ONLY }, { "nuon_player", BIOS_SAMSUNG_PLAYER }}, BIOS_DEFAULT },
         // Not shown: the former Firmware Emulation, read once from saved options (ConvertSavedBiosOption)
@@ -1346,7 +1355,6 @@ static const struct { const char *key, *label; } samsungOnlyOptions[] = {
 static std::string discAccessModeValue;
 static std::string samsungOnlyValues[sizeof(samsungOnlyOptions) / sizeof(samsungOnlyOptions[0])];
 static bool samsungSystemAtLoad;
-static bool playerStateNoticeShown;
 
 static void CaptureSamsungOnlyOptions()
 {
@@ -1372,12 +1380,12 @@ static void NoticeSamsungOnlyOptions()
     }
 }
 
-// Save states are the Nuance BIOS's: the player has none yet
-static void NoticePlayerStates()
+// The frontend offers the same slots for a disc whatever the BIOS option is
+static void NoticeOtherSlot(uint32_t saved, uint32_t running)
 {
-    if (playerStateNoticeShown || !PlayerROM_IsPlayerRunning()) return;
-    playerStateNoticeShown = true;
-    NoticeNotSupported("Save States", BIOS_SAMSUNG_PLAYER);
+    static const char *const names[] = { BIOS_GAME_ONLY, BIOS_SAMSUNG_PLAYER, BIOS_SAMSUNG_N501 };
+    const std::string function = std::string("Save State from ") + names[saved];
+    NoticeNotSupported(function.c_str(), names[running]);
 }
 
 // Missing or wrong files, and the board's own notices
@@ -1657,7 +1665,6 @@ static bool LoadContent(std::string path, bool restarting)
     PlayerPowerOn();
     samsungSystemAtLoad = SamsungSystemSelected();
     SetInputDescriptors(environ_cb, samsungSystemAtLoad);
-    playerStateNoticeShown = false;
     CaptureSamsungOnlyOptions();
     if (restarting) UnloadContent(false);
     frontendContentPath = path;
@@ -1686,6 +1693,7 @@ static bool LoadContent(std::string path, bool restarting)
         n501Flash.swap(flash);
         LoadSamsungSettings();
         ResetSamsungPlayer();
+        slotContentIdentified = IdentifySlotContent({});
         game_loaded = true;
         reportedTargetHz = VideoTargetHz();
         reportedAudioRate = OutputAudioRate();
@@ -2511,23 +2519,20 @@ void retro_run(void)
     }
 }
 
+// A presentation engine of its own (a program's clips without the player) has no save states
 static bool canTransferSlot()
 {
-    return slotContentIdentified && !PlayerROM_IsPlayerRunning() && !PE_IsLoaded();
+    return slotContentIdentified && (PlayerFirmwareRunning() || !PE_IsLoaded());
 }
 
 size_t retro_serialize_size(void)
 {
-    return game_loaded && n501Flash.empty() ? GameplaySlotSize() : 0;
+    return game_loaded ? GameplaySlotSize() : 0;
 }
 
 bool retro_serialize(void *data, size_t size)
 {
-    if (!retro_serialize_size()) return false;
-    if (!canTransferSlot()) {
-        NoticePlayerStates();
-        return false;
-    }
+    if (!game_loaded || !canTransferSlot()) return false;
     SlotInput input{};
     for (size_t i = 0; i < spinners.size(); ++i) {
         const auto &p = spinners[i];
@@ -2545,11 +2550,9 @@ bool retro_serialize(void *data, size_t size)
 
 bool retro_unserialize(const void *data, size_t size)
 {
-    if (!retro_serialize_size()) return false;
-    if (!canTransferSlot()) {
-        NoticePlayerStates();
-        return false;
-    }
+    if (!game_loaded || !canTransferSlot()) return false;
+    if (const auto system = GameplaySlotSystem(data, size); system && *system != slotContent.system)
+        NoticeOtherSlot(*system, slotContent.system);
     SlotInput input{};
     try {
         if (!ReadGameplaySlot(data, size, input, slotContent, mountedBootPrefix)) return false;
@@ -2564,6 +2567,7 @@ bool retro_unserialize(const void *data, size_t size)
     // A paused frontend can wait arbitrarily long before asking for the next
     // picture. Keep the saved clock and the worker stopped until presentation.
     StopEmuThread();
+    bRun = true; // also after a firmware that stopped at an unemulated device
     SetFrameClock(true);
     stateResume = StateResume::PresentSavedPicture;
     controller = input.controllerReady ? static_cast<ControllerData *>(

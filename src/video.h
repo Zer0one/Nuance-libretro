@@ -107,6 +107,10 @@ struct LibretroVideoState {
   double limitDue;
 };
 
+class StateIO;
+void TransferVidChannel(StateIO &io, VidChannel &channel);
+// The player's display (VidShowPresentation*), after PE_TransferState: LLE and HLE
+void TransferPresentation(StateIO &io);
 void CaptureVideoState(LibretroVideoState &state);
 void RestoreVideoState(const LibretroVideoState &state);
 void SetVideoFrameRateLimit(uint32 fps);

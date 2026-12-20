@@ -1,5 +1,6 @@
 #pragma once
 #include "basetypes.h"
+#include "LibretroStateIO.h"
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -21,6 +22,24 @@ struct SamsungSerialEeprom {
     std::optional<Page> pending;
     // Set when a page reaches the cells; the board stores the bytes and clears it.
     bool written = false;
+
+    void TransferState(StateIO &io) {
+        io.values(bytes);
+        io.values(command);
+        io.fields(pointer, present);
+        bool page = pending.has_value();
+        io.scalar(page);
+        if (io.reading()) {
+            if (page) pending.emplace();
+            else pending.reset();
+        }
+        if (page) {
+            io.scalar(pending->base);
+            io.values(pending->data);
+            if (pending->base % PageSize) io.reject();
+        }
+        io.scalar(written);
+    }
 
     bool Transfer(const uint32 (&words)[4]) {
         if (!present) return false;

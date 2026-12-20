@@ -7,6 +7,7 @@
 #include <string>
 
 class MPE;
+class StateIO;
 class CdMedium;
 class DiscSource;
 
@@ -27,6 +28,13 @@ void PE_Unload();
 // replaced are restored, its timers, interrupts and display stop)
 void PE_Reset();
 bool PE_IsLoaded();
+
+// Save states (LLE and HLE): the presentation engine and the display registers, written or put in
+// place. After a rejected read the caller puts the state from before back.
+void PE_TransferState(StateIO& io);
+// The host pictures that the PE gives the display (video.cpp), as a number in a saved state: 0 none
+uint32 PE_HostPicture(const uint8* pixels);
+const uint8* PE_HostPicturePixels(uint32 picture);
 
 // HAL jump table entries jump to ROM_HAL_BASE + 8 * index
 #define ROM_HAL_BASE (0xF0010000U)

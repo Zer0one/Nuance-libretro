@@ -62,6 +62,60 @@ static struct {
 SamsungSpb samsungSpb;
 AriesTimer0 hardwareTimer0;
 
+static SamsungSally samsungSally;
+static SamsungFrontPanel samsungFrontPanel;
+
+void TransferSamsungBoard(StateIO &io)
+{
+    playerAudio.TransferState(io);
+    playerControllers.TransferState(io);
+    playerRaster.TransferState(io);
+    hardwareTimer0.TransferState(io);
+    samsungSpb.TransferState(io);
+    samsungSally.TransferState(io);
+    samsungFrontPanel.TransferState(io);
+    for (size_t key = 0; key < previousRemoteKeys.size(); ++key) {
+        bool held = previousRemoteKeys[key];
+        io.scalar(held);
+        previousRemoteKeys[key] = held;
+    }
+    auto &power = playerPower;
+    uint8 state = uint8(power.state);
+    io.fields(state, power.held, power.keyPending, power.stored, power.powerOn, power.writes,
+              power.since, power.firstWrite, power.lastWrite, n501SettingsWrites);
+    if (state > uint8(PlayerPower::Off)) io.reject();
+    else power.state = PlayerPower(state);
+    auto &disk = playerDisk;
+    io.scalar(disk.index);
+    io.optional(disk.action);
+    io.fields(disk.requestedOpen, disk.keySent, disk.waitFields);
+    if (disk.cd) disk.cd->TransferState(io);
+    discDrive.TransferState(io);
+    bool dvd = discDrive.disc != nullptr, cd = discDrive.cd != nullptr;
+    io.fields(dvd, cd);
+    if (!io.reading()) return;
+    if (!io.good() || (dvd && !disk.image) || (cd && !disk.cd)) { io.reject(); return; }
+    discDrive.disc = dvd ? disk.image : nullptr;
+    discDrive.cd = cd ? disk.cd : nullptr;
+    if (dvd && discDrive.offset && !discDrive.frame.Load(*discDrive.disc, discDrive.sector, discDrive.mediumSize)) io.reject();
+}
+
+bool PlayerAudioConsistent(const AriesBusConfig &bus) { return playerAudio.Consistent(bus); }
+
+bool SamsungMediumIdentity(uint32 &id)
+{
+    id = 0;
+    if (playerDisk.cd) {
+        id = playerDisk.cd->Identity();
+    } else if (playerDisk.image) {
+        std::array<uint8, 2048> volume;
+        bool eof = false;
+        if (playerDisk.image->readAt(16 * volume.size(), volume.data(), volume.size(), eof) == volume.size())
+            id = uint32(mz_crc32(MZ_CRC32_INIT, volume.data(), volume.size()));
+    }
+    return playerDisk.HasMedia();
+}
+
 static void (*boardNotice)(const char *text);
 
 void SetSamsungBoardNotice(void (*notice)(const char *text))
@@ -84,8 +138,6 @@ static void PauseAtMissingDevice(uint32 sender, uint32 target)
 }
 
 static unsigned samsungCs0TraceCount;
-static SamsungSally samsungSally;
-static SamsungFrontPanel samsungFrontPanel;
 
 void SamsungFrontPanel::Receive(unsigned command, const uint8_t* bytes, unsigned length)
 {
