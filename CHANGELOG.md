@@ -451,6 +451,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   - Doom: a data CD is in the player's drive. The firmware shows VM Labs' notice
     for uncertified programs; A starts the game. Audio input 2 can be routed to
     the coded data interface while its input is on.
+- Freefall 3050 A.D. with Nuance BIOS + Samsung Player: its clips played from the
+  wrong sector of the disc, over and over, and the game never began (since 17
+  December). The BIOS now tells the game where its file is on the player's disc.
 - An interrupt that a program unmasks is taken after the packet that follows the
   write to `intctl`, as the pipeline does (OEM Rev. 26, p. 27), in the
   interpreter and both JITs. Doom's return from a routine on its stack was lost.

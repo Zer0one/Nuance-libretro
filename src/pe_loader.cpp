@@ -1492,9 +1492,10 @@ static void MountClipDisc(std::shared_ptr<DiscSource> disc, const std::string& f
 
 void PE_SetDiscFile(const std::string& file)
 {
-  //the built-in PE stubs present nothing, and the player keeps its own disc in the drive
+  //the built-in PE stubs present nothing; the player's PE does, from the disc that the player keeps in the drive
+  const bool bPlayer = PlayerFirmwareRunning();
   discFileSector = PE_DISC_FILE_SECTOR;
-  if(nuonEnv.presentationEngineFile.empty() || PlayerFirmwareRunning())
+  if(bPlayer ? g_ISOPath.empty() : nuonEnv.presentationEngineFile.empty())
     return;
   if(!g_ISOPath.empty())
   {
@@ -1503,7 +1504,7 @@ void PE_SetDiscFile(const std::string& file)
     const std::string path = g_ISOPrefix.empty() ? name : g_ISOPrefix + '/' + name;
     ISO9660Reader reader;
     uint32_t first, bytes;
-    if(!discDrive.disc || driveDiscFile != g_ISOPath)
+    if(!bPlayer && (!discDrive.disc || driveDiscFile != g_ISOPath))
       MountClipDisc(DiscSource::open(g_ISOPath.c_str()), g_ISOPath);
     if(discDrive.disc && reader.open(g_ISOPath.c_str()) && reader.findFile(path.c_str(), first, bytes))
       discFileSector = DvdPhysicalFrame::DataStart + first;
