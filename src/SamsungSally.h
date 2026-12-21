@@ -100,10 +100,13 @@ struct SamsungSally
       {
         const bool panel = (count & 8) != 0;
         const unsigned length = panel ? (count & 7) + 1 : (count & 7);
-        if(!length || length > sizeof(tx) || (panel && length != 1 && length != 4))
+        if(!length || (!panel && length > sizeof(tx)))
           return false;
         tx[0] = byte;
-        txSize = uint8(length);
+        // The front panel knows messages of 1 and of 4 bytes. NIC11's driver can send another length: it keeps
+        // the count it has written, (length - 1) | 8, as the length of the message, and sends a message twice
+        // when a timer interrupt gets into its list of free ones ($8076EBBE). The bytes go, the panel ignores them.
+        txSize = panel && length != 1 && length != 4 ? 0 : uint8(length);
         // Outgoing bytes have left Sally. Only a separate incoming message
         // from the front panel or the drive can set FPReceived or statReady.
         status |= panel ? 4 : 2;

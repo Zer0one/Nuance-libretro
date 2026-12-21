@@ -478,6 +478,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   keeps the pace of a real DVD-N501 with one controller connected (in Classic it
   was 12% slower; with two controllers it was 23% slower and is now 14%). The
   other two BIOS values keep 78% and their pace.
+- Samsung DVD-N501 (LLE): Doom could stop at the player's logo with the notice
+  "firmware paused at an unemulated CS0 board operation".
 - Samsung DVD-N501: the small pictures of STROBE and DIGEST were almost black.
   The MPEs can now read part of an MPEG frame (motion predictor DMA in pixel
   mode) and load its pixels (type 0).
