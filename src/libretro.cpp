@@ -647,8 +647,15 @@ static const char* CoreOption(const char* key, const char* fallback)
     return fallback;
 }
 
+static void ResetSpinners(unsigned ports)
+{
+    for (unsigned port = 0; port < spinners.size(); ++port)
+        if (ports & (1u << port)) spinners[port] = {};
+}
+
 static void ApplyInputOptions()
 {
+    ResetSpinners(SetConnectedControllers(strcmp(CoreOption("nuance_connected_controllers", "1"), "2") ? 1 : 2));
     extern bool nuonControllerAnnounceAtBoot;
     nuonControllerAnnounceAtBoot = strcmp(CoreOption("nuance_skip_controller_message", "disabled"), "enabled") != 0;
     const char* value = CoreOption("nuance_controller", "d-pad only");
@@ -917,6 +924,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
           "Use the D-pad, emulate a spinner with the left stick or mouse, or use the native NUON analog axes.", nullptr, "input",
           {{ "d-pad only", "D-Pad" }, { "analog stick", "Spinner (Stick or Mouse)" },
            { "NUON analog stick (not for Tempest 3000)", "NUON Analog Stick" }}, "d-pad only" },
+        { "nuance_connected_controllers", "Connected Controllers", nullptr,
+          "Set how many controllers are plugged into the player. Select 2 for games with two players. With Samsung DVD-N501 a second controller slows games down, as its firmware talks to each one. Applies at once. Controls > Port > Device Type > None still unplugs a controller.",
+          nullptr, "input", {{ "1", "1" }, { "2", "2" }}, "1" },
         { "nuance_skip_controller_message", "Skip Controller Change Message", nullptr,
           "Report connected controllers as already present at boot. Takes effect at the next boot.",
           nullptr, "input", {{ "disabled", "Disabled" }, { "enabled", "Enabled" }}, "disabled" },
@@ -961,6 +971,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_renderer", "Renderer (Reload Content); auto|opengl|software" },
         { "nuance_scanlines", "CRT Filter; config file|enabled|disabled" },
         { "nuance_controller", "Controller Profile Type; d-pad only|analog stick|NUON analog stick (not for Tempest 3000)" },
+        { "nuance_connected_controllers", "Connected Controllers; 1|2" },
         { "nuance_skip_controller_message", "Skip Controller Change Message; disabled|enabled" },
         { "nuance_spinner_sensitivity", "Spinner Sensitivity; 100%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|200%|300%|400%" },
         { "nuance_spinner_inertia", "Spinner Inertia; 100%|0%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|175%|200%" },
@@ -1126,16 +1137,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
 {
     if (port >= NUON_GAMEPAD_PORTS)
         return;
-    const bool connected = device == RETRO_DEVICE_JOYPAD || device == RETRO_DEVICE_ANALOG;
-    if (nuonGamepadConnected[port] == connected)
-        return;
-    nuonGamepadConnected[port] = connected;
-    spinners[port] = {};
-    if (game_loaded && controller) {
-        ControllerData &pad = controller[NuonGamepadSlot(port)];
-        pad = {};
-        pad.config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT | (connected ? nuonControllerProperties : 0u));
-    }
+    ResetSpinners(SetGamepadPort(port, device == RETRO_DEVICE_JOYPAD || device == RETRO_DEVICE_ANALOG));
 }
 
 static void InitGuestWithSelectedEngine(bool bootMiniBios)
@@ -2060,6 +2062,7 @@ static void UnloadContent(bool releaseRenderer)
         log_printf("libretro: could not write flash save\n");
     bRun = false;
     game_loaded = false;
+    controller = nullptr;
     slotContentIdentified = false;
     tempest3000Loaded = false;
     SetVideoFrameRateLimit(0);
@@ -2782,6 +2785,7 @@ bool retro_unserialize(const void *data, size_t size)
     stateResume = StateResume::PresentSavedPicture;
     controller = input.controllerReady ? static_cast<ControllerData *>(
         nuonEnv.GetPointerToMemory(3, CONTROLLER_ADDRESS)) : nullptr;
+    ResetSpinners(ReconcileLoadedGamepads());
     t3kScores::ready = input.scoresReady;
     t3kScores::framesUntilSave = t3kScores::kSaveInterval;
     return true;

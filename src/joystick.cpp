@@ -8,7 +8,9 @@
 
 extern NuonEnvironment nuonEnv;
 ControllerData *controller;
-bool nuonGamepadConnected[NUON_GAMEPAD_PORTS] = {true, true};
+bool nuonGamepadConnected[NUON_GAMEPAD_PORTS] = {true, false};
+static bool pluggedGamepads[NUON_GAMEPAD_PORTS] = {true, true};
+static unsigned connectedControllers = 1;
 uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
 // The controller is announced at start-up as newly plugged in, and a game that
 // looks (Tempest 3000) then stops at "your controller configuration has
@@ -24,6 +26,57 @@ static bool GamepadConnected(uint32 slot)
     if (slot == NuonGamepadSlot(port))
       return nuonGamepadConnected[port];
   return false;
+}
+
+// The Nuance BIOS tells a running game about a controller that was plugged in or taken away. The Samsung
+// player's firmware finds it out itself, on the controller bus.
+static void AnnounceGamepad(unsigned port)
+{
+  if (!controller) return;
+  ControllerData &pad = controller[NuonGamepadSlot(port)];
+  pad = {};
+  pad.config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT |
+    (nuonGamepadConnected[port] ? (uint32)CONTROLLER_STATUS_BIT | nuonControllerProperties : 0u)); // status as at boot
+}
+
+static unsigned ConnectGamepads()
+{
+  unsigned changed = 0;
+  for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port)
+  {
+    const bool connected = pluggedGamepads[port] && port < connectedControllers;
+    if (nuonGamepadConnected[port] == connected) continue;
+    nuonGamepadConnected[port] = connected;
+    AnnounceGamepad(port);
+    changed |= 1u << port;
+  }
+  return changed;
+}
+
+unsigned SetGamepadPort(unsigned port, bool plugged)
+{
+  if (port >= NUON_GAMEPAD_PORTS) return 0;
+  pluggedGamepads[port] = plugged;
+  return ConnectGamepads();
+}
+
+unsigned SetConnectedControllers(unsigned count)
+{
+  connectedControllers = count;
+  return ConnectGamepads();
+}
+
+unsigned ReconcileLoadedGamepads()
+{
+  unsigned changed = 0;
+  for (unsigned port = 0; controller && port < NUON_GAMEPAD_PORTS; ++port)
+  {
+    const uint32 config = SwapBytes(controller[NuonGamepadSlot(port)].config);
+    if (((config & ~(uint32)CONTROLLER_CHANGED_BIT) != 0) == nuonGamepadConnected[port]) continue;
+    AnnounceGamepad(port);
+    changed |= 1u << port;
+  }
+  return changed;
 }
 
 void ControllerInitialize(MPE &mpe)

@@ -171,6 +171,14 @@ constexpr unsigned NuonGamepadSlot(unsigned port) { return 1 + 4 * port; }
 extern bool nuonGamepadConnected[NUON_GAMEPAD_PORTS];
 extern uint32 nuonControllerProperties;
 
+// nuonGamepadConnected follows these two: the ports where the frontend has a controller, up to the first
+// `count` ones (the Connected Controllers option). A running game is told of a change. Each returns the
+// ports that changed, one bit for each.
+unsigned SetGamepadPort(unsigned port, bool plugged);
+unsigned SetConnectedControllers(unsigned count);
+// After a saved state is loaded: it holds the controllers of the moment it was saved.
+unsigned ReconcileLoadedGamepads();
+
 class MPE;
 
 void ControllerInitialize(MPE &mpe);

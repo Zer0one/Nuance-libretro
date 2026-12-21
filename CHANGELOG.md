@@ -7,6 +7,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- Connected Controllers, in Input: 1, the default, or 2, for every BIOS value.
+  RetroArch puts a controller in both ports, and with Samsung DVD-N501 the
+  second one slows games by 11 to 14%. **Games with two players now need 2.**
 - Samsung DVD-N501: Firmware Fixes (Restart), `[FirmwareFixes]` in the macOS
   app: Enabled, the default, corrects in memory the faults of the player's own
   firmware that were seen to do harm, Aggressive also those of the same kind in
@@ -480,6 +483,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ### Fixed
 - Samsung DVD-N501 (LLE): the Input options are applied from the start, not only
   when an option changes.
+- Nuance BIOS and Nuance BIOS + Samsung Player: a state saved with two
+  controllers and loaded with one no longer leaves the game a second controller.
 - Core options changed just before a state is loaded are applied.
 - With both Samsung values, the start of a game could bring the player back to
   its menu (about 1 start of Doom in 70). The firmware can start a disc command

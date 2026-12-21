@@ -161,6 +161,8 @@ The title shows the nominal NUON field rate. **Output** counts completed fields 
 
 The Input options select a D-pad, a native NUON analog stick, or a spinner driven by the left stick or mouse. In spinner mode, movement temporarily advertises a quadrature spinner to the game. D-pad input takes priority immediately. Sensitivity, inertia and direction apply to spinner mode. Changing the profile updates the emulated controller, which a game may report as a controller change.
 
+**Quick Menu → Core Options → Input → Connected Controllers** sets how many controllers are plugged into the player: **1**, the default, or **2**. Select 2 for games with two players, such as Battle Mode in Space Invaders XL. It applies at once, with every **BIOS** value. RetroArch puts a controller in both ports whether you have one gamepad or two, and with Samsung DVD-N501 a second controller slows games down. With 2, Quick Menu → Controls → Port 2 Controls → Device Type → None still unplugs the second one. The official core has one controller only.
+
 Use **Quick Menu → Save State / Load State** to save and resume the machine, with every **BIOS** value. With the two that have the Samsung player a slot holds the player too: its board, flash and EEPROM, the drive and its tray, the front panel, the remote, the MPEG hardware and the picture on screen, in a game, a film, a menu, a Video CD or an audio CD. A slot belongs to its BIOS value and its disc: with another BIOS value it is refused with a notice such as "Save State from Nuance BIOS (Game Only) not supported with BIOS: Samsung DVD-N501 (Full Player Experience)", and with another program RetroArch reports that it could not load it. With several discs (an `.m3u`, or discs added with Load New Disc) the slot's disc goes back into the drive; a disc that is not in the list is refused. Renaming a file does not change its identity. The player goes on with the DVD region and the TV system the slot was saved with, until Restart. The player's settings come back with the slot and go to the settings file when the player next stores them. With **DVD Video Decoder** set to **FFmpeg (Faster)** the film's picture stays still after loading until the next picture that FFmpeg can decode on its own, about a quarter of a second on the test disc. Slots saved before 22 December 2026 are refused. On Tempest 3000, a slot saved with the CHD has been reopened from its equivalent ISO in a fresh RetroArch session. The first frame after loading shows the captured picture.
 
 A program's CD in the disc drive (Doom reads it through the HAL) resumes at the saved packet and machine cycle. Open BIOS files keep their NUON descriptor, access mode and byte position. Loading reopens regular files relative to the mounted program and checks their contents. Missing, changed or unreadable files prevent restoration. Loading a slot never recreates or truncates a backing file. When restoring MPEG playback, the decoder replays the saved cell up to the captured position. Later positions in long cells can take longer to load.
@@ -265,8 +267,8 @@ and the log says so. The macOS standalone app uses SDL and a macOS OpenGL contex
 
 The standalone app runs the same engine as the libretro core, on the same
 54 MHz machine scheduler: disc BIOS, direct CHD reading, guest file rules and
-timers behave as in the core with the Nuance BIOS. It feeds the first
-controller port only.
+timers behave as in the core with the Nuance BIOS. It reads the keyboard only, for
+the controller in the first port.
 
 `[System]` in `nuance.cfg` has the three values of the core's BIOS option:
 `N501`, the default (Samsung DVD-N501 (Full Player Experience): the board boots
@@ -834,9 +836,8 @@ of the full fleet:
 
 The LLE column is with one controller connected, as in the recording. The
 player's firmware exchanges about 23 messages a field with each controller, on the
-MPE that runs the game: with two, a step takes 11 to 14% longer in LLE. RetroArch
-connects a controller to port 2 by default; Quick Menu → Controls → Port 2
-Controls → Device Type → None takes it away.
+MPE that runs the game: with two (**Connected Controllers**), a step takes 11 to
+14% longer in LLE.
 
 Not modelled, for want of a measurement: the
 motion commands of the MPEG hardware, which still end at once, the priorities of

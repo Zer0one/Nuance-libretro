@@ -390,7 +390,7 @@ int main(int argc, char* argv[])
   GenerateSaturateColorTables();
 
   // The standalone feeds only the first controller port.
-  nuonGamepadConnected[1] = false;
+  SetGamepadPort(1, false);
 
   nuonEnv.Init();
 

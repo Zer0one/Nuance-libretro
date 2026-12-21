@@ -1118,7 +1118,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
   GenerateSaturateColorTables();
 
   // The standalone feeds only the first controller port.
-  nuonGamepadConnected[1] = false;
+  SetGamepadPort(1, false);
 
   nuonEnv.Init();
 
