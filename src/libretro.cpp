@@ -1636,7 +1636,10 @@ static void DrainStartupCommRequests()
 static void ResetSamsungPlayer(bool chipReset = false)
 {
     const uint32 debugConfig = BeginSamsungBoardReset(chipReset, frontendContentPath, n501Flash);
-    if (!chipReset) EnterSystemDirectory();
+    if (!chipReset) {
+        EnterSystemDirectory();
+        ApplyInputOptions();
+    }
     const bool crtFilter = nuonEnv.bUseCRTshader;
     ResetGuest(false, chipReset);
     FinishSamsungBoardReset(chipReset, debugConfig);
@@ -2324,9 +2327,11 @@ void retro_run(void)
     for (unsigned port = 0; port < buttons.size(); ++port)
         if (nuonGamepadConnected[port])
             buttons[port] = GetInputButtons(port);
+    static bool optionsPending = false; // the picture of a loaded state comes first
     bool optionsChanged = false;
     environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &optionsChanged);
     if (optionsChanged) NoticeSamsungOnlyOptions();
+    optionsPending |= optionsChanged;
     bool requestedFastForward = false;
     if (!environ_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &requestedFastForward))
         requestedFastForward = false;
@@ -2346,8 +2351,10 @@ void retro_run(void)
             throttle.mode == RETRO_THROTTLE_FAST_FORWARD && throttle.rate >= 0
             ? throttle.rate / VideoTargetHz() : 1.0;
     }
-    if (!presentSavedPicture)
-        ApplyFrontendInput(buttons, optionsChanged);
+    if (!presentSavedPicture) {
+        ApplyFrontendInput(buttons, optionsPending);
+        optionsPending = false;
+    }
     // POWER in standby: the player starts again, as at power on
     if (TakePlayerPowerOn()) {
         retro_reset();

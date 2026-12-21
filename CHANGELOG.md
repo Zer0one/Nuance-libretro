@@ -478,6 +478,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501 (LLE): the Input options are applied from the start, not only
+  when an option changes.
+- Core options changed just before a state is loaded are applied.
 - With both Samsung values, the start of a game could bring the player back to
   its menu (about 1 start of Doom in 70). The firmware can start a disc command
   before it has written its arguments; the core corrects its copy of the
