@@ -89,13 +89,23 @@ static void restore_win_timer_resolution()
 // The worker owns this clock during a requested field. The frontend can
 // change or restore it once the worker has handed the field back.
 static bool frameClock;
+// Guest time stands at 0 from Init to the first field: the time that the host takes to load a program
+// is not the machine's, and a program that reads the clock (Iron Soldier 3) would differ in each run.
+static bool guestClockStarted;
 static uint64 clockBase, hostBase;
 static uint32 systemTimer2PeriodUs;
 static uint64 systemTimer2DeadlineUs;
 
 uint64 GuestTimeUs(uint64 hostNow)
 {
-  return frameClock ? clockBase : clockBase + (hostNow - hostBase);
+  return frameClock || !guestClockStarted ? clockBase : clockBase + (hostNow - hostBase);
+}
+
+void StartGuestClock(uint64 hostNow)
+{
+  if (guestClockStarted) return;
+  guestClockStarted = true;
+  hostBase = hostNow;
 }
 
 GuestClockState CaptureGuestClock(uint64 hostNow)
@@ -107,6 +117,7 @@ void RestoreGuestClock(const GuestClockState &state, uint64 hostNow)
 {
   clockBase = state.elapsedUs;
   hostBase = hostNow;
+  guestClockStarted = true;
   systemTimer2DeadlineUs = state.timer2DeadlineUs;
   systemTimer2PeriodUs = state.timer2PeriodUs;
 }
@@ -129,6 +140,7 @@ void AdvanceFrameClock(uint64 deltaUs)
 void InitializeTimingMethod(void)
 {
   clockBase = hostBase = 0;
+  guestClockStarted = false;
   set_lowest_possible_win_timer_resolution();
 
   const bool available = (QueryPerformanceFrequency((_LARGE_INTEGER *)&tickFrequency) != 0);

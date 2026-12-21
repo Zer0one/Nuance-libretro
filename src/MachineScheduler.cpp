@@ -247,6 +247,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
     nuonEnv.trigger_render_video = false;
     uint32 cycles = 0;
     const uint64 frame_budget_start = useconds_since_start();
+    StartGuestClock(frame_budget_start);
     const uint64 guestStart = GuestTimeUs(frame_budget_start);
     EnsureSchedulerStarted(guestStart);
     auto &[last_time0, last_time1, last_time2, last_time3, mpeCredit, schedulerCycle,

@@ -462,6 +462,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- A run with the Nuance BIOS no longer depends on how long the host took to load
+  the program: guest time starts with the first video field. Two runs of Iron
+  Soldier 3 with the same input are now the same.
 - Pixel DMA transfers that step backwards (the A and B mode bits) start at the
   given x and y and count down from there, as on a Samsung DVD-N501; they
   started at the far end of the block (official `6547ef9`, merged with
