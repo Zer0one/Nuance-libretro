@@ -2206,6 +2206,8 @@ bool MPE::FetchDecodeExecute()
     // SPEC NOTE: "Both level-1 and level-2 interrupts are temporarily blocked
     // during the execution of any 'taken-jump' instruction and its first delay slot."
     // Only ecuSkipCounter is gated here, so interrupts can fire one packet earlier than on real hardware after a taken bra/jmp/jsr/rts/rti
+    // The jump to the handler takes 3 ticks like any other (same page): the packets in the route and fetch
+    // stages are killed, so the MPE is idle for the two cycles of DEAD_CYCLES.
     if(intctl & INTCTL_HOLD)
       intctl &= ~INTCTL_HOLD;
     else if(intsrc && (ecuSkipCounter == 0))
@@ -2222,6 +2224,7 @@ bool MPE::FetchDecodeExecute()
           {
             //imaskSw2 not set so jump to the level 2 interrupt vector
             rzi2 = pcexec;
+            waitCycles += DEAD_CYCLES;
             pcexec = intvec2;
             //set imaskHw2 flag
             intctl |= (1U << 5);
@@ -2236,6 +2239,7 @@ bool MPE::FetchDecodeExecute()
           {
             //Jump to the level 1 interrupt vector
             rzi1 = pcexec;
+            waitCycles += DEAD_CYCLES;
             pcexec = intvec1;
             //set imaskHw1 flag
             intctl |= (1U << 1);

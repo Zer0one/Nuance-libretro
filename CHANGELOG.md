@@ -462,6 +462,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- The jump to an interrupt handler takes 3 cycles, as documented by VM Labs; it
+  took 1. With Samsung DVD-N501 (Full Player Experience) a power on fails less
+  often (1 of 288 starts against 18).
 - Samsung DVD-N501 (Full Player Experience): a Restart or a power on during
   fast-forward boots as fast as the first start; it took about a third longer.
 - Standalone app: the Kc/s in the window title count every packet; most were
