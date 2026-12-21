@@ -96,10 +96,7 @@ in `src/hal_n501.cpp` lists each change with the HAL's bytes; if they differ the
 applied and the log says so. **Firmware Default** leaves the firmware and the EEPROM as they are.
 In HLE the HAL model builds its settings image with the same values. The files in the
 system directory are never written. The same copy gets the corrections of the firmware's own faults
-(`N501PatchStart`, a power on that did not finish; `N501PatchText`, an audio CD resumed in the
-pause before a track and a disc command that starts before its arguments are written), whatever these
-options say. HLE needs the last two only and has them in the
-loaded presentation engine. The standalone app has the same settings as `[DVDRegion]`
+("Races in the firmware" below). The standalone app has the same settings as `[DVDRegion]`
 and `[DVDVideoSystem]` in `nuance.cfg`.
 
 The output follows the raster the firmware programs: the player starts in the TV system of its
@@ -110,6 +107,35 @@ The film contains 25 frames/s and uses a 16:9 picture letterboxed within the pla
 The libretro core takes `[PlayerROM]` from the `nuance.cfg` in the system folder's `nuance/`
 subfolder, next to the BIOS files. The controller drives the player there, and the movies' NUON
 programs too; the keyboard works the remote, with the keys below, in LLE and HLE.
+
+### Races in the firmware
+
+The XAA v1.2 firmware leaves some moments unprotected from its own interrupts. **Samsung DVD-N501:
+Firmware Fixes (Restart)** (`[FirmwareFixes]` in the app) corrects them in memory: in the copy of the
+flash with LLE (`N501PatchFirmware` in `src/hal_n501.cpp`), in the loaded presentation engine with HLE
+(`N501CorrectPlayerText`; the power on faults do not concern it). The file is never written.
+**Disabled (Original Firmware)** corrects nothing.
+
+| Where | Fault | Seen to do harm | Corrected by |
+| --- | --- | --- | --- |
+| `$8076A6DC`, settings EEPROM | The handler is enabled before its state is written | Power on stopped on the logo | Enabled |
+| `$80790980`-`$80790C78`, start, stop, read and write an MPE | The word `$20100C80`, which carries each value, is in reach of the interrupted program's stack | Power on: an MPE started at a wrong address | Enabled |
+| `$20300268`, MPE1 | The notice that starts the picture is sent once, even if MPE3's buffer is full | Power on with a black screen | Enabled |
+| `$805E63FC`, audio CD (not a race) | Waits for a track number that the disc does not give in the pause before a track | A CD resumed there stayed silent | Enabled |
+| `$805E1166`, disc command 29, 6 arguments | The number, which starts the command, is written before the arguments | A game's start went back to the player's menu (Doom) | Enabled |
+| `$805E0B00`, command 11, 1 argument | The same | No | Aggressive |
+| `$805E0ECA`, command 22, 1 argument | The same | No | Aggressive |
+| `$805E0FA8`, command 23, 2 arguments | The same | No | Aggressive |
+| `$805E105A`, command 26, 2 arguments | The same | No | Aggressive |
+| `$805E1106`, command 28, 3 arguments | The same | No | Aggressive |
+| `$805E11E0`, command 30, 4 arguments | The same | No | Aggressive |
+| `$805E1294`, command 32, 1 argument | The same | No | Aggressive |
+| `$805E12E8`, command 33, 2 arguments | The same | No | Aggressive |
+| `$805E1344`, command 34 (read), 3 arguments | The same | No | Aggressive |
+| `$8076EB92`, list of free serial messages | A timer interrupt at `$8076EBBE` can take the same message | Doom stopped at the logo; the front panel model now ignores the second, malformed message | No |
+| `$80790C7C`, wait for an MPE | Reads its answer from `$20100C80` too | No | No |
+
+The other 24 disc commands write the number last, or have no arguments.
 
 ### Controls
 

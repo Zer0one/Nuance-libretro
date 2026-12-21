@@ -30,15 +30,18 @@ void HAL_Reset();
 // systems and selects PAL output. discAccept (NUON Disc Region): 0 keeps the firmware's signature
 // check, 1 (Auto) accepts NUON programs signed with a key it lacks, as Korean discs are, 2 (Allow
 // Foreign Region) accepts any signature the firmware does not recognise. The program's content is
-// always checked afterwards, so a modified program is still refused.
+// always checked afterwards, so a modified program is still refused. fixes (Firmware Fixes) corrects
+// faults of the firmware's own code in memory: 0 none, 1 those seen to do harm, 2 (Aggressive) also
+// the same fault where it has not been seen to.
 struct N501PlayerSettings
 {
   uint16 regionMask = 0;
   bool pal = false;
   uint8 discAccept = 1;
+  uint8 fixes = 1;
   bool operator==(const N501PlayerSettings& o) const
   {
-    return regionMask == o.regionMask && pal == o.pal && discAccept == o.discAccept;
+    return regionMask == o.regionMask && pal == o.pal && discAccept == o.discAccept && fixes == o.fixes;
   }
   bool operator!=(const N501PlayerSettings& o) const { return !(*this == o); }
 };
@@ -77,7 +80,7 @@ extern uint32 n501SettingsWrites;
 bool N501PatchFirmware(uint8* flash, uint32 size);
 // The presentation engine's section text, loaded at N501_PLAYER_TEXT: an audio CD resumed in the pause
 // before a track plays, and a disc command starts with its own arguments. N501PatchFirmware does the
-// same in the flash.
+// same in the flash. Nothing changes without Firmware Fixes (n501Settings.fixes).
 constexpr uint32 N501_PLAYER_TEXT = 0x805A0000;
 void N501CorrectPlayerText(uint8* text);
 // Loads the HAL of the player firmware ROM and points the entries the model leaves to it at its

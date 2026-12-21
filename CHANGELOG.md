@@ -7,6 +7,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- Samsung DVD-N501: Firmware Fixes (Restart), `[FirmwareFixes]` in the macOS
+  app: Enabled, the default, corrects in memory the faults of the player's own
+  firmware that were seen to do harm, Aggressive also those of the same kind in
+  nine more disc commands, Disabled runs the original code. The save state
+  format changes: older slots are refused.
 - Samsung DVD-N501: the keyboard has all the keys of the player's remote, in the
   core and in the macOS app: J OPEN/CLOSE, N NUON, the arrows, `.` STEP, B
   BOOKMARK, V V.L.M., F10 3D SOUND, `-` S.FIT, `=` DIGEST, `/` REPEAT, `\`

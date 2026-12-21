@@ -954,6 +954,19 @@ constexpr FirmwareFix resumeFix = { 0x463F6, "9800b8271f40e82481008c03", "9800b8
 constexpr FirmwareFix commandFix = { 0x4117C, // command 29
   "955db600cd8a9a1cb02b999cb02acd419b1cb03dcd629a9cb02acd439b9cb02b8000cfa488000001981cb028cd65cd06",
   "9a1cb02b999cb02acd419b1cb03dcd629a9cb02acd439b9cb02bcfa488000001981cb028cd65cd06955db600cd8a8000" };
+// The other nine have not been seen to fail: Firmware Fixes: Aggressive only
+constexpr FirmwareFix commandFixes[] = {
+  { 0x40B16, "dd4bcf8a998cb02acd41", "998cb02acd41dd4bcf8a" }, // command 11
+  { 0x40EE0, "9556b600cf8a998cb02acd41", "998cb02acd419556b600cf8a" }, // 22
+  { 0x40FC0, "9557b600cf8a9a0cb02b998cb02acd41cd62", "9a0cb02b998cb02acd41cd629557b600cf8a" }, // 23
+  { 0x41072, "955ab600cf8a9a0cb02b998cb02acd41cd62", "998cb02acd41955ab6009a0cb02bcd62cf8a" }, // 26
+  { 0x4111C, "955cb600cd8a9a1cb02b999cb02acd419a9cb02acd62cd43", "9a1cb02b999cb02acd419a9cb02acd62cd43955cb600cd8a" }, // 28
+  { 0x411F6, "955eb600cd8a9a1cb02b999cb02acd419b1cb03dcd629a9cb02acd43cfa4", // 30
+    "9a1cb02b999cb02acd419b1cb03dcd629a9cb02acd43cfa4955eb600cd8a" },
+  { 0x412AA, "9540b601cf8a998cb02acd41", "998cb02acd419540b601cf8a" }, // 32
+  { 0x41300, "9541b601cf8a9a0cb02b998cb02acd41cd62", "9a0cb02b998cb02acd41cd629541b601cf8a" }, // 33
+  { 0x4135A, "9542b601cd8a9a1cb02b999cb02acd419a9cb02acd62cd43", "9a1cb02bcd62999cb02acd419a9cb02acd439542b601cd8a" }, // 34, a read
+};
 
 // The sections of the presentation engine are deflate streams in the flash. probes: the effort with
 // which the corrected one fits in the space of the original.
@@ -981,6 +994,10 @@ bool ApplyTextFixes(uint8* const text, const uint32 size)
     fprintf(stderr, "N501: the firmware differs; an audio CD resumed in a pause stays silent\n");
   if(!command)
     fprintf(stderr, "N501: the firmware differs; a game's start can go back to the menu\n");
+  if(n501Settings.fixes >= 2)
+    for(const FirmwareFix& fix : commandFixes)
+      if(!ApplyFix(text, size, fix))
+        fprintf(stderr, "N501: the firmware differs at $%X; its disc command is not corrected\n", N501_PLAYER_TEXT + fix.offset);
   return resume || command;
 }
 
@@ -1034,7 +1051,8 @@ static bool N501PatchText(uint8* const flash, const uint32 size)
 
 void N501CorrectPlayerText(uint8* const text)
 {
-  ApplyTextFixes(text, PE_TEXT.size);
+  if(n501Settings.fixes)
+    ApplyTextFixes(text, PE_TEXT.size);
 }
 
 // The NUON program on a disc (NUON.RUN) is signed; the firmware's ring at $8079BBFC (flash $1CC5C)
@@ -1074,8 +1092,13 @@ static bool N501PatchDiscKeys(uint8* const flash, const uint32 size)
 
 bool N501PatchFirmware(uint8* const flash, const uint32 size)
 {
-  N501PatchStart(flash, size);
-  N501PatchText(flash, size);
+  if(n501Settings.fixes)
+  {
+    N501PatchStart(flash, size);
+    N501PatchText(flash, size);
+  }
+  else
+    fprintf(stderr, "N501: Firmware Fixes off: the firmware's own faults stay\n");
   const bool keys = N501PatchDiscKeys(flash, size);
   if(!n501Settings.regionMask && !n501Settings.pal)
     return keys;
@@ -1114,7 +1137,7 @@ void HAL_TransferState(StateIO& io)
 {
   io.values(settings);
   io.values(nv);
-  io.fields(bNVLoaded, bNVReadOnly, fileTvSystem, n501Settings.regionMask, n501Settings.pal, n501Settings.discAccept);
+  io.fields(bNVLoaded, bNVReadOnly, fileTvSystem, n501Settings.regionMask, n501Settings.pal, n501Settings.discAccept, n501Settings.fixes);
   {
     std::lock_guard<std::mutex> lock(irLock);
     io.values(irQueue);

@@ -1774,6 +1774,12 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
           ReplaceNewline(line, 0, 1024);
           n501Settings.discAccept = !_stricmp(line,"Firmware") ? 0 : !_stricmp(line,"AllowForeign") ? 2 : 1;
         }
+        else if (_strnicmp(&line[1],"FirmwareFixes]",sizeof("FirmwareFixes]")) == 0)
+        {
+          tokenType = ReadConfigLine(configFile,line);
+          ReplaceNewline(line, 0, 1024);
+          n501Settings.fixes = !_stricmp(line,"Disabled") ? 0 : !_stricmp(line,"Aggressive") ? 2 : 1;
+        }
         else if (_strnicmp(&line[1],"DVDVideoSystem]",sizeof("DVDVideoSystem]")) == 0)
         {
           tokenType = ReadConfigLine(configFile,line);
