@@ -1009,9 +1009,10 @@ void MpegHW_CommBDU(const uint32 source, const uint32 packet[4])
 // and component (Y, Cr, Cb): prediction reads from reference frames, then write-backs of
 // prediction + IDCT residual into the frame being decoded. Command mode bits:
 //   13    read (fetch a prediction) / write back
-//   11    pixel mode (raw transfer) instead of MCU mode
+//   11    pixel mode (transfer to or from an MPE's memory) instead of MCU mode
 //   10    last command of the macroblock
 //   6     4:3 horizontal scaling on write-back
+//   9     pixel mode: the lengths in x and y count, instead of those that bits 0-2 imply
 //   5     average with the prediction already held (bidirectional prediction)
 //   4-3   component: 00 Y, 01 Cr, 11 Cb (10 Cr/Cb, pixel mode only)
 //   2-0   000/001 16x16 frame, 010/011 16x16 field, 1x0/1x1 16x8 field: bit 0 selects the
@@ -1179,13 +1180,10 @@ void EndMacroblock()
 uint32 MpegHW_MotionCommand(const uint32 flags, const uint32 base, const uint32 x, const uint32 y)
 {
   const bool bRead = (flags & (1U << 13)) != 0;
-  if(!(flags & (1U << 11))) // pixel mode transfers are not used by known drivers
-  {
-    if(bRead)
-      Predict(flags, base, x, y);
-    else
-      WriteBack(flags, base, x, y);
-  }
+  if(bRead)
+    Predict(flags, base, x, y);
+  else
+    WriteBack(flags, base, x, y);
 
   if(!bRead && (flags & (1U << 10)))
     EndMacroblock();
@@ -1194,6 +1192,41 @@ uint32 MpegHW_MotionCommand(const uint32 flags, const uint32 base, const uint32 
     return 0;
   // after the prediction reads the MCU holds the reconstructed macroblock
   return bRead ? (INT_MDMADONE | INT_MDMAREADY | INT_MCUMBDONE) : (INT_MDMADONE | INT_MDMAREADY);
+}
+
+// Pixel mode (NUON Multi-Media Architecture rev. 26, p. 34 and 153-154). The N501 firmware shrinks a film's picture
+// this way for the windows of STROBE and DIGEST: 64 pixels of a line at a time, the luma to a buffer and the chroma 8
+// bytes after it. It gives both commands the same x and length, so these are in luma pixels for the chroma too; so is y.
+uint32 MpegHW_PixelRead(const uint32 flags, const uint32 base, const uint32 xinfo, const uint32 yinfo, uint8 *local)
+{
+  const Geometry g = GetGeometry(flags, base);
+  const bool field = (flags & 7) >= 2;
+  const bool lengths = (flags & (1U << 9)) != 0;
+  const uint32 xlen = lengths ? (xinfo >> 16) & 0x3FF : 16;
+  const uint32 ylen = lengths ? (yinfo >> 16) & 0x3FF : ((flags & 7) >= 4 ? 8 : 16);
+  const uint32 sx = (xinfo & 0x7FF) >> 1, sy = (yinfo & 0x7FF) >> (field ? 2 : 1);
+  const uint32 component = (flags >> 3) & 3; // 0 Y, 1 Cr, 2 Cr and Cb, 3 Cb
+  for(uint32 row = 0; row < ylen; row++)
+  {
+    if(component == 0)
+    {
+      const uint32 line = g.frameBase + (sy + row) * g.lineStride + sx;
+      for(uint32 i = 0; i < xlen; i++)
+        local[(i & ~7U) * 2 + (i & 7)] = *MainBusByte(line + i);
+    }
+    else
+    {
+      const uint32 line = g.frameBase + ((sy + row) >> 1) * g.lineStride + (sx & ~1U);
+      for(uint32 i = 0; i < xlen / 2; i++)
+      {
+        uint8 *const pair = local + (i & ~3U) * 4 + (i & 3);
+        if(component != 3) pair[0] = *MainBusByte(line + i * 2);
+        if(component != 1) pair[4] = *MainBusByte(line + i * 2 + 1);
+      }
+    }
+    local += ((xlen + 7) & ~7U) * 2;
+  }
+  return (xlen * ylen + 3) / 4;
 }
 
 // ------------------------------------------------------------------------------------------

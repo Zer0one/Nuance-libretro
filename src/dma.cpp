@@ -1835,6 +1835,40 @@ void DMABiLinear(MPE &mpe)
   DmaWait(mpe, DmaBus::Main);
 }
 
+uint32 DMAMotion(MPE &mpe, const uint32 *command)
+{
+  const uint32 flags = SwapBytes(command[0]), base = SwapBytes(command[1]);
+  const uint32 xinfo = SwapBytes(command[2]), yinfo = SwapBytes(command[3]);
+  const bool bBatch = flags & (1U << 30);
+  if(!(flags & (1U << 11)))
+  {
+    //for the MPEG motion compensation unit
+    const uint32 ints = MpegHW_MotionCommand(flags, base, xinfo, yinfo);
+    if(!bBatch) mpe.TriggerInterrupt(ints);
+    return 16;
+  }
+  //pixel mode: to the MPE's memory, whose address makes it a command of two vectors
+  const bool bRead = flags & (1U << 13);
+  const uint32 internal = SwapBytes(command[4]) & 0x7FFFFFFCU;
+  uint32 longs = 1;
+  if(!bRead)
+  {
+    static bool bLogged = false;
+    if(!bLogged)
+      EngineLogf("libretro: MPEG pixel write not emulated, flags $%08X (MPE%u, pc $%08X)\n", flags, mpe.mpeIndex, mpe.pcexec);
+    bLogged = true;
+  }
+  else if(!MainSdramDisabled(base & 0x7fffffffu) && !TransferHasNoMemory(flags, base & 0x7fffffffu, internal))
+  {
+    //a transfer that does not fit in the MPE's memory from there is not carried out
+    const uint32 xlen = (flags & (1U << 9)) ? (xinfo >> 16) & 0x3FFU : 16, ylen = (flags & (1U << 9)) ? (yinfo >> 16) & 0x3FFU : 16;
+    if((internal & 0x7FFFFFU) + ((xlen + 7) & ~7U) * 2 * ylen <= MPE_LOCAL_MEMORY_SIZE)
+      longs = MpegHW_PixelRead(flags, base, xinfo, yinfo, (uint8 *)nuonEnv.GetPointerToMemory(mpe.mpeIndex, internal, false));
+  }
+  DmaStart(mpe, DmaBus::Main, longs, bRead, true, !bBatch);
+  return 32;
+}
+
 bool NextBatchDMACommand(MPE &mpe, const uint32 cmdSize)
 {
   const uint32 next = mpe.mdmacptr + cmdSize;
@@ -1883,6 +1917,7 @@ void DMADo(MPE &mpe)
     const uint32 baseaddr = SwapBytes(cmdptr[1]);
           uint32 intaddr = SwapBytes(cmdptr[2]);
 
+    uint32 cmdSize = 16;
     switch((dmaflags >> 14) & 0x03U)
     {
       case 0:
@@ -1891,15 +1926,12 @@ void DMADo(MPE &mpe)
         DmaStart(mpe, DmaBus::Main, (dmaflags >> 16) & 0xFFU, dmaflags & (1U << 13), false, !(dmaflags & (1U << 30)));
         break;
       case 2:
-      {
-        //motion predictor DMA for the MPEG motion compensation unit
-        const uint32 ints = MpegHW_MotionCommand(dmaflags,baseaddr,intaddr,SwapBytes(cmdptr[3]));
-        if (!(dmaflags & (1u << 30))) mpe.TriggerInterrupt(ints);
+        cmdSize = DMAMotion(mpe, cmdptr);
         break;
-      }
       case 3:
       {
         //bilinear pixel DMA
+        cmdSize = 32;
         const uint32 xptr = intaddr;
         const uint32 yptr = SwapBytes(cmdptr[3]);
         intaddr = SwapBytes(cmdptr[4]);
@@ -1921,7 +1953,7 @@ void DMADo(MPE &mpe)
     }
 
     //batch? -> next command (a bilinear command takes two vectors)
-    if(!(dmaflags & (1U << 30)) || !NextBatchDMACommand(mpe, (((dmaflags >> 14) & 0x03U) == 3) ? 32 : 16))
+    if(!(dmaflags & (1U << 30)) || !NextBatchDMACommand(mpe, cmdSize))
     {
       if(bWait)
         DmaWait(mpe, DmaBus::Main);

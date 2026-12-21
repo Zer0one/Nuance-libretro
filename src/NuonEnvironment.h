@@ -416,8 +416,8 @@ public:
   MPE mpe[4];
   NuonMemoryManager nuonMemoryManager;
 
-  uint8 mainBusDRAM[MAIN_BUS_SIZE];
-  uint8 systemBusDRAM[SYSTEM_BUS_SIZE];
+  alignas(16) uint8 mainBusDRAM[MAIN_BUS_SIZE];
+  alignas(16) uint8 systemBusDRAM[SYSTEM_BUS_SIZE];
   FlashEEPROM flashEEPROM;
   bool executePlayerFlash = false;
   bool ffmpegVideo = false; // the Samsung player decodes video with FFmpeg (MpegFfmpeg.h)

@@ -546,6 +546,12 @@ and the row skip doubled.
 | VLM-2, 180 x 120 of rows 360 pixels apart, full screen | `$0F405A` | `$10AA07` | 240 lines, 180 pixels, step `$2000`, phase 0 or `$1000` |
 | player menu (OSD, mode 9) | `$0F002D` | `$209987` | 240 lines, 360 pairs, step `$4000` |
 
+The small pictures of STROBE and DIGEST go into a pixmap of 16-bit pixels. MPE3 shrinks the film's
+frame itself (`$80066020`): for every line of a window it reads the frame's line, 64 pixels at a
+time, with two motion predictor commands in pixel mode (`$2DAA00` luma, `$2DAA10` chroma: bit 11
+pixel mode, bit 9 the lengths count, bits 4-3 the component) and loads them as type 0 pixels: 8 Y, 4 Cr and 4 Cb bytes for eight
+pixels. x, y and the lengths are in luma pixels in both commands, x and y in halves.
+
 Not modelled: the vertical filters themselves (the renderer scales the picture) and main channel
 CLUT pixmaps. A film fetched as a whole field rather than as a line list (not seen on the test
 discs) is read at the end of the field. The core logs a combination it cannot show once, with its

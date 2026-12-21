@@ -127,7 +127,7 @@ No code was taken from these. They give the figures of `src/MemoryWaits.cpp`, `s
 
 | Source | Used for |
 | --- | --- |
-| VM Labs, *NUON Multi-Media Architecture*, rev. 26, in [cubanismo/nuon-sdk](https://github.com/cubanismo/nuon-sdk/blob/main/vmlabs/doc/NUON-Architecture-26-OEM.pdf) | Shape, search order and tag RAM of the MPE caches (p. 14-16, 57-58); dead cycles of a taken `,nop` branch (p. 24); DMA commands pending and active, the buses that the MPEs share (p. 147-148, 157-158) |
+| VM Labs, *NUON Multi-Media Architecture*, rev. 26, in [cubanismo/nuon-sdk](https://github.com/cubanismo/nuon-sdk/blob/main/vmlabs/doc/NUON-Architecture-26-OEM.pdf) | Shape, search order and tag RAM of the MPE caches (p. 14-16, 57-58); dead cycles of a taken `,nop` branch (p. 24); DMA commands pending and active, the buses that the MPEs share (p. 147-148, 157-158); MPEG pixels and the motion predictor command's pixel mode (p. 34, 153-154) |
 | [jim-edwards/nuon-probe](https://github.com/jim-edwards/nuon-probe/tree/disc-v1.4/docs/results), run on a Samsung DVD-N501 | Cycles of a miss on the Main Bus, the way that a miss replaces, stores allocate; cycles of a taken `,nop` branch; cycles of linear DMA transfers |
 | jim-edwards' MAME fork (`ariesdma.cpp`) | The fit of nuon-probe's DMA runs: cycles of a command, for each long, and how long the bus stays busy |
 | [Recording of Space Invaders XL on a Samsung DVD-N501](https://www.youtube.com/watch?v=yNyr4m1rtK8) | Time of a pixel DMA transfer, calibrated on the pace of the invaders |

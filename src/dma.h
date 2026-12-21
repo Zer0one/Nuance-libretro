@@ -16,6 +16,8 @@ void DMAOtherBus(MPE &requester, uint32 flags, uint32 base, uint32 internal);
 //returns false if the command could not be carried out (a command error)
 bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint32 xinfo, const uint32 yinfo, const uint32 intaddr);
 void DMABiLinear(MPE &mpe);
+//Motion predictor command (type 2). Returns its size in bytes
+uint32 DMAMotion(MPE &mpe, const uint32 *command);
 void DMAWait(MPE &mpe);
 void DMADo(MPE &mpe);
 

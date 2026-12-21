@@ -720,13 +720,9 @@ do_mdmacmd: // for batch commands
         }
         case 2:
         {
-          //motion predictor DMA for the MPEG motion compensation unit
-          const uint32 ints = MpegHW_MotionCommand(dmaflags, baseaddr, intaddr, SwapBytes(dmacmd[3]));
-          if((dmaflags & (1U << 30)) && NextBatchDMACommand(*this, 16)) // batch? -> next command
-          {
+          const uint32 size = DMAMotion(*this, dmacmd);
+          if((dmaflags & (1U << 30)) && NextBatchDMACommand(*this, size)) // batch? -> next command
             goto do_mdmacmd;
-          }
-          TriggerInterrupt(ints);
           return;
         }
         default:

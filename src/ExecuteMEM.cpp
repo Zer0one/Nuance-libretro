@@ -10,7 +10,7 @@
 static constexpr uint32 tilemask[16] = { 0xFFFF,0x7FFF,0x3FFF,0x1FFF,0xFFF,0x7FF,0x3FF,0x1FF,0xFF,0x7F,0x3F,0x1F,0xF,0x7,0x3,0x1 }; // already shifted by 16
 
 static constexpr int8 pixel_type_width[16] = {
--2,//Type 0: MPEG Pixel (macroblock size of 16 bytes)
+1, //Type 0: MPEG pixel (eight pixels in 16 bytes: 8 Y, 4 Cr, 4 Cb)
 -1,//Type 1: 4 bit (must be accessed in groups of four)
 1, //Type 2: 16 bit
 0, //Type 3: 8 bit (must be accessed in groups of two)
@@ -50,8 +50,8 @@ static inline bool IsTagOrControlStore(const uint32 address)
   return ((address & 0xFFFF0000) == MPE_ITAGS_BASE) || ((address >= MPE_CTRL_BASE) && (address < MPE_RESV_BASE));
 }
 
-//Byte offset of a bilinear address: the pixel offset scaled by the pixel width. MPEG and 4-bit
-//pixels (negative widths) take the byte address, as the pixel loads do (a negative shift count
+//Byte offset of a bilinear address: the pixel offset scaled by the pixel width. 4-bit pixels
+//(negative width) take the byte address, as the pixel loads do (a negative shift count
 //would move the offset into the top address bits)
 static inline uint32 BilinearByteOffset(const uint32 offset, const uint32 control)
 {
@@ -289,7 +289,7 @@ uint32 __fastcall GetBilinearAddress(const uint32 xy, const uint32 control)
     offset = MIP(y & tilemask[BilinearInfo_YTile(control)]) * MIP(BilinearInfo_XYWidth(control)) + mipped_xoffset;
   }
 
-  return (pixwidth >= 0) ? (offset << pixwidth) : //Everything but 4-bit pixels and MPEG
+  return (pixwidth >= 0) ? (offset << pixwidth) : //Everything but 4-bit pixels
                            ((offset >> 1) | (mipped_xoffset<<31)); //4-bit pixels, store single/lowest bit for later-on addressing in MSB (see _LoadPixelAbsolute)
 }
 
@@ -525,6 +525,22 @@ void Execute_LoadVectorControlRegisterAbsolute(MPE &mpe, const uint32 pRegs[48],
   mpe.regs[dest + 3] = mpe.ReadControlRegister(address + 12 - MPE_CTRL_BASE, pRegs);
 }
 
+//Type 0, MPEG pixels (NUON Multi-Media Architecture rev. 26, p. 34): a vector holds eight pixels as 8 Y,
+//4 Cr and 4 Cb bytes. Bits 1-3 of the address select the pixel, two pixels share a Cr and a Cb.
+static inline void LoadMpegPixel(uint32* const __restrict regs, const void* const __restrict memPtr, const bool bChnorm)
+{
+  const uint8* const vector = (const uint8 *)((uintptr_t)memPtr & ~(uintptr_t)15);
+  const uint32 pixel = ((uintptr_t)memPtr >> 1) & 7;
+  regs[0] = (uint32)vector[pixel] << 22;
+  regs[1] = (uint32)vector[8 + (pixel >> 1)] << 22;
+  regs[2] = (uint32)vector[12 + (pixel >> 1)] << 22;
+  if(bChnorm)
+  {
+    regs[1] -= 0x20000000U;
+    regs[2] -= 0x20000000U;
+  }
+}
+
 // leave __fastcall here!
 void __fastcall _LoadPixelAbsolute(MPE* const __restrict mpe, const void* const __restrict memPtr)
 {
@@ -537,6 +553,7 @@ void __fastcall _LoadPixelAbsolute(MPE* const __restrict mpe, const void* const 
   {
     case 0x0:
       //MPEG
+      LoadMpegPixel(regs, memPtr, bChnorm);
       return;
     case 0x1:
     {
@@ -661,6 +678,7 @@ void Execute_LoadPixelAbsolute(MPE &mpe, const uint32 pRegs[48], const Nuance &n
   {
     case 0x0:
       //MPEG
+      LoadMpegPixel(&mpe.regs[dest], memPtr, bChnorm);
       return;
     case 0x1:
     {
@@ -756,6 +774,8 @@ void __fastcall _LoadPixelZAbsolute(MPE* const __restrict mpe, const void* const
   {
     case 0x0:
       //MPEG
+      LoadMpegPixel(regs, memPtr, bChnorm);
+      regs[3] = 0;
       return;
     case 0x1:
       //4 bit
@@ -877,6 +897,8 @@ void Execute_LoadPixelZAbsolute(MPE &mpe, const uint32 pRegs[48], const Nuance &
   {
     case 0x0:
       //MPEG
+      LoadMpegPixel(&mpe.regs[dest], memPtr, bChnorm);
+      mpe.regs[dest+3] = 0;
       return;
     case 0x1:
       //4 bit

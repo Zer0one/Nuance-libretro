@@ -467,8 +467,8 @@ bool IsUndefinedBilinearAccess(MPE &mpe, const InstructionCacheEntry &entry, con
   }
 
   const uint32 control = bUV ? mpe.uvctl : mpe.xyctl;
-  if(BilinearInfo_XYType(control) < 2)
-    return true; // MPEG and 4-bit pixels: less than a byte each
+  if(BilinearInfo_XYType(control) == 1)
+    return true; // 4-bit pixels: less than a byte each
   const uint32 x = bUV ? mpe.ru : mpe.rx, y = bUV ? mpe.rv : mpe.ry;
   const uint32 address = ((bUV ? mpe.uvbase : mpe.xybase) & 0xFFFFFFFCU) + GetBilinearAddress((x & 0xFFFF0000U) | (y >> 16), control);
   return (address & (size - 1)) != 0;

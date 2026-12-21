@@ -367,7 +367,7 @@ public:
 
   //emulator variables
 
-  uint8  dtrom[MPE_LOCAL_MEMORY_SIZE];
+  alignas(16) uint8 dtrom[MPE_LOCAL_MEMORY_SIZE]; // the MPEG pixel loads go by the low bits of a pointer into it
   // The registers without a case of their own are those from mpectl to vdmaptrb, by their index
   bool HasControlRegister(const uint32 address) const { return (address >> 4) <= (uint32)(&vdmaptrb - &mpectl); }
   uint32 pcfetchnext;

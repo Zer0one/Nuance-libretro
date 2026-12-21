@@ -28,9 +28,12 @@ void MpegHW_AssertVdmaReady();
 // Communication bus packet to the BDU (DZZ and IQ memory access)
 void MpegHW_CommBDU(const uint32 source, const uint32 packet[4]);
 
-// Motion predictor DMA command (main bus DMA type 2) for the MCU: flags, SDRAM base, x, y.
+// Motion predictor DMA command (main bus DMA type 2) in MCU mode: flags, SDRAM base, x, y.
 // Returns the interrupts to raise on the requesting MPE when this command ends a batch.
 uint32 MpegHW_MotionCommand(const uint32 flags, const uint32 base, const uint32 x, const uint32 y);
+// The same command in pixel mode, reading: part of a frame goes to an MPE's memory (local) as type 0 pixels, the
+// luma or the chroma. Any MPE can give it. Returns the longs that it takes on the bus.
+uint32 MpegHW_PixelRead(const uint32 flags, const uint32 base, const uint32 xinfo, const uint32 yinfo, uint8 *local);
 
 // Advance the BDU/MCU timers by the number of cycles MPE2 just executed
 extern bool mpegHwBusy;

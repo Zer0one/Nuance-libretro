@@ -473,6 +473,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501: the small pictures of STROBE and DIGEST were almost black.
+  The MPEs can now read part of an MPEG frame (motion predictor DMA in pixel
+  mode) and load its pixels (type 0).
 - JIT: two optimisations of `nuance.cfg` gave wrong results. With
   `[CompilerConstantPropagation]`, which the macOS app's file turns on and the
   core leaves off, a constant stored to `cc` cleared `cf0` and `cf1`; with
