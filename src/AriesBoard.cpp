@@ -59,6 +59,8 @@ static struct {
     bool keySent = false;
     unsigned waitFields = 0;
 } playerDisk;
+// Told from the medium at power on, so not in the save state
+static bool discHasProgram = false;
 SamsungSpb samsungSpb;
 AriesTimer0 hardwareTimer0;
 
@@ -572,6 +574,7 @@ uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContent
         discDrive = {};
         playerDisk = {};
         PlayerDisc disc = OpenPlayerDisc(frontendContentPath);
+        discHasProgram = HasNuonProgram(disc, frontendContentPath);
         discDrive.disc = std::move(disc.dvd);
         discDrive.cd = std::move(disc.cd);
         playerDisk.image = discDrive.disc;
@@ -641,6 +644,8 @@ void ClearSamsungMedia()
     playerControllers = {};
     playerRaster = {};
 }
+
+bool SamsungDiscHasProgram() { return discHasProgram; }
 
 bool PlayerFirmwareRunning()
 {

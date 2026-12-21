@@ -132,7 +132,7 @@ asked for.
 
 **CPU Engine (Reload Content)** is under **System** on builds with a JIT. **Automatic** uses the configured engine. Select **Interpreter** or **JIT**, then close and reopen the game to apply the choice. The selection also applies to the Samsung firmware in LLE. The ARM64 JIT runs its startup check: if it fails, **JIT** refuses the content with a notice, and **Automatic** uses the interpreter and says so. Outside Apple silicon, **Automatic** runs the Samsung firmware with the interpreter, the only engine validated for it there.
 
-**MPE Clock (Overclock)** is under **System** and applies at once. It sets how fast the four MPEs run: **100% (Native)**, the default and the real hardware, **125%**, **150%** or **200%**. See [MPE clock](#mpe-clock). The macOS app reads the same setting from `[MpeClock]` in `nuance.cfg`. **Samsung DVD-N501: MPE Clock Scope**, under **System**, applies at once to Samsung DVD-N501 (Full Player Experience): **Games Only**, the default, keeps the player's resident firmware at its real speed while the game runs at the MPE Clock; **All Code** speeds the firmware up too. The macOS app reads it from `[MpeClockScope]` (`GamesOnly` or `AllCode`).
+**MPE Clock (Overclock)** is under **System** and applies at once. It sets how fast the four MPEs run: **100% (Native)**, the default and the real hardware, **125%**, **150%** or **200%**. See [MPE clock](#mpe-clock). The macOS app reads the same setting from `[MpeClock]` in `nuance.cfg`. **Samsung DVD-N501: MPE Clock Scope**, under **System**, applies at once to Samsung DVD-N501 (Full Player Experience): **Game Code Only**, the default, keeps the player's resident firmware at its real speed while a NUON game runs at the MPE Clock, and plays DVD-Video, Video CDs and audio CDs at the real speed; **All Code** speeds up everything. The macOS app reads it from `[MpeClockScope]` (`GameCodeOnly` or `AllCode`).
 
 **Disc Drive Speed** is under **System** and applies at once, to every disc reader: the disc drive, which serves the Samsung player and the programs that read their disc through the HAL without it (Doom's CD, the clips of a presentation engine), and the Nuance BIOS `MediaRead`. **Native**, the default, is each medium's own speed: DVD 1x and CD data 2x. **2x**, **4x** and **8x** multiply it. **Immediate** delivers data as soon as the program takes it, without seek time. CD audio always plays at 1x. Not every game takes data faster than its drive gave it, as with the faster CD loading of other cores: Doom (shareware) stays at "loading doom..." at every speed but Native, and Iron Soldier 3 stays black after the NUON logo with Immediate (8x plays). The speeds stay exact for every game: select Native for these. The macOS app reads the same setting from `[DiscDriveSpeed]` in `nuance.cfg`.
 
@@ -838,15 +838,19 @@ faster, not only smoother:
 The option does not make the machine an Aries 3: Doom's build for that chip
 looks at the chip's identifier. Some programs may not start or misbehave above
 100%. With the Samsung DVD-N501 firmware, **Samsung DVD-N501: MPE Clock Scope**
-(`[MpeClockScope]`) decides what the option speeds up. **Games Only**, the
+(`[MpeClockScope]`) decides what the option speeds up. **Game Code Only**, the
 default, keeps the firmware's resident code (kernel, BIOS and HAL, the top
 megabyte of system RAM) at its real speed, as the player's hardware: games that
 stream their data through the firmware keep step with the audio and video
-hardware. **All Code** speeds the firmware up too; then Space Invaders XL does not
+hardware. A disc without a NUON program (DVD-Video, Video CD, audio CD) plays at
+the real speed: at 200% the player's own programs could keep a PAL Video CD in
+its NTSC raster, with the picture cropped. A NUON enhanced DVD has a program and
+follows the MPE Clock. **All Code**
+speeds up everything; then Space Invaders XL does not
 get past its title, and at 200% Ballistic, Merlin Racing and Jjangguneun
 Monmallyeo 3 stop too, but programs that call the firmware often gain more (in
-LLE, Doom's demo draws 58 pictures in 300 fields at 200%, against 45 with Games
-Only and 27 at 100%). The host
+LLE, Doom's demo draws 58 pictures in 300 fields at 200%, against 45 with Game
+Code Only and 27 at 100%). The host
 has more to run, up to about twice as much at 200%; if it cannot keep up, a game
 gains less, while with the Samsung firmware the whole player slows down. Save
 states load at any setting: the option in force applies, not the one they were

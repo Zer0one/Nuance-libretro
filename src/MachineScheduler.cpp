@@ -282,7 +282,9 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
         pace.active = true;
     }
     machineNextEvent = NextMachineEvent(nextPoll, schedulerCycle);
-    mpeCycleParts = MpeCycleParts(mpeClock.load(std::memory_order_relaxed));
+    // Game Code Only: a film or an audio CD has no NUON program to speed up, only the player's own programs
+    const bool playerOnly = nuonEnv.executePlayerFlash && !mpeClockAllCode.load(std::memory_order_relaxed) && !SamsungDiscHasProgram();
+    mpeCycleParts = MpeCycleParts(playerOnly ? MpeClockNative : mpeClock.load(std::memory_order_relaxed));
     WaitLoopEnter(scheduler);
     const auto leave = [&] {
         WaitLoopLeave();

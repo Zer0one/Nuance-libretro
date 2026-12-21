@@ -84,6 +84,8 @@ bool SamsungPlayerHasMedia();
 void SetPlayerTray(bool open);
 // Fast: the HAL model has loaded the disc into the drive (PE_SetDiscImage).
 void SamsungDriveMediaLoaded();
+// LLE: the disc in the drive has a NUON program (PlayerDisc.h)
+bool SamsungDiscHasProgram();
 bool SamsungTraySetEjectState(bool open);
 bool SamsungTrayReportedOpen();
 unsigned SamsungDiskIndex();

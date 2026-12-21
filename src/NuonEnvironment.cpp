@@ -1376,7 +1376,7 @@ bool NuonEnvironment::SaveConfigFile(const char* const fileName)
   fprintf_s(configFile, "%u%%\n\n", mpeClock.load());
 
   fprintf_s(configFile, "[MpeClockScope]\n");
-  fprintf_s(configFile, "%s\n\n", mpeClockAllCode.load() ? "AllCode" : "GamesOnly");
+  fprintf_s(configFile, "%s\n\n", mpeClockAllCode.load() ? "AllCode" : "GameCodeOnly");
 
   fprintf_s(configFile, "[DiscDriveSpeed]\n");
   fprintf_s(configFile, "%s\n\n", DiscSpeedName(discSpeed));

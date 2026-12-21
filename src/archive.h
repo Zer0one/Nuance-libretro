@@ -28,4 +28,8 @@ void CleanupArchives();
 // more than a CD
 std::string BuildIsoFromFolder(const std::string& folder);
 
+// The DVD at path holds a NUON program (NUON/nuon.run or another boot file); true too for a disc
+// whose files cannot be read
+bool DvdHasNuonProgram(const char* path);
+
 #endif

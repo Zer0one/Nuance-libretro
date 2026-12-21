@@ -713,7 +713,7 @@ static void CaptureConfigFrameRate()
 static void ApplyMachineOptions()
 {
     mpeClock = MpeClockFromName(CoreOption("nuance_mpe_clock", "100"));
-    mpeClockAllCode = MpeClockAllCodeFromName(CoreOption("nuance_n501_mpe_clock_scope", "games_only"));
+    mpeClockAllCode = MpeClockAllCodeFromName(CoreOption("nuance_n501_mpe_clock_scope", "game_code_only"));
     discSpeed = DiscSpeedFromName(CoreOption("nuance_disc_drive_speed", "native"));
     discAccessEmulatedDrive = !strcmp(CoreOption("nuance_disc_access_mode", "direct"), "emulated_drive");
 }
@@ -861,9 +861,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
           nullptr, "system",
           {{ "100", "100% (Native)" }, { "125", "125%" }, { "150", "150%" }, { "200", "200%" }}, "100" },
         { "nuance_n501_mpe_clock_scope", "Samsung DVD-N501: MPE Clock Scope", nullptr,
-          "What MPE Clock speeds up with Samsung DVD-N501 (Full Player Experience). Games Only keeps the player's resident firmware at its real speed, so games that stream through it keep working. All Code speeds up the firmware too: faster for programs that call it often (Doom), but some games may not start. Applies at once.",
+          "What MPE Clock speeds up with Samsung DVD-N501 (Full Player Experience). Game Code Only speeds up NUON games and keeps the player's resident firmware at its real speed, so games that stream through it keep working; DVD-Video, Video CDs and audio CDs play at the real speed. All Code speeds up everything, the firmware and those discs too: faster for programs that call it often (Doom), but some games may not start. Applies at once.",
           nullptr, "system",
-          {{ "games_only", "Games Only" }, { "all_code", "All Code" }}, "games_only" },
+          {{ "game_code_only", "Game Code Only" }, { "all_code", "All Code" }}, "game_code_only" },
         { "nuance_disc_drive_speed", "Disc Drive Speed", nullptr,
           "How fast the disc drive reads data. Native is the medium's own speed: DVD 1x, CD data 2x; 2x, 4x and 8x multiply it. Immediate delivers data as soon as the game takes it, without seek time. CD audio always plays at 1x.",
           nullptr, "system",
@@ -948,7 +948,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_cpu_engine", "CPU Engine (Reload Content); auto|interpreter|jit" },
 #endif
         { "nuance_mpe_clock", "MPE Clock (Overclock); 100|125|150|200" },
-        { "nuance_n501_mpe_clock_scope", "Samsung DVD-N501: MPE Clock Scope; games_only|all_code" },
+        { "nuance_n501_mpe_clock_scope", "Samsung DVD-N501: MPE Clock Scope; game_code_only|all_code" },
         { "nuance_disc_drive_speed", "Disc Drive Speed; native|2x|4x|8x|immediate" },
         { "nuance_disc_access_mode", DISC_ACCESS_MODE "; direct|emulated_drive" },
         { "nuance_renderer", "Renderer (Reload Content); auto|opengl|software" },

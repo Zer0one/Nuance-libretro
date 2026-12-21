@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include "archive.h"
 #include "CdMedium.h"
 #include "DiscSource.h"
 
@@ -25,6 +26,15 @@ inline PlayerDisc OpenPlayerDisc(const std::string& path)
     if (!disc)
         disc.cd = CdMedium::OpenData(path.c_str());
     return disc;
+}
+
+// The disc has a NUON program: a DVD with its boot file, or a data CD (Doom). A NUON enhanced film
+// counts too: The Next Tetris, a game, is signed as one.
+inline bool HasNuonProgram(const PlayerDisc& disc, const std::string& path)
+{
+    if (disc.dvd)
+        return DvdHasNuonProgram(path.c_str());
+    return disc.cd && !disc.cd->IsVideo() && !disc.cd->Tracks().front().audio;
 }
 
 // What Nuance BIOS (Game Only) tells about a disc it does not play. The core and the

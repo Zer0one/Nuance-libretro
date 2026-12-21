@@ -24,12 +24,14 @@ static_assert(MpeCycleParts(100) == 120 && MpeCycleParts(125) == 96 && MpeCycleP
 extern uint32 mpeCycleParts;
 
 // Samsung DVD-N501: MPE Clock Scope, the core option, [MpeClockScope] in nuance.cfg for the app. With
-// the Samsung DVD-N501 firmware (LLE), Games Only (the default) keeps the firmware's resident code at
+// the Samsung DVD-N501 firmware (LLE), Game Code Only (the default) keeps the firmware's resident code at
 // the real clock, as the player's hardware: the kernel, BIOS and HAL in the top megabyte of system RAM.
 // All Code runs it at the MPE Clock too. A game that streams its data through the firmware loses step
 // with the hardware when the firmware outruns it (Space Invaders XL, Ballistic, Merlin Racing).
+// Without a NUON program on the disc (DVD-Video, Video CD, audio CD) all MPE code keeps the real clock:
+// the player's own programs lie below that megabyte, and race with the video hardware too.
 extern std::atomic<bool> mpeClockAllCode;
-// "AllCode" or "all_code" is All Code; anything else is Games Only
+// "AllCode" or "all_code" is All Code; anything else is Game Code Only
 bool MpeClockAllCodeFromName(const char *name);
 constexpr uint32 SAMSUNG_FIRMWARE_RESIDENT_BASE = 0x80700000;
 constexpr uint32 SAMSUNG_FIRMWARE_RESIDENT_SIZE = 0x100000;

@@ -656,6 +656,16 @@ std::string MountAndFind(const char* archivePath)
 
 } // anonymous namespace
 
+bool DvdHasNuonProgram(const char* path)
+{
+  ISO9660Reader reader;
+  if (!reader.open(path)) return true;
+  uint32_t lba, fsize;
+  for (const char* const* f = kIsoBootPaths; *f; f++)
+    if (reader.findFile(*f, lba, fsize)) return true;
+  return false;
+}
+
 //
 
 std::shared_ptr<DiscSource> DiscSource::open(const char* path)
