@@ -177,6 +177,8 @@ void SamsungFrontPanel::Receive(unsigned command, const uint8_t* bytes, unsigned
 SamsungFrontPanelView SamsungFrontPanel::View() const
 {
     SamsungFrontPanelView view;
+    // Owner's manual: lit while the player is plugged in and off, out once it is on
+    view.standby = PlayerSwitchedOff();
     if (!initialized || state == 0 || state == 10 || state == 11 || PlayerSwitchedOff()) return view;
     view.shown = true;
     view.dim = intensity != 0;

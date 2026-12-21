@@ -62,7 +62,8 @@ allows and for at most ten seconds of machine time and of host time: about half 
 player's menus or playback, 0.9 s with a NUON game that does not answer. At POWER the LLE firmware
 sends the front panel state 10, then 11, then 0, and clears the numbers and the brightness; the
 panel's own picture for states 10 and 11 is not known (no dump of its microcontroller), and the
-model shows them dark. The owner's manual names only the STANDBY/ON indicator, lit in standby.
+model shows them dark. The owner's manual names only the STANDBY/ON indicator, lit in standby: the view
+of the panel's state has it (`SamsungFrontPanelView::standby`), from the player's power state.
 Without a valid dump the file begins from the HAL's factory settings (menu language English,
 country US, parental password 9999) with the CRC the firmware checks and the settings version a
 used XAA v1.2 player stores, `$8C` at byte `$15` (with the HAL's `$88` the firmware replaces the

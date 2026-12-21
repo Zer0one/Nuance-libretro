@@ -7,7 +7,8 @@
 // What the front display shows, for any frontend to present (SamsungFrontPanel::View).
 struct SamsungFrontPanelView {
     enum class Symbol { None, Play, Reverse, Pause };
-    bool shown = false;              // the display is on; nothing else is lit without it
+    bool standby = false;            // the panel's STANDBY/ON lamp, beside the display
+    bool shown = false;              // the display is on; nothing else on it is lit without it
     bool dim = false;                // the firmware's lower intensity
     const char* disc = "";           // DVD, VCD, CD or SVCD
     const char* repeat = "";         // REPEAT or A-B

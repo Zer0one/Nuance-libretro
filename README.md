@@ -210,7 +210,7 @@ without one, bind another key in **Settings → Input → Hotkeys**). Without Ga
 Focus, RetroArch's default binds also use Enter (Start), Z (B), Space and L
 (fast-forward), P (pause), M (next shader) and U (cheats).
 **Samsung DVD-N501: Front Display** shows the player's front panel in LLE and
-HLE. During DVD or CD playback, in LLE and HLE,
+HLE, with the red STANDBY lamp while the player is off. During DVD or CD playback, in LLE and HLE,
 press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can
 also use **Quick Menu → Disc Control → Eject Disc / Insert Disc** to operate
 the same tray: the core presses the player's OPEN/CLOSE key.

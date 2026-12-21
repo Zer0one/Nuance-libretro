@@ -64,6 +64,11 @@ void SamsungFrontPanel::Draw(unsigned width, unsigned height) const
     draw.AddRectFilled(point(0,0),point(panelWidth,panelHeight),
                        IM_COL32(4,13,22,255*options.background/100),3*scale);
     const SamsungFrontPanelView view = View();
+    if (view.standby) {
+        const ImU32 red = IM_COL32(255,48,32,255);
+        draw.AddCircleFilled(point(12,21),4*scale,red);
+        draw.AddText(ImGui::GetFont(),11*scale,point(21,15),red,"STANDBY");
+    }
     if (!view.shown) return;
     const ImU32 lit = view.dim ? IM_COL32(71,184,218,255) : IM_COL32(101,221,249,255);
     auto label = [&](float px,float py,const char* text) {

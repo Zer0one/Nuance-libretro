@@ -7,6 +7,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- Samsung DVD-N501: the Front Display overlay shows the STANDBY lamp while the
+  player is off, with both Samsung values.
 - Disc change with both Samsung values: `.m3u` files with several discs,
   RetroArch's Current Disc Index with the discs' names, and Load New Disc. A
   saved state puts its own disc back into the drive. The core refused any disc
