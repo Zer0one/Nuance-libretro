@@ -8,6 +8,7 @@
 extern NuonEnvironment nuonEnv;
 extern uint32 media_mpe_allocated;
 extern uint32 media_mpe;
+extern bool bCallingMediaCallback;
 
 constexpr uint32 mpeFlags_init[4] = {
 (MPE_HAS_CACHES | MPE_IRAM_8K | MPE_DTRAM_8K), //MPE0
@@ -276,7 +277,20 @@ void MPERunThread(MPE &mpe)
 
 void MPEStop(MPE &mpe)
 {
-  if(mpe.regs[0] < 4)
+  if(mpe.regs[0] < 3 && (mpeFlags[mpe.regs[0]] & MPE_ALLOC_BIOS))
+  {
+    //As in the VM Labs BIOS (vmlabs_bios2.dis, $80790162), an MPE that runs the mini BIOS is not
+    //halted: it gets a comm packet with comminfo $C3, ends the interrupt handler it may be in and
+    //starts over in the mini BIOS's wait loop (comm_c3 in minibios.s). Halted inside its audio
+    //interrupt, it would never take the packets of the next program.
+    mpe.regs[4] = mpe.regs[0];
+    mpe.regs[5] = 0xC3;
+    mpe.regs[0] = 0;
+    //CommSendDirect returns to the program (rz)
+    mpe.pcexec = COMMSENDDIRECT_ADDRESS;
+    bCallingMediaCallback = true; //prevent dispatcher's pcexec=rz
+  }
+  else if(mpe.regs[0] < 4)
   {
     nuonEnv.mpe[mpe.regs[0]].mpectl &= ~MPECTRL_MPEGO;
     nuonEnv.bProcessorStartStopChange = true;

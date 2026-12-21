@@ -43,6 +43,9 @@ struct BiosInfo {
 
 #define MPERUNMEDIAMPE_ADDRESS (0x80760308U)
 
+// _CommSendDirect's entry in the BIOS jump table (81): r0-r3 packet, r4 target, r5 comminfo
+#define COMMSENDDIRECT_ADDRESS (0x80000288U)
+
 #define INTVEC1_HANDLER_ADDRESS (0x8076037AU)
 #define INTVEC2_HANDLER_ADDRESS (0x80760480U)
 

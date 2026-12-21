@@ -471,6 +471,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   `nuon.run` of these discs is the program of their DVD menu and is signed as a
   film's, so they were refused; the game beside it starts in its place. NUON
   enhanced films are refused as before.
+- Iron Soldier 3 no longer stops on a black screen now and then on its way from
+  one part to the next, such as from the menu to a mission: `MPEStop` of an MPE
+  that runs the mini BIOS sends it back to its wait loop, as the VM Labs BIOS
+  does, instead of halting it inside its audio interrupt handler.
 - Save states: a program that uses the audio sample interrupt, such as the
   Merlin Racing demo of Interactive Sampler, had no sound after a state was
   loaded in the same session. Slot revision 13: earlier slots are refused.
