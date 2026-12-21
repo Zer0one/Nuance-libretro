@@ -430,7 +430,9 @@ const struct { const char* name; uint8 key; } remoteKeyNames[] =
   { "RESUME", 23 }, { "DISPLAY", IR_KEY_DISPLAY }, { "UP", 25 }, { "DOWN", 26 }, { "LEFT", 27 }, { "RIGHT", 28 },
   { "ENTER", IR_KEY_ENTER }, { "CLEAR", IR_KEY_CLEAR }, { "RETURN", IR_KEY_RETURN }, { "SETUP", IR_KEY_SETUP },
   { "TITLE", IR_KEY_TITLE_MENU }, { "MENU", IR_KEY_DISC_MENU }, { "ANGLE", IR_KEY_ANGLE }, { "SUBTITLE", IR_KEY_SUBTITLE },
-  { "AUDIO", IR_KEY_AUDIO }, { "ZOOM", IR_KEY_ZOOM }, { "NUON", 47 }, { "VOLUME", 49 },
+  { "AUDIO", IR_KEY_AUDIO }, { "STEP", 38 }, { "STROBE", 40 }, { "REPEAT", 41 }, { "REPEAT_AB", 42 },
+  { "BOOKMARK", 44 }, { "ZOOM", IR_KEY_ZOOM }, { "3D_SOUND", 46 }, { "NUON", 47 }, { "VOLUME", 49 },
+  { "S_FIT", 54 }, { "VLM", 70 }, { "DIGEST", 71 },
 };
 constexpr uint32 IR_QUEUE_SIZE = 16;
 constexpr int VK_NUMPAD_0 = 0x60;

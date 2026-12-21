@@ -374,7 +374,12 @@ controller buttons of controller 0, from two tables in the boot block.
 Key numbers: 0-9 digits, 11-12 POWER (12 switches the player off), 13-14 OPEN/CLOSE, 15 STOP, 16 PLAY (START), 17/18
 previous/next chapter, 19/20 fast forward/reverse, 21/22 slow forward/reverse, 23 RESUME, 24
 DISPLAY, 25-28 up, down, left, right, 29 ENTER (A), 30 CLEAR, 31 RETURN (B), 32 SETUP, 33 TITLE
-MENU, 34 DISC MENU, 35 ANGLE, 36 SUBTITLE, 37 AUDIO, 45 ZOOM, 47 NUON, 49 VOLUME.
+MENU, 34 DISC MENU, 35 ANGLE, 36 SUBTITLE, 37 AUDIO, 38 STEP, 40 STROBE, 41 REPEAT, 42 REPEAT A-B,
+44 BOOKMARK, 45 ZOOM (zoom in and out with 71 and 54), 46 3D SOUND, 47 NUON, 49 VOLUME, 54 S.FIT,
+70 V.L.M. (audio CDs only), 71 DIGEST. The ones from 38 to 46, 54, 70 and 71 were found by sending
+each number to the player in LLE and reading its screen. 52 is no key of the owner's manual: it shows
+"All Setup values will be reset to factory settings. Your player will be shut off." and does so. 53
+is refused during a CD and does nothing visible during a film.
 
 Nuance's model queues one key number for each key press (`RemoteKey`, called by the window
 frontends, and the libretro core) and returns flags 0. In LLE the firmware's own HAL
