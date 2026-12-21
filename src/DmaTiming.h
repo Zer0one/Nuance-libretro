@@ -12,7 +12,7 @@
 // active until its data is over.
 // Measured on a Samsung DVD-N501 (nuon-probe by Jim Edwards, with the fit of his
 // MAME fork): the cycles of linear transfers, below.
-// Calibrated, not measured by themselves: pixel transfers (PIXEL_PERCENT), from
+// Calibrated, not measured by themselves: pixel transfers (PIXEL_PERCENT*), from
 // the pace of Space Invaders XL on a DVD-N501 (README, "DMA transfer time").
 // Not modelled, for want of a measurement: the MPEG hardware's motion commands,
 // the bus priorities, the bus shared with the caches.

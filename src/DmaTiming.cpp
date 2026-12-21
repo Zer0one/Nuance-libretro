@@ -19,7 +19,9 @@ constexpr Cost COST[2][2] = { // of a write, of a read
   { { 4300, 171, 48 }, { 4700, 173, 32 } },  // Other Bus
 };
 constexpr uint32 BUSY = 1300;
-constexpr uint32 PIXEL_PERCENT = 78; // of a linear transfer of as many longs
+// Of a linear transfer of as many longs: with the player's own BIOS (LLE), and with Nuance's (games only and HLE),
+// whose calls and interrupts take the MPEs little or no time (README, "DMA transfer time")
+constexpr uint32 PIXEL_PERCENT_FIRMWARE = 50, PIXEL_PERCENT = 78;
 
 constexpr uint32 DONE[2] = { INT_MDMADONE, INT_ODMADONE }, READY[2] = { INT_MDMAREADY, INT_ODMAREADY };
 
@@ -34,7 +36,7 @@ void DmaStart(MPE &mpe, const DmaBus bus, const uint32 longs, const bool bRead, 
   DmaTimingState &dma = MachineDma();
   DmaTimingState::Channel &c = ChannelOf(mpe, bus);
   const Cost &cost = COST[(uint32)bus][bRead];
-  const uint32 percent = bPixels ? PIXEL_PERCENT : 100;
+  const uint32 percent = !bPixels ? 100 : nuonEnv.executePlayerFlash ? PIXEL_PERCENT_FIRMWARE : PIXEL_PERCENT;
   const uint64 now = Now(mpe), start = std::max(now, dma.busFree[(uint32)bus]);
   const uint64 end = start + (cost.command + cost.perLong * longs) * percent / 10000;
   dma.busFree[(uint32)bus] = end + (BUSY + cost.busyPerLong * longs) * percent / 10000;

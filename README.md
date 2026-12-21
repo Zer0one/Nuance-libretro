@@ -816,20 +816,28 @@ the command is given. A linear transfer of *n* longs takes, in cycles:
 
 These figures were measured on a Samsung DVD-N501 by others (see
 [UPSTREAM.md](UPSTREAM.md)). **Nobody has measured pixel (bilinear) transfers.**
-They count as 78% of a linear transfer of as many longs, a figure calibrated,
+They count as a share of a linear transfer of as many longs, a figure calibrated,
 not measured: with it the invaders of Space Invaders XL march at the pace of
-[a recording of a DVD-N501](https://www.youtube.com/watch?v=yNyr4m1rtK8).
-Seconds for a step of the full fleet:
+[a recording of a DVD-N501](https://www.youtube.com/watch?v=yNyr4m1rtK8). The
+share is 50% with Samsung DVD-N501 (LLE), where the player's own BIOS and its
+interrupts take their real time. It is 78% with the two values on Nuance's BIOS,
+whose calls take no time: the larger share stands in for them. Seconds for a step
+of the full fleet:
 
-| Table | DVD-N501 (±0.011) | without DMA time | with it |
-| --- | --- | --- | --- |
-| Classic | 0.928 | 0.760 | 0.917 |
-| Color | 0.933 | 0.780 | 0.937 |
-| Reflector | 1.089 | 0.920 | 1.100 |
-| Overlay | 1.15 | 0.947 | 1.160 |
+| Table | DVD-N501 (±0.011) | without DMA time | Nuance BIOS, 78% | LLE, 50% |
+| --- | --- | --- | --- | --- |
+| Classic | 0.928 | 0.760 | 0.917 | 0.928 |
+| Color | 0.933 | 0.780 | 0.937 | 0.947 |
+| Reflector | 1.089 | 0.920 | 1.100 | 1.092 |
+| Overlay | 1.15 | 0.947 | 1.160 | 1.115 |
 
-The figure depends on the 50 cycles of a System Bus miss (above): with 72, about
-50% would fit this game as well. Not modelled, for want of a measurement: the
+The LLE column is with one controller connected, as in the recording. The
+player's firmware exchanges about 23 messages a field with each controller, on the
+MPE that runs the game: with two, a step takes 11 to 14% longer in LLE. RetroArch
+connects a controller to port 2 by default; Quick Menu → Controls → Port 2
+Controls → Device Type → None takes it away.
+
+Not modelled, for want of a measurement: the
 motion commands of the MPEG hardware, which still end at once, the priorities of
 the bus, and the bus shared with the caches and the video output.
 
@@ -844,7 +852,8 @@ music therefore play at their own speed at every setting.
 
 Programs that do not wait for the display gain the most, and they also play
 faster, not only smoother (figures with Nuance BIOS, whose calls take no time; with
-Samsung DVD-N501 (LLE), at 100%, Doom draws 5.9 and a piece takes 11.9 s):
+Samsung DVD-N501 (LLE), at 100% and with one controller, Doom draws 6.8 and a piece
+takes 9.7 s; with two, 5.9 and 11.1 s):
 
 | | 100% | 125% | 150% | 200% |
 | --- | --- | --- | --- | --- |

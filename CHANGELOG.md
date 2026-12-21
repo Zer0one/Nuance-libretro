@@ -473,6 +473,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501 (LLE): games ran too slowly where they draw much. Pixel
+  transfers now take 50% of the time of linear ones there, and Space Invaders XL
+  keeps the pace of a real DVD-N501 with one controller connected (in Classic it
+  was 12% slower; with two controllers it was 23% slower and is now 14%). The
+  other two BIOS values keep 78% and their pace.
 - Samsung DVD-N501: the small pictures of STROBE and DIGEST were almost black.
   The MPEs can now read part of an MPEG frame (motion predictor DMA in pixel
   mode) and load its pixels (type 0).
