@@ -63,6 +63,8 @@ git for-each-ref --no-merged=upstream/master --format='%(refname:short)' refs/re
   runs, with a notice; the saved value stays. Retiring Nuance
   BIOS + Samsung Player requires evidence that Samsung DVD-N501 (Full
   Player Experience) covers its use cases.
+- Nuance BIOS (Game Only) keeps the behaviour of the official core as far as the
+  architecture allows; deviations need Andrea's ok and are listed in README.
 - Prefer shared machine behavior and one save-state contract. The interpreter is
   the reference for JIT correctness.
 
