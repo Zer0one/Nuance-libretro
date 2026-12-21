@@ -486,7 +486,7 @@ The configuration entries applicable to dynamic compilation are:
   the block instructions. NOTE: Might still be a bit buggy in corner cases, but recommended: `Enabled`
 
 - **`[CompilerDeadCodeElimination]`** `Enabled`/`Disabled`: toggles a dead code elimination phase that is performed after constant
-  propagation. NOTE: Still buggy, recommended: `Disabled`
+  propagation. NOTE: Repaired for the Arm64 JIT, not tested with the x86 one; no speed gain measured, recommended: `Disabled`
 
 - **`[DumpCompiledBlocks]`** `Enabled`/`Disabled`: NOTE: This option is only available in custom builds, not released versions!
   Enabled/Disabled: toggles file dump of blocks that are compiled during execution.  When

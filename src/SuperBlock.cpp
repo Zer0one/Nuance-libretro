@@ -1083,6 +1083,38 @@ bool SuperBlock::AddInstructionsToList(InstructionCacheEntry &packet, PacketEntr
   return bPacketAllowsNativeCode;
 }
 
+#ifdef USE_A64_JIT
+// Whether an instruction of the packet may leave the block before the packet has run: the
+// loads and stores through a register, which leave when the address turns out to be in the
+// control or tag windows (EmitMEM.cpp), and the loads of control registers the emitter has no
+// code for. (Not every one of these is marked MEMORY_INDIRECT: only ld_s, st_s and st_v are.)
+static bool A64HandlerCanBail(const uint32 handler)
+{
+  return handler == Handler_LoadScalarLinear || handler == Handler_StoreScalarLinear || handler == Handler_LoadVectorLinear || handler == Handler_StoreVectorLinear;
+}
+#endif
+
+// The flags of cc that an instruction needs from before it. Those with a carry in also keep Z as it is
+// if the result is zero, and so does the constant that takes the place of one.
+static uint32 FlagsRead(const InstructionEntry &entry)
+{
+  uint32 read = entry.miscInputDependencies & DEPENDENCY_FLAG_ALLFLAGS;
+  if(read & DEPENDENCY_FLAG_C)
+    read |= DEPENDENCY_FLAG_Z;
+  if((uint32)entry.instruction.fields[FIELD_CONSTANT_HANDLER] == Handler_StoreScalarRegisterConstant &&
+     !((uint32)entry.instruction.fields[FIELD_CONSTANT_FLAGMASK] & CC_ALU_ZERO))
+    read |= entry.miscOutputDependencies & DEPENDENCY_FLAG_Z;
+  return read;
+}
+
+// Whether an instruction is sure to write all that its output dependencies list, so that what the
+// registers held before it is lost. Not the memory instructions (a pixel load writes what its pixel type
+// has, a write of cc leaves CP0 and CP1) and not a branch (jsr writes rz only when it is taken).
+static bool WritesAllOutputs(const uint32 handler)
+{
+  return (handler >= Handler_DECRc1 && handler < Handler_PopVector) || handler == Handler_StoreScalarRegisterConstant;
+}
+
 uint32 SuperBlock::PerformDeadCodeElimination()
 {
   uint32 miscRegMask = 0, scalarRegMask = 0, scalarRegMaskNext = 0, miscRegMaskNext = 0;
@@ -1098,6 +1130,9 @@ uint32 SuperBlock::PerformDeadCodeElimination()
   //to the compilation process.
 
   uint32 numLive = 0;
+#ifdef USE_A64_JIT
+  bool bMayBail = false;
+#endif
 
   for(uint32 j = numInstructions; j > 0; j--)
   {
@@ -1110,20 +1145,23 @@ uint32 SuperBlock::PerformDeadCodeElimination()
 
       if(!(flags & (SUPERBLOCKINFO_PACKETSTART | SUPERBLOCKINFO_PACKETEND)))
       {
-        const bool bLocked = flags & SUPERBLOCKINFO_LOCKED;
-        if(!bLocked)
-        {
-          //Remove output dependencies which are not used as inputs prior to being modified
-          instructions[i].scalarOutputDependencies &= ~scalarRegMask;
-          instructions[i].miscOutputDependencies &= ~miscRegMask;
-        }
+        //An instruction that writes no register is there for something else, such as a branch
+        //(or a push or pop, whose sp is not in the list)
+        const uint32 handler = (uint32)instructions[i].instruction.fields[0];
+        const bool bLocked = (flags & SUPERBLOCKINFO_LOCKED) || (handler >= Handler_PopVector && handler <= Handler_PushScalarRzi2) || !(instructions[i].scalarOutputDependencies | instructions[i].miscOutputDependencies);
+        //Whether every output is modified again before it is used as an input. An instruction that stays
+        //keeps its whole list: it writes all of it, and the emitter saves what its packet still reads.
+        const bool bUnused = !bLocked && !((instructions[i].scalarOutputDependencies & ~scalarRegMask) | (instructions[i].miscOutputDependencies & ~miscRegMask));
 
         const uint32 scalarOutDep = instructions[i].scalarOutputDependencies;
         const uint32 miscOutDep = instructions[i].miscOutputDependencies;
 
         //Keep a running total of all input dependencies for this packet
         scalarInDep |= instructions[i].scalarInputDependencies;
-        miscInDep |= (instructions[i].miscInputDependencies & DEPENDENCY_MASK_ALLMISC_NON_MEM);
+        miscInDep |= (instructions[i].miscInputDependencies & DEPENDENCY_MASK_ALLMISC_NON_MEM) | FlagsRead(instructions[i]);
+#ifdef USE_A64_JIT
+        bMayBail = bMayBail || A64HandlerCanBail((uint32)instructions[i].instruction.fields[0]);
+#endif
 
         //Add all registers which are modified by this instruction.
         //Note: DEPENDENCY_MASK_MEM_STORE/MEM_LOAD are side-effect markers, not
@@ -1132,16 +1170,19 @@ uint32 SuperBlock::PerformDeadCodeElimination()
         //those stores would (incorrectly) become eligible for elimination.
         //(MEM bits are also masked out of miscInDep above for the same reason:
         // they never get "consumed" in the register-liveness sense)
-        scalarRegMaskNext |= scalarOutDep;
-        miscRegMaskNext |= (miscOutDep & ~(DEPENDENCY_MASK_MEM_STORE | DEPENDENCY_MASK_MEM_LOAD));
+        if(WritesAllOutputs((uint32)instructions[i].instruction.fields[0]))
+        {
+          scalarRegMaskNext |= scalarOutDep;
+          miscRegMaskNext |= (miscOutDep & ~(DEPENDENCY_MASK_MEM_STORE | DEPENDENCY_MASK_MEM_LOAD));
+        }
 
         //Remove all registers which are input dependencies of this packet
         scalarRegMaskNext &= ~scalarInDep;
         miscRegMaskNext &= ~miscInDep;
 
-        if(!bLocked && !(scalarOutDep | miscOutDep) && !(pMPE->dataCache.ways && IsIndirectLoad(instructions[i].instruction)))
+        if(bUnused && !(pMPE->dataCache.ways && IsIndirectLoad(instructions[i].instruction)))
         {
-          //If there are no output dependencies then the current instruction can be eliminated.
+          //If there are no used outputs then the current instruction can be eliminated.
           //Locked instructions must not be eliminated (e.g. memory stores to control registers),
           //nor loads that may have to wait for external memory and bring it into the cache
           numLive--;
@@ -1150,7 +1191,15 @@ uint32 SuperBlock::PerformDeadCodeElimination()
       }
       else if(flags & SUPERBLOCKINFO_PACKETEND)
       {
-        if(flags & SUPERBLOCKINFO_SYNC)
+        bool bMayLeave = (flags & SUPERBLOCKINFO_SYNC) != 0;
+#ifdef USE_A64_JIT
+        //After a packet with a branch, and where a branch in a delay slot may leave (see A64DropDeadFlags)
+        bMayLeave = bMayLeave || (instructions[i].packet->flags & PACKETINFO_ECU);
+        for(uint32 a = 0; a < a64Chain.numActions; a++)
+          bMayLeave = bMayLeave || a64Chain.actions[a].pc == instructions[i].packet->pcexec;
+        bMayBail = (instructions[i].packet->flags & (PACKETINFO_MEMORY_INDIRECT | PACKETINFO_MEMORY_IO)) != 0;
+#endif
+        if(bMayLeave)
         {
           //When the sync flag is set, the register masks are reset so that all output dependencies are preserved.  
           //This is primarily used when allowing superblocks to contain multiple conditional branches.
@@ -1173,6 +1222,14 @@ uint32 SuperBlock::PerformDeadCodeElimination()
         scalarRegMaskNext = scalarRegMask;
         miscRegMaskNext = miscRegMask;
       }
+#ifdef USE_A64_JIT
+      else if(bMayBail)
+      {
+        //The interpreter may take over before this packet: all that the packets above it write is read
+        scalarRegMaskNext = 0;
+        miscRegMaskNext = 0;
+      }
+#endif
     }
   }
 
@@ -1256,15 +1313,6 @@ void SuperBlock::UpdateDependencyInfo()
 // shapes of FetchSuperBlock: 0 a packet with nothing in it that keeps a block
 // from being compiled, 1 a ",nop" branch (only that), 2 a delayed conditional
 // branch (only that), -1 anything else.
-// Whether an instruction of the packet may leave the block before the packet has run: the
-// loads and stores through a register, which leave when the address turns out to be in the
-// control or tag windows (EmitMEM.cpp), and the loads of control registers the emitter has no
-// code for. (Not every one of these is marked MEMORY_INDIRECT: only ld_s, st_s and st_v are.)
-static bool A64HandlerCanBail(const uint32 handler)
-{
-  return handler == Handler_LoadScalarLinear || handler == Handler_StoreScalarLinear || handler == Handler_LoadVectorLinear || handler == Handler_StoreVectorLinear;
-}
-
 static bool A64PacketCanBail(const InstructionCacheEntry &packet)
 {
   if(packet.packetInfo & (PACKETINFO_MEMORY_INDIRECT | PACKETINFO_MEMORY_IO))
@@ -1308,13 +1356,8 @@ void SuperBlock::A64DropDeadFlags()
     else
     {
       bMayBail = bMayBail || A64HandlerCanBail((uint32)entry.instruction.fields[0]);
-      read |= entry.miscInputDependencies & DEPENDENCY_FLAG_ALLFLAGS;
-      // The instructions with a carry in also keep Z as it is if the result is zero
-      if(entry.miscInputDependencies & DEPENDENCY_FLAG_C)
-        read |= DEPENDENCY_FLAG_Z;
-      uint32 sets = entry.miscOutputDependencies & DEPENDENCY_FLAG_ALLFLAGS;
-      if(entry.instruction.fields[0] == Handler_MSB)
-        sets &= DEPENDENCY_FLAG_Z; // the decoder lists N as well, but msb leaves it as it was
+      read |= FlagsRead(entry);
+      const uint32 sets = entry.miscOutputDependencies & DEPENDENCY_FLAG_ALLFLAGS;
       if(sets == DEPENDENCY_FLAG_ALLFLAGS)
         continue; // a write of cc as a whole
       written |= sets;

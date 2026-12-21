@@ -468,6 +468,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- JIT: two optimisations of `nuance.cfg` gave wrong results. With
+  `[CompilerConstantPropagation]`, which the macOS app's file turns on and the
+  core leaves off, a constant stored to `cc` cleared `cf0` and `cf1`; with
+  `[CompilerDeadCodeElimination]`, off in both, no disc started when it was
+  on alone.
 - Samsung DVD-N501 (LLE): the player stayed on "Loading" with the empty tray
   closed, and on the logo when started without a disc. It now shows "No Disc",
   as with Nuance BIOS + Samsung Player.

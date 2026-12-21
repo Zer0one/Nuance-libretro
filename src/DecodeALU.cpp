@@ -1171,7 +1171,7 @@ void MPE::DecodeInstruction_ALU32(const uint8 * const iPtr, InstructionCacheEntr
       entry->nuances[FIXED_FIELD(SLOT_ALU,FIELD_ALU_DEST)] = field_3E00000; //Sk
       entry->scalarInputDependencies[SLOT_ALU] = SCALAR_REG_DEPENDENCY_MASK(field_1F0000);
       entry->scalarOutputDependencies[SLOT_ALU] = SCALAR_REG_DEPENDENCY_MASK(field_3E00000);
-      entry->miscOutputDependencies[SLOT_ALU] = DEPENDENCY_FLAG_NZ;
+      entry->miscOutputDependencies[SLOT_ALU] = DEPENDENCY_FLAG_Z; //N stays as it is
       return;
     case 0x0C:
       //addwc

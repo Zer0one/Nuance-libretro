@@ -705,9 +705,9 @@ void PropagateConstants_StoreScalarControlRegisterImmediate(SuperBlockConstants 
     case 0x4:
       //CC
       destIndex = CONSTANT_REG_DISCARD;
-      flagMask = CC_ALLFLAGS;
-      //Force CP0 and CP1 to zero
-      flagValues = destValue & 0x1FFU;
+      //CP0 and CP1 stay as they are
+      flagMask = CC_ALLFLAGS & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1);
+      flagValues = destValue & flagMask;
       bLockInstruction = true;
       break;
     case 0x8:
