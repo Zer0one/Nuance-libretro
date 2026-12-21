@@ -190,6 +190,23 @@ public:
     memset(scalarInputDependencies, 0, MAX_INSTRUCTIONS_PER_PACKET*4*sizeof(uint32)); // clear all 4 arrays above
   }
 
+  void ClearUnit(const uint32 slot)
+  {
+    memset(&nuances[FIXED_FIELD(slot,0)], 0, FIELDS_PER_NUANCE*sizeof(nuances[0]));
+    scalarInputDependencies[slot] = miscInputDependencies[slot] = 0;
+    scalarOutputDependencies[slot] = miscOutputDependencies[slot] = 0;
+  }
+
+  // An instruction takes its execution unit in the packet that is decoded. A second one for the same unit, which
+  // no valid packet has, starts from nothing: it could fill in half of its fields and run with the other half of
+  // the first, such as a load's handler without its pointer.
+  void TakeUnit(const uint32 slot, const uint32 unit)
+  {
+    if(packetInfo & unit)
+      ClearUnit(slot);
+    packetInfo |= unit;
+  }
+
   void CopyInstructionData(const uint32 toSlot, const InstructionCacheEntry &src, const uint32 fromSlot);
 };
 

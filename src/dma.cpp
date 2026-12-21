@@ -628,6 +628,19 @@ static bool MainSdramDisabled(uint32 address)
          !(nuonEnv.busConfig.mainDma.memory & MainDmaConfig::EnableMemory);
 }
 
+// The MPE space has room for 32 MPEs and the machine has four: an address in one of the others, which only a
+// program that has run wild gives to a transfer, reaches no memory. Nor does a write below the MPE space.
+static bool TransferHasNoMemory(const uint32 flags, const uint32 base, const uint32 internal)
+{
+  const auto noMpe = [](const uint32 address) { return ((address >> 23) & 0x1Fu) >= 4; };
+  const bool read = flags & (1u << 13);
+  if((base >> 29) == (MPE_ADDR_SPACE_BASE >> 29) && noMpe(base)) return true;
+  if(!read && base < MPE_ADDR_SPACE_BASE) return true;
+  if(!read && (flags & (1u << 27))) return false; // direct: the internal address is the data
+  if((flags & (1u << 28)) && (internal & MPE_ADDR_SPACE_BASE) && noMpe(internal)) return true;
+  return read && !(internal & MPE_ADDR_SPACE_BASE);
+}
+
 // NIC11's uartsally driver accesses the board's CS0 through scalar DMA.
 // Its write-side acknowledgements and read-side event flags share an address.
 // With no serial traffic pending, writing the acknowledgement bits leaves
@@ -685,6 +698,7 @@ void DMALinear(MPE& mpe, const uint32 flags, const uint32 baseaddr, const uint32
     return;
   }
   if(MainSdramDisabled(baseaddr)) return;
+  if(TransferHasNoMemory(flags, baseaddr, intaddr)) return;
   const bool bRemote = flags & (1U << 28);
   const bool bDirect = flags & (1U << 27);
   const bool bDup = (flags & (3U << 26)); //bDup = dup | direct
@@ -1094,6 +1108,7 @@ static bool RunBilinearDMAHandler(const BilinearDMAHandler handler, MPE &mpe, co
 bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint32 xinfo, const uint32 yinfo, const uint32 intaddr)
 {
   if(MainSdramDisabled(baseaddr & 0x7fffffffu)) return true;
+  if(TransferHasNoMemory(flags, baseaddr & 0x7fffffffu, intaddr)) return true;
   // T3K special cases to optimize perf for these tiny batches (usually overall just ~16-64 values to write)
   // Note that these could be removed again, as also handled with the 'standard' pipeline, its just a much simpler codepath/early-out
   // Note that these obviously also work for all other apps that trigger these

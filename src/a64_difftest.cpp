@@ -1401,12 +1401,8 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
 
   // A word of this memory that a load turns into a register and a store then uses as an
   // address must not be one in the tag and control windows or beyond (MPE_DTAGS_BASE up
-  // to MAIN_BUS_BASE), which Value() keeps registers out of for the same reason. The
-  // interpreter's store to the part of the tag window above its first 64K, and its
-  // loads and stores of the control window above the registers, index the MPE's
-  // register struct from a negative or huge offset (WriteControlRegister and
-  // ReadControlRegister, "no special handling" default: *(&mpectl + (address >> 4))), which
-  // is outside the process: a crash that no program of the game's makes. The words
+  // to MAIN_BUS_BASE), which Value() keeps registers out of for the same reason: a store
+  // there starts DMA, changes interrupts or halts the MPE, which this test does not follow. The words
   // are replaced, without drawing from the generator, by an address in the data window.
   auto scrub = [](uint8 * const words, const uint32 bytes)
   {

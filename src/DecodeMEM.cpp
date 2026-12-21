@@ -62,7 +62,7 @@ void MPE::DecodeInstruction_MEM16(const uint8 * const iPtr, InstructionCacheEntr
   const uint32 field_1F = *(iPtr + 1) & 0x1F;
   bool bException = false;
 
-  entry->packetInfo |= PACKETINFO_MEM;
+  entry->TakeUnit(SLOT_MEM,PACKETINFO_MEM);
 
   switch((*iPtr & 0x7C) >> 2)
   {
@@ -268,7 +268,7 @@ void MPE::DecodeInstruction_MEM32(const uint8 * const iPtr, InstructionCacheEntr
   const uint32 field_3F = *(iPtr + 3) & 0x3F;
   bool bException = false;
 
-  entry->packetInfo |= PACKETINFO_MEM;
+  entry->TakeUnit(SLOT_MEM,PACKETINFO_MEM);
 
   switch(*(iPtr + 2) & 0x0F)
   {
@@ -999,6 +999,12 @@ void MPE::DecodeInstruction_MEM32(const uint8 * const iPtr, InstructionCacheEntr
       break;
     }
   }
+
+  //What is left of the direct forms is an address space that does not exist (each valid one has returned above),
+  //which only a program that has run wild executes. There is no memory for it to use, so it does nothing
+  const uint32 form = *(iPtr + 2) & 0x0F;
+  if((form <= 0x3) || (form >= 0x7 && form <= 0xB) || (form >= 0xE))
+    entry->ClearUnit(SLOT_MEM);
 }
 
 uint32 MPE::GetControlRegisterInputDependencies(const uint32 address, bool &bException)

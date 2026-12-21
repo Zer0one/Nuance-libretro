@@ -16,7 +16,7 @@
 
 void MPE::DecodeInstruction_RCU16(const uint8 *const iPtr, InstructionCacheEntry * const entry, uint32 * const immExt)
 {
-  entry->packetInfo |= PACKETINFO_RCU;
+  entry->TakeUnit(SLOT_RCU,PACKETINFO_RCU);
 
   //copy dec control bits
   const uint8 decInfo = *(iPtr + 1) & 0x03;

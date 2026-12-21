@@ -240,9 +240,17 @@ inline int memcpy_s(void* dest, size_t destSize, const void* src, size_t count) 
     return 0;
 }
 
-// MessageBox stub - just print to stderr
+// MessageBox stub - just print to stderr. At most 100 for each caption: a program that has run wild
+// makes an illegal access in every packet, hundreds of megabytes of messages in a second
 inline int MessageBox(HWND, const char* text, const char* caption, unsigned int) {
-    fprintf(stderr, "[%s] %s\n", caption ? caption : "Message", text ? text : "");
+    static struct { const char* caption; unsigned count; } printed[16];
+    if (!caption) caption = "Message";
+    unsigned i = 0;
+    while (i < 15 && printed[i].caption && strcmp(printed[i].caption, caption)) ++i;
+    printed[i].caption = caption;
+    if (printed[i].count >= 100) return IDOK;
+    fprintf(stderr, "[%s] %s\n", caption, text ? text : "");
+    if (++printed[i].count == 100) fprintf(stderr, "[%s] No more messages of this kind\n", caption);
     return IDOK;
 }
 

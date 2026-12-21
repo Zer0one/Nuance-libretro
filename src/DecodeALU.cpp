@@ -45,7 +45,7 @@
 
 void MPE::DecodeInstruction_ALU16(const uint8 * const iPtr, InstructionCacheEntry * const entry, const uint32 * const immExt)
 {
-  entry->packetInfo |= PACKETINFO_ALU;
+  entry->TakeUnit(SLOT_ALU,PACKETINFO_ALU);
   const uint32 field_3E0 = ((*iPtr & 0x03) << 3) | (*(iPtr + 1) >> 5);
   const uint32 field_1F = *(iPtr + 1) & 0x1F;
 
@@ -282,7 +282,7 @@ void MPE::DecodeInstruction_ALU16(const uint8 * const iPtr, InstructionCacheEntr
 
 void MPE::DecodeInstruction_ALU32(const uint8 * const iPtr, InstructionCacheEntry * const entry, const uint32 * const immExt)
 {
-  entry->packetInfo |= PACKETINFO_ALU;
+  entry->TakeUnit(SLOT_ALU,PACKETINFO_ALU);
 
   const uint32 field_3E00000 = ((*iPtr & 0x03) << 3) | (*(iPtr + 1) >> 5);
   const uint32 field_1F0000 = *(iPtr + 1) & 0x1F;

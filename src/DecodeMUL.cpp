@@ -16,7 +16,7 @@ void MPE::DecodeInstruction_MUL16(const uint8 * const iPtr, InstructionCacheEntr
   const uint32 field_3E0 = ((*iPtr & 0x03) << 3) | (*(iPtr + 1) >> 5);
   const uint32 field_1F = *(iPtr + 1) & 0x1F;
 
-  entry->packetInfo |= PACKETINFO_MUL;
+  entry->TakeUnit(SLOT_MUL,PACKETINFO_MUL);
   
   if(*iPtr & 0x04)
   {
@@ -53,7 +53,7 @@ void MPE::DecodeInstruction_MUL32(const uint8 * const iPtr, InstructionCacheEntr
   const uint32 field_60 = (*(iPtr + 3) & 0x60) >> 5;
   const uint32 field_1F = *(iPtr + 3) & 0x1F;
 
-  entry->packetInfo |= PACKETINFO_MUL;
+  entry->TakeUnit(SLOT_MUL,PACKETINFO_MUL);
 
   switch(*(iPtr + 2) & 0x0F)
   {

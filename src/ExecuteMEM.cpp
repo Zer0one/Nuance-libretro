@@ -43,6 +43,13 @@ static inline void *StorePointer(MPE &mpe, const uint32 address)
   return nuonEnv.GetPointerToMemory(mpe.mpeIndex, address);
 }
 
+//Whether a store goes to the instruction tags or to a control register. The space between the two (from
+//$20490000) has neither: it is memory to a store as it is to a load
+static inline bool IsTagOrControlStore(const uint32 address)
+{
+  return ((address & 0xFFFF0000) == MPE_ITAGS_BASE) || ((address >= MPE_CTRL_BASE) && (address < MPE_RESV_BASE));
+}
+
 //Byte offset of a bilinear address: the pixel offset scaled by the pixel width. MPEG and 4-bit
 //pixels (negative widths) take the byte address, as the pixel loads do (a negative shift count
 //would move the offset into the top address bits)
@@ -1279,7 +1286,7 @@ void Execute_StoreScalarLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &n
   const uint32 raw_address = pRegs[nuance.fields[FIELD_MEM_TO]];
   const uint32 address = raw_address & 0xFFFFFFFC;
 
-  if((raw_address < MPE_ITAGS_BASE) || (raw_address >= MPE_RESV_BASE))
+  if(!IsTagOrControlStore(raw_address))
   {
     uint32* const destPtr = (uint32 *)(StorePointer(mpe, address));
     *destPtr = SwapBytes(pRegs[nuance.fields[FIELD_MEM_FROM]]);
@@ -1648,7 +1655,7 @@ void Execute_StoreVectorLinear(MPE &mpe, const uint32 pRegs[48], const Nuance &n
   const uint32 address = raw_address & 0xFFFFFFF0;
   const uint32 * const srcPtr = &pRegs[nuance.fields[FIELD_MEM_FROM]];
 
-  if((raw_address < MPE_ITAGS_BASE) || (raw_address >= MPE_RESV_BASE))
+  if(!IsTagOrControlStore(raw_address))
   {
     uint32 * const destPtr = (uint32 *)(StorePointer(mpe, address));
     destPtr[0] = srcPtr[0];

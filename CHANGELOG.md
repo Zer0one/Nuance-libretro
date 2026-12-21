@@ -462,6 +462,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- A program that has run wild no longer closes the core. A store to the space
+  between the instruction tags and the control registers (`$20490000` to
+  `$204FFFFF`) and an access past the last control register wrote outside the
+  emulated machine; a load or store encoding without a meaning, or two memory
+  instructions in one packet, used a null pointer; a DMA transfer could name an
+  MPE that does not exist. The messages about illegal addresses stop after 100
+  of a kind: they could fill the log with hundreds of megabytes in a second.
 - The jump to an interrupt handler takes 3 cycles, as documented by VM Labs; it
   took 1. With Samsung DVD-N501 (Full Player Experience) a power on fails less
   often (1 of 288 starts against 18).

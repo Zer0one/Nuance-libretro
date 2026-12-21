@@ -368,6 +368,8 @@ public:
   //emulator variables
 
   uint8  dtrom[MPE_LOCAL_MEMORY_SIZE];
+  // The registers without a case of their own are those from mpectl to vdmaptrb, by their index
+  bool HasControlRegister(const uint32 address) const { return (address >> 4) <= (uint32)(&vdmaptrb - &mpectl); }
   uint32 pcfetchnext;
   //uint32 prevPcexec;
   uint32 breakpointAddress;

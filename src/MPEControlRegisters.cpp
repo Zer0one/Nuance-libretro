@@ -210,8 +210,8 @@ uint32 MPE::ReadControlRegister(const uint32 address, const uint32 entrypRegs[48
         //vld and bdu control registers (MPE2 only)
         return (mpeIndex == 2) ? MpegHW_ReadBDU(address) : 0;
       }
-      //no special handling: return control register contents verbatim
-      return *(&mpectl + (address >> 4));
+      //no special handling: return control register contents verbatim, 0 where there is no register
+      return HasControlRegister(address) ? *(&mpectl + (address >> 4)) : 0;
   }
 }
 
@@ -815,8 +815,9 @@ do_mdmacmd: // for batch commands
           MpegHW_WriteBDU(address, data);
         return;
       }
-      //no special handling: write control register contents verbatim
-      *(&mpectl + (address >> 4)) = data;
+      //no special handling: write control register contents verbatim, nothing where there is no register
+      if(HasControlRegister(address))
+        *(&mpectl + (address >> 4)) = data;
       return;
   }
 }

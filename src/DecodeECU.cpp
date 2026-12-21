@@ -107,7 +107,7 @@ void MPE::DecodeInstruction_ECU16(const uint8 * const iPtr, InstructionCacheEntr
   const uint32 field_7F = *(iPtr + 1) & 0x7FU;
   const uint32 field_FF = *(iPtr + 1) & 0xFFU;
 
-  entry->packetInfo |= PACKETINFO_ECU;
+  entry->TakeUnit(SLOT_ECU,PACKETINFO_ECU);
 
   if(*iPtr & 0x0C)
   {
@@ -286,7 +286,7 @@ void MPE::DecodeInstruction_ECU32(const uint8 * const iPtr, InstructionCacheEntr
   const uint32 field_FF = *(iPtr + 3) & 0xFFU;
   const bool bImplicitNOP = (((*(iPtr + 2) & 0x08U) >> 3) != 0);
 
-  entry->packetInfo |= PACKETINFO_ECU;
+  entry->TakeUnit(SLOT_ECU,PACKETINFO_ECU);
 
   entry->nuances[FIXED_FIELD(SLOT_ECU,FIELD_ECU_CONDITION)] = field_3E00000;
   entry->miscInputDependencies[SLOT_ECU] = flagDependencies[field_3E00000];
