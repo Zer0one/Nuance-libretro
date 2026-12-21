@@ -843,7 +843,8 @@ transfers, the MPEG unit, video, audio, the timers and the disc drive. Films and
 music therefore play at their own speed at every setting.
 
 Programs that do not wait for the display gain the most, and they also play
-faster, not only smoother:
+faster, not only smoother (figures with Nuance BIOS, whose calls take no time; with
+Samsung DVD-N501 (LLE), at 100%, Doom draws 5.9 and a piece takes 11.9 s):
 
 | | 100% | 125% | 150% | 200% |
 | --- | --- | --- | --- | --- |
