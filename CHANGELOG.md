@@ -459,6 +459,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501: the alpha of a 16-bit OSD (VDG `$2B` bits 0-7, 0 opaque
+  to `$FF` transparent). Iron Soldier 3 fades its copyright text with it and
+  leaves the OSD transparent over its intro films, which the software renderer
+  hid behind black.
 - Doom with Nuance BIOS + Samsung Player: the player took its data CD for a
   DVD and could not read it. It now gets the CD as with Samsung DVD-N501, a
   data-track seek lands one sector before the target (the player's sector

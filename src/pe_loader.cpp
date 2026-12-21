@@ -206,6 +206,10 @@ constexpr uint32 VDG2_OSD_HSTART = 0x0F;
 constexpr uint32 VDG2_OSD_HEND = 0x10;
 constexpr uint32 VDG2_OSD_VSTART = 0x15;
 constexpr uint32 VDG2_OSD_VEND = 0x16;
+// In the 16-bit modes, bits 0-7 of $2B are one alpha for the whole channel, 0 opaque to $FF
+// transparent, as a channel's alpha is (OEM Rev. 26, pp. 197-198). Bit 8 (pixel doubling) is
+// not modelled.
+constexpr uint32 VDG2_OSD_ALPHA = 0x2B;
 constexpr uint32 VDG_CTRL1_OSD_ENABLE = 0x8000;
 constexpr uint32 VDG_OSD_MODE_4BIT = 0;
 constexpr uint32 VDG_OSD_MODE_8BIT = 9;
@@ -834,7 +838,8 @@ void UpdateOsd()
   }
   //its window in the raster: the player's panel has 480 lines of a PAL film's 576
   const AriesDisplayArea area = AriesWindowArea({ vdgOsdHstart, vdgOsdHend, vdgOsdVstart, vdgOsdVend }, height >> 1, FirstColumn(), VDG_FIRST_LINE, SP_WIDTH, SP_HEIGHT);
-  VidShowPresentationOverlay(bOsd ? base : 0, width, height, pixType, area, SP_HEIGHT);
+  VidShowPresentationOverlay(bOsd ? base : 0, width, height, pixType, area, SP_HEIGHT, nullptr,
+    (pixType == 2) ? (uint8)(vdgRegs2[VDG2_OSD_ALPHA] & 0xFFU) : 0);
 }
 
 //Copies the rows up to last that the frame being fetched does not have yet
