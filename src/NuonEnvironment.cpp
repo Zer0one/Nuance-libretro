@@ -390,6 +390,11 @@ bool NuonEnvironment::CaptureAudioState(LibretroAudioState &s)
   s.interruptCycleCount = audioInterruptCycleCount;
   s.whichInterrupt = whichAudioInterrupt;
   s.muted = audioMuted.load();
+  s.sampleOffset = sampleAudioOffset;
+  s.sampleStart = sampleAudioStart;
+  s.sampleFetches = sampleAudioFetches;
+  s.sampleRunTime = sampleAudioRunTime;
+  s.sampleLastCall = sampleAudioLastCall;
   s.periodBytes = audioRingPeriodBytes;
   s.readPosition = audioRingReadPos.load();
   const uint32 count = audioRingWritePos.load() - s.readPosition;
@@ -417,6 +422,7 @@ bool NuonEnvironment::RestoreAudioState(const LibretroAudioState &s)
     dma = bank.data() + s.dmaOffset;
   }
   if (s.periodBytes && (!s.sampleRate || s.periodBytes != s.bufferBytes / 2)) return false;
+  if (s.sampleOffset % AUDIO_DMA_FETCH_BYTES || (s.sampleOffset && s.sampleOffset >= s.bufferBytes)) return false;
   const uint32 capacity = AudioRingBytes(s.periodBytes, s.sampleRate, AUDIO_RING_SLOTS, AUDIO_RING_MIN_MS);
   if (s.queued.size() > capacity || (s.queued.size() | s.readPosition) % 4) return false;
 
@@ -444,6 +450,11 @@ bool NuonEnvironment::RestoreAudioState(const LibretroAudioState &s)
   cyclesPerAudioInterrupt = s.cyclesPerInterrupt;
   audioInterruptCycleCount = s.interruptCycleCount;
   whichAudioInterrupt = s.whichInterrupt;
+  sampleAudioOffset = s.sampleOffset;
+  sampleAudioStart = s.sampleStart;
+  sampleAudioFetches = s.sampleFetches;
+  sampleAudioRunTime = s.sampleRunTime;
+  sampleAudioLastCall = s.sampleLastCall;
   audioMuted.store(s.muted);
   pNuonAudioBuffer = dma;
   return true;

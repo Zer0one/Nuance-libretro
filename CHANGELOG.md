@@ -471,6 +471,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   `nuon.run` of these discs is the program of their DVD menu and is signed as a
   film's, so they were refused; the game beside it starts in its place. NUON
   enhanced films are refused as before.
+- Save states: a program that uses the audio sample interrupt, such as the
+  Merlin Racing demo of Interactive Sampler, had no sound after a state was
+  loaded in the same session. Slot revision 13: earlier slots are refused.
 - A program that has run wild no longer closes the core. A store to the space
   between the instruction tags and the control registers (`$20490000` to
   `$204FFFFF`) and an access past the last control register wrote outside the

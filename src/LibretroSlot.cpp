@@ -29,7 +29,7 @@ extern std::string g_ISOPrefix;
 namespace {
 constexpr uint8 magic[8] = {'N','U','O','N','S','L','O','T'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 12; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels
+constexpr uint32 slotRevision = 13; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio
 constexpr size_t headerSize = sizeof(magic) + 5 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
@@ -154,7 +154,8 @@ void transfer(StateIO &io, Devices &d)
 
     auto &a=d.audio;
     io.fields(a.channelMode,a.previousMode,a.bufferBytes,a.sampleRate,a.cyclesPerInterrupt,
-              a.interruptCycleCount,a.whichInterrupt,a.muted,a.dmaBank,a.dmaOffset,a.periodBytes,a.readPosition);
+              a.interruptCycleCount,a.whichInterrupt,a.muted,a.dmaBank,a.dmaOffset,a.periodBytes,a.readPosition,
+              a.sampleOffset,a.sampleStart,a.sampleFetches,a.sampleRunTime,a.sampleLastCall);
     io.blob(a.queued, 4 * (65536 / 2));
     auto &m=d.media;
     for (auto &h:m.handles) {

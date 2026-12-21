@@ -12,6 +12,9 @@ struct LibretroAudioState {
     static constexpr uint32_t noDmaBank = 6;
     uint32_t dmaBank, dmaOffset;
     uint32_t periodBytes, readPosition;
+    // Audio with the sample interrupt: where the next fetch is, and its schedule in emulated time.
+    uint32_t sampleOffset;
+    uint64_t sampleStart, sampleFetches, sampleRunTime, sampleLastCall;
     // Only the occupied PCM bytes, in playback order, starting at readPosition.
     std::vector<uint8_t> queued;
 };
