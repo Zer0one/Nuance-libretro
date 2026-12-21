@@ -1477,6 +1477,8 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
     destBStart = 0;
     destBStep = xlen;
 
+    //A decrement starts at (xpos, ypos) and counts down from there, as on the N501:
+    //a backward block covers xpos - xlen + 1 to xpos, not xpos to xpos + xlen - 1
     switch(bva)
     {
       case 0:
@@ -1490,7 +1492,7 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
         break;
       case 1:
         //BVA = 001 (horizontal DMA, x decrement, y increment)
-        srcAStart = xlen - 1;
+        srcAStart = 0;
         srcAStep = -1;
         srcBStart = 0;
         srcBStep = xsize;
@@ -1508,7 +1510,7 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
         break;
       case 3:
         //BVA = 011 (vertical DMA, y decrement, x increment)
-        srcAStart = (ylen - 1) * xsize;
+        srcAStart = 0;
         srcAStep = -xsize;
         srcBStart = 0;
         srcBStep = 1;
@@ -1519,16 +1521,16 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
         //BVA = 100 (horizontal DMA, x increment, y decrement)
         srcAStart = 0;
         srcAStep = 1;
-        srcBStart = (ylen - 1) * xsize;
+        srcBStart = 0;
         srcBStep = -xsize;
         aCountInit = xlen;
         bCount = ylen;
         break;
       case 5:
         //BVA = 101 (horizontal DMA, x decrement, y decrement)
-        srcAStart = xlen - 1;
+        srcAStart = 0;
         srcAStep = -1;
-        srcBStart = (ylen - 1) * xsize;
+        srcBStart = 0;
         srcBStep = -xsize;
         aCountInit = xlen;
         bCount = ylen;
@@ -1537,16 +1539,16 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
         //BVA = 110 (vertical DMA, y increment, x decrement)
         srcAStart = 0;
         srcAStep = xsize;
-        srcBStart = xlen - 1;
+        srcBStart = 0;
         srcBStep = -1;
         aCountInit = ylen;
         bCount = xlen;
         break;
       case 7:
         //BVA = 111 (vertical DMA, y decrement, x decrement)
-        srcAStart = (ylen - 1) * xsize;
+        srcAStart = 0;
         srcAStep = -xsize;
-        srcBStart = xlen - 1;
+        srcBStart = 0;
         srcBStep = -1;
         aCountInit = ylen;
         bCount = xlen;
@@ -1590,6 +1592,8 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
     srcOffset = 0;
     destOffset = ypos * (uint32)xsize + xpos;
 
+    //A decrement starts at (xpos, ypos) and counts down from there, as on the N501:
+    //a backward block covers xpos - xlen + 1 to xpos, not xpos to xpos + xlen - 1
     switch(bva)
     {
       case 0:
@@ -1603,7 +1607,7 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
         break;
       case 1:
         //BVA = 001 (horizontal DMA, x decrement, y increment)
-        destAStart = xlen - 1;
+        destAStart = 0;
         destAStep = -1;
         destBStart = 0;
         destBStep = xsize;
@@ -1621,7 +1625,7 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
         break;
       case 3:
         //BVA = 011 (vertical DMA, y decrement, x increment)
-        destAStart = (ylen - 1) * xsize;
+        destAStart = 0;
         destAStep = -xsize;
         destBStart = 0;
         destBStep = 1;
@@ -1632,16 +1636,16 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
         //BVA = 100 (horizontal DMA, x increment, y decrement)
         destAStart = 0;
         destAStep = 1;
-        destBStart = (ylen - 1) * xsize;
+        destBStart = 0;
         destBStep = -xsize;
         aCountInit = xlen;
         bCount = ylen;
         break;
       case 5:
         //BVA = 101 (horizontal DMA, x decrement, y decrement)
-        destAStart = xlen - 1;
+        destAStart = 0;
         destAStep = -1;
-        destBStart = (ylen - 1) * xsize;
+        destBStart = 0;
         destBStep = -xsize;
         aCountInit = xlen;
         bCount = ylen;
@@ -1650,16 +1654,16 @@ bool DMABiLinear(MPE &mpe, const uint32 flags, const uint32 baseaddr, const uint
         //BVA = 110 (vertical DMA, y increment, x decrement)
         destAStart = 0;
         destAStep = xsize;
-        destBStart = xlen - 1;
+        destBStart = 0;
         destBStep = -1;
         aCountInit = ylen;
         bCount = xlen;
         break;
       case 7:
         //BVA = 111 (vertical DMA, y decrement, x decrement)
-        destAStart = (ylen - 1) * xsize;
+        destAStart = 0;
         destAStep = -xsize;
-        destBStart = xlen - 1;
+        destBStart = 0;
         destBStep = -1;
         aCountInit = ylen;
         bCount = xlen;

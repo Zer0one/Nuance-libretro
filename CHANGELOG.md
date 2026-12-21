@@ -459,6 +459,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Pixel DMA transfers that step backwards (the A and B mode bits) start at the
+  given x and y and count down from there, as on a Samsung DVD-N501; they
+  started at the far end of the block (official `6547ef9`, merged with
+  `9defa27`). The bar beside the heart in Freefall
+  3050 A.D. is whole again.
 - Samsung DVD-N501: the alpha of a 16-bit OSD (VDG `$2B` bits 0-7, 0 opaque
   to `$FF` transparent). Iron Soldier 3 fades its copyright text with it and
   leaves the OSD transparent over its intro films, which the software renderer

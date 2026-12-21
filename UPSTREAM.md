@@ -17,9 +17,9 @@ ported and credited in the commit message. Record every integration here.
 | --- | --- |
 | Repository | [andkrau/NuanceResurrection](https://github.com/andkrau/NuanceResurrection) |
 | Branch | `master` |
-| Integrated revision | `2382c4f` (2026-12-15, "Merge pull request #163 from jim-edwards/kprintf-char") |
-| How | Full merges: `1947764` up to `95e0e6c` (33 conflicts resolved), then the merge of `2382c4f` (18 commits; conflicts in `src/dma.cpp`, `src/video.cpp`, `src/joystick.cpp`, resolved as below) |
-| Not yet integrated | Nothing, checked 2026-12-15 |
+| Integrated revision | `9defa27` (2026-12-15, "Merge pull request #165 from jim-edwards/backward-dma") |
+| How | Full merges: `1947764` up to `95e0e6c` (33 conflicts resolved), then the merge of `2382c4f` (18 commits; conflicts in `src/dma.cpp`, `src/video.cpp`, `src/joystick.cpp`, resolved as below), then the merge of `9defa27` (2 commits, no conflicts) |
+| Not yet integrated | Nothing, checked 2026-12-21 |
 | License | `License.txt` (non-commercial redistribution) |
 | Push | Disabled |
 
@@ -32,6 +32,12 @@ connected controller has `status` set as well as `changed` when it is
 announced (`a0cc854`). The official "controller 1 is always connected" is not
 adopted. `DeviceDetect` takes the official -1 (unchanged) for slots outside
 the Controller array or before it exists (`5ecbbf3`).
+
+Merge of `9defa27`: official version of `src/dma.cpp` (`DMABiLinear`) and
+`src/bdma_type6.cpp` (`BilinearWalkOrder`) taken as it is. A backward pixel
+transfer starts at the given x and y and counts down (`6547ef9`, measured with
+nuon-probe on a DVD-N501). This fork's DMA times (`src/DmaTiming.cpp`) count
+the pixels, not the direction, so they do not change.
 
 Deliberate differences from the official behaviour, in this fork's frontends
 (the official files keep theirs):
