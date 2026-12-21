@@ -485,6 +485,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Bedazzled with Samsung DVD-N501 and Nuance BIOS + Samsung Player: the chapter
+  previews of Scene Selection showed the upper part of the film's picture only,
+  enlarged. A small film window now shows the whole frame. The save state format
+  changes: older slots are refused.
 - Samsung DVD-N501 (LLE): the controller was always one with a spinner to the
   firmware, so that the D-pad did not choose the starting level in Tempest 3000.
   It is now the firmware's "Game Pad - Extended", with the same properties as

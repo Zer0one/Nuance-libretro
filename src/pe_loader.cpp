@@ -344,6 +344,8 @@ struct FilmFrame
 {
   uint32 base, chroma, pitch;
   uint32 rows;               // copied so far, from the top
+  uint32 first, last, lines; // the frame's row of the first and the last line fetched, and their number
+  uint32 skip = 2;           // rows for each step of 1 from one line of the field to the next
   std::vector<uint8> pixels; // luma rows, and the chroma rows from PRESENTATION_CHROMA on
 } filmFrame[2];
 uint32 filmFetched;      // the one being fetched; the other is the last complete one
@@ -881,9 +883,14 @@ void SetDMACCommand(const uint32 word)
   FilmFrame& film = filmFrame[filmFetched];
   if((word >> 24) == 0x58 && (word & 1))
   {
-    //the last line can end short of the frame's last rows
+    //The rows from one line to the next, as the PE's list has them, are the step times a whole number: 2
+    //for a full screen (step 1) and a letterbox (4/3), 5 for a window of 90 lines a field (16/15).
+    const uint64 step = uint64(dmacMainStep & ~1U) * (film.lines - 1);
+    film.skip = (film.rows && film.lines > 1 && film.last > film.first && step) ?
+      (std::max)(1U, uint32((uint64(film.last - film.first) * DMAC_STEP_ONE + step / 2) / step)) : 2;
+    //the last line can end short of the frame's last rows, by the rows from one line to the next
     if(film.rows)
-      CopyFilmRows(film, film.rows + FILTER_ROWS);
+      CopyFilmRows(film, film.rows + FILTER_ROWS + film.skip * dmacMainStep / DMAC_STEP_ONE);
     filmFetched ^= 1;
     filmFrame[filmFetched].rows = 0;
     return;
@@ -896,11 +903,15 @@ void SetDMACCommand(const uint32 word)
     film.base = dmacMainBase << 7;
     film.chroma = dmacMainBase2 << 7;
     film.pitch = pitch;
+    film.first = dmacMainRows >> 12;
+    film.lines = 0;
     film.pixels.resize(PRESENTATION_CHROMA * 3 / 2);
   }
   else if(film.base != dmacMainBase << 7 || film.chroma != dmacMainBase2 << 7 || film.pitch != pitch)
     return;
-  CopyFilmRows(film, (dmacMainRows >> 12) + FILTER_ROWS);
+  film.last = dmacMainRows >> 12;
+  film.lines++;
+  CopyFilmRows(film, film.last + FILTER_ROWS);
 }
 
 //The film: the MPEG frame the DMA controller fetches, in the VDG's window. The DMA controller gets a
@@ -919,7 +930,8 @@ bool ShowMpegFrame()
   {
     //the frame the DMA controller fetches, scaled into the main channel's lines (letterbox)
     const uint32 step = dmacMainStep & ~1U;
-    uint32 frameHeight = step ? (((height * step + (DMAC_STEP_ONE >> 1)) / DMAC_STEP_ONE) & ~1U) : height;
+    const FilmFrame& film = filmFrame[filmFetched ^ 1];
+    uint32 frameHeight = step ? (uint32((uint64(height >> 1) * film.skip * step + (DMAC_STEP_ONE >> 1)) / DMAC_STEP_ONE) & ~1U) : height;
     if(frameHeight == 0 || frameHeight > VIDEO_HEIGHT_PAL)
       frameHeight = height;
     const uint32 top = (vdgPixVstart > VDG_FIRST_LINE) ? ((vdgPixVstart - VDG_FIRST_LINE) << 1) : 0;
@@ -958,7 +970,6 @@ bool ShowMpegFrame()
       return address >= MAIN_BUS_BASE && address - MAIN_BUS_BASE <= MAIN_BUS_SIZE - bytes;
     };
     const bool bChroma = planeFits(chroma, pixels / 2);
-    const FilmFrame& film = filmFrame[filmFetched ^ 1];
     if(displayHeight <= ALLOCATED_TEXTURE_HEIGHT && planeFits(frame, bChroma ? pixels : pixels + pixels / 2))
     {
       VidShowPresentationFrame(frame, frameWidth, displayHeight, mode >= VDG_MODE_MPEG_INTERLACED, bChroma ? chroma : 0, frameHeight,
@@ -1183,6 +1194,7 @@ void PE_ResetDisplay()
   spCurrentField = 0;
   bOsdFetchSetUp = false;
   filmFrame[0].rows = filmFrame[1].rows = 0;
+  filmFrame[0].skip = filmFrame[1].skip = 2;
   bWindowsKept = false;
   windowsSet = 0;
 }
@@ -1333,7 +1345,7 @@ void PE_TransferState(StateIO& io)
   //the film's frames
   for(FilmFrame& film : filmFrame)
   {
-    io.fields(film.base, film.chroma, film.pitch, film.rows);
+    io.fields(film.base, film.chroma, film.pitch, film.rows, film.first, film.last, film.lines, film.skip);
     io.blob(film.pixels, PRESENTATION_CHROMA * 3 / 2);
     if(film.pitch > ALLOCATED_TEXTURE_WIDTH || film.rows > VIDEO_HEIGHT_PAL || (film.rows && film.pixels.size() != PRESENTATION_CHROMA * 3 / 2))
     {

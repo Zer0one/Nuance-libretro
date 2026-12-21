@@ -223,6 +223,12 @@ Zooms and Hyper Slides (captioned stills); all of them work.
 The PE decodes these in emulated time only with the NUON's own clock: run with `--cycles-per-us 54`
 (nuance-cli), or the sound has gaps.
 
+Bedazzled's program plays the film from its menus, with the chapters previewed in the window of Scene
+Selection. In the film it searches forward at 2X, 4X, 8X, 16X, 32X and 64X and in reverse from 1X.
+Measured in LLE at the drive's native speed, against the same frames in normal play: 4X is 4 times
+normal speed, 2X is about 1.3, held back by the DVD's 1x data rate (1.8 with a drive at 2x), and 1X in
+reverse is 0.7, every frame for 3 or 4 fields, whatever the speed of the drive and of the MPEs.
+
 Rips made by copying the files and writing a new image (genisoimage) play, but the image must hold
 the `NUON` directory: a copy of `VIDEO_TS` alone plays as a plain DVD.
 
@@ -536,8 +542,11 @@ and the DMA controller (`$47`).
   frame fetched for each line shown, in units of 1/`$4000` (bit 0 a flag; `$4001` for a 4:3
   picture). A 16:9 picture on a 4:3 display is letterboxed: VDG `$13`/`$14` give a window of 180
   lines a field from line `$35`, register `$D` is `$5555`, and the PE moves the fetch on line by
-  line (registers 8, 9, `$A` source line, `$C` interpolation phase). Nuance scales the frame into
-  the window as a whole, with black above and below.
+  line (registers 8, 9, `$A` source line, `$C` interpolation phase). Register `$D` alone does not
+  give the rows fetched: from one line of the field to the next they are the step times a whole
+  number, 2 for a full screen and a letterbox (2.67 rows, step 4/3) and 5 for the chapter previews
+  of Bedazzled (90 lines a field, 5.33 rows, step `$4444`). Nuance takes that number from the line
+  list and scales the frame into the window as a whole, with black above and below.
 - Pan-scan (a 16:9 picture filling a 4:3 display) and zoom show part of the frame's width: main
   channel register 8 bits 0-9 give the frame's line length in 16 byte units (45: 720 pixels), register
   `$B` bits 0-13 the pixels fetched from each line in pairs and bits 14-17 the column the fetch
@@ -691,7 +700,7 @@ fetches a frame per sample period of the machine clock and raises the half and w
   took the opacity from the CLUT entries when it was set, with no evidence for it.
 - Physical CSS drive authentication and the N501 CDI key-bank exchange.
 - MP3 discs, SVCD and direct optical-drive input.
-- Bedazzled chapter previews and search in NUON Enhanced mode, and the NUON features of Planet of the Apes.
+- The NUON features of Planet of the Apes.
 - Zooming in during the film: the zoom control shows, but one press of UP does not zoom (a real
   remote repeats a key while it is held; the model sends one key number for each press).
 - A libretro core option for `[PlayerROM]` (nuance.cfg only).

@@ -29,7 +29,7 @@ extern std::string g_ISOPrefix;
 namespace {
 constexpr uint8 magic[8] = {'N','U','O','N','S','L','O','T'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 16; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio; 14: the disc in the header; 15: Firmware Fixes; 16: the spinner on the controller bus
+constexpr uint32 slotRevision = 17; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio; 14: the disc in the header; 15: Firmware Fixes; 16: the spinner on the controller bus; 17: the film's line list
 constexpr size_t headerSize = sizeof(magic) + 7 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
