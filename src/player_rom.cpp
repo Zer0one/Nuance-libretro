@@ -218,6 +218,14 @@ void PlayerROM_LoadGame(MPE& mpe)
     mpe.regs[0] = (uint32)-1;
     return;
   }
+  //the program's files are in its own folder of the disc, not in the player's VIDEO_TS
+  if(!romFile)
+  {
+    extern std::string g_ISOPrefix;
+    const std::string program = path + 5;
+    const size_t slash = program.rfind('/');
+    g_ISOPrefix = (slash == std::string::npos) ? std::string() : program.substr(0, slash);
+  }
 
   PE_Unload();
   for(uint32 i = 0; i < 4; i++)

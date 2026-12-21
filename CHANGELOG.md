@@ -462,6 +462,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Nuance BIOS + Samsung Player: The Next Tetris plays its own logo and
+  introduction instead of clips of the disc's menu. A program that the player
+  starts finds its files in its own folder of the disc.
 - A run with the Nuance BIOS no longer depends on how long the host took to load
   the program: guest time starts with the first video field. Two runs of Iron
   Soldier 3 with the same input are now the same.
