@@ -1,7 +1,7 @@
 # Software Information
 display_name = "VM Labs - NUON (Nuance)"
 authors = "Mike Perry|Carsten Waechter|WizzardSK"
-supported_extensions = "run|cof|nuon|cd|iso|img|chd"
+supported_extensions = "run|cof|nuon|cd|iso|img|chd|m3u"
 corename = "Nuance"
 categories = "Emulator"
 license = "Non-commercial"

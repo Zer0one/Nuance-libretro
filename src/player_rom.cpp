@@ -269,6 +269,15 @@ void PlayerROM_SetDisc(const std::string& image
   dualLayer = source && DvdPhysicalFrame::Layout(source->byteSize()).layer1Count != 0;
 }
 
+void PlayerROM_ChangeDisc(const std::string& image, std::shared_ptr<CdMedium> cd)
+{
+  extern std::string g_ISOPath, g_ISOPrefix;
+  //the player reads a DVD's files through the mounted image, as after ResolveGameFile
+  g_ISOPath = cd ? std::string() : image;
+  g_ISOPrefix = g_ISOPath.empty() ? "" : "VIDEO_TS";
+  PlayerROM_SetDisc(image, std::move(cd));
+}
+
 CdMedium* PlayerROM_Cd() { return compactDisc.get(); }
 std::shared_ptr<CdMedium> PlayerROM_CdMedium() { return compactDisc; }
 

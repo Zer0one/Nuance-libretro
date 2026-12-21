@@ -209,6 +209,19 @@ struct retro_disk_control_callback {
    bool (*add_image_index)(void);
 };
 
+struct retro_disk_control_ext_callback {
+   bool (*set_eject_state)(bool);
+   bool (*get_eject_state)(void);
+   unsigned (*get_image_index)(void);
+   bool (*set_image_index)(unsigned);
+   unsigned (*get_num_images)(void);
+   bool (*replace_image_index)(unsigned, const struct retro_game_info *);
+   bool (*add_image_index)(void);
+   bool (*set_initial_image)(unsigned, const char *);
+   bool (*get_image_path)(unsigned, char *, size_t);
+   bool (*get_image_label)(unsigned, char *, size_t);
+};
+
 #define RETRO_NUM_CORE_OPTION_VALUES_MAX 128
 
 struct retro_core_option_value {
@@ -265,6 +278,8 @@ enum retro_log_level { RETRO_LOG_DEBUG = 0, RETRO_LOG_INFO, RETRO_LOG_WARN, RETR
 typedef void (*retro_log_printf_t)(enum retro_log_level level, const char *fmt, ...);
 
 /* unsigned * -- the version of the message interface; 1 or more: RETRO_ENVIRONMENT_SET_MESSAGE_EXT */
+#define RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION 57
+#define RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE 58
 #define RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION 59
 /* const struct retro_message_ext * -- a message with a duration in ms, a level and a target */
 #define RETRO_ENVIRONMENT_SET_MESSAGE_EXT 60

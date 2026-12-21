@@ -29,8 +29,8 @@ extern std::string g_ISOPrefix;
 namespace {
 constexpr uint8 magic[8] = {'N','U','O','N','S','L','O','T'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 13; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio
-constexpr size_t headerSize = sizeof(magic) + 5 * sizeof(uint32);
+constexpr uint32 slotRevision = 14; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio; 14: the disc in the header
+constexpr size_t headerSize = sizeof(magic) + 7 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
 struct Devices {
@@ -199,6 +199,15 @@ std::optional<uint32_t> GameplaySlotSystem(const void *data, size_t size)
     return system;
 }
 
+std::optional<SlotDisc> GameplaySlotDisc(const void *data, size_t size)
+{
+    if (!GameplaySlotSystem(data,size)) return {};
+    StateIO header(std::span(static_cast<const uint8 *>(data),size).subspan(sizeof(magic),headerSize-sizeof(magic)));
+    uint32 revision=0,system=0,id=0,used=0,checksum=0,disc=0,volume=0;
+    header.fields(revision,system,id,used,checksum,disc,volume);
+    return SlotDisc{disc != 0, volume};
+}
+
 bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotContent &content)
 {
     if (!data || size < slotSize) return false;
@@ -216,7 +225,6 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
     transfer(fields,d);
     MpegHW_TransferState(fields,false);
     auto identity = content;
-    fields.fields(identity.disc, identity.volume);
     fields.blob(g_ISOPrefix, 4096);
     DriveRecord drive{discDrive.halCdiMode, ProgramCdMounted(), CaptureProgramCd()};
     busFields(fields, nuonEnv.busConfig);
@@ -237,7 +245,8 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
     memcpy(buf.data(),magic,sizeof(magic));
     StateIO header(buf.subspan(sizeof(magic),headerSize-sizeof(magic)));
     uint32 revision=slotRevision;
-    header.fields(revision,identity.system,id,used,checksum);
+    uint32 disc=identity.disc;
+    header.fields(revision,identity.system,id,used,checksum,disc,identity.volume);
     std::fill(buf.begin()+used,buf.end(),0);
     return true;
 }
@@ -259,12 +268,11 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     const size_t mpeg=metadata+fields.position();
     MpegHW_TransferState(fields,false);
     std::string prefix = bootPrefix;
-    SlotContent saved{};
-    fields.fields(saved.disc, saved.volume);
+    const auto saved = GameplaySlotDisc(data,size);
     fields.blob(prefix, 4096);
-    if (!fields.good() || saved.disc != content.disc || saved.volume != content.volume ||
+    if (!fields.good() || saved->disc != content.disc || saved->volume != content.volume ||
         prefix.find('\0') != std::string::npos ||
-        (!content.disc && prefix != bootPrefix)) return false;
+        (!content.disc && content.system == SlotContent::Nuance && prefix != bootPrefix)) return false;
     AriesBusConfig bus{};
     busFields(fields, bus);
     uint32 debugCtrl = NuonEnvironment::DebugCtrlReset, romCtrl = NuonEnvironment::RomCtrlReset;

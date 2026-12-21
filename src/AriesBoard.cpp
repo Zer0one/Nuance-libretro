@@ -49,17 +49,28 @@ static struct {
 AriesRasterTimer playerRaster;
 // RetroArch can request open, select and close while emulation is paused.
 // Keep the first transition until MIC2 acknowledges it, then apply the last.
-static struct {
+struct MountedDisc {
     std::shared_ptr<DiscSource> image;
     std::shared_ptr<CdMedium> cd;
+    std::string path;
+    // The host's number of the disc in its list, or of the empty tray
+    unsigned number = 0;
     bool HasMedia() const { return image || cd; }
-    unsigned index = 0;
+};
+static struct : MountedDisc {
+    // On the open tray: in the drive once it closes
+    std::optional<MountedDisc> next;
     std::optional<bool> action;
     bool requestedOpen = false;
     bool keySent = false;
+    // From a reset of the board until the player first writes on its display (a four byte message to the
+    // panel) a key is lost. The tray opened during a game resets it.
+    bool starting = false;
     unsigned waitFields = 0;
 } playerDisk;
-// Told from the medium at power on, so not in the save state
+static unsigned mountCount;
+extern std::string g_ISOPrefix;
+// Told from the medium, so not in the save state
 static bool discHasProgram = false;
 SamsungSpb samsungSpb;
 AriesTimer0 hardwareTimer0;
@@ -88,15 +99,15 @@ void TransferSamsungBoard(StateIO &io)
     if (state > uint8(PlayerPower::Off)) io.reject();
     else power.state = PlayerPower(state);
     auto &disk = playerDisk;
-    io.scalar(disk.index);
     io.optional(disk.action);
-    io.fields(disk.requestedOpen, disk.keySent, disk.waitFields);
+    io.fields(disk.requestedOpen, disk.keySent, disk.starting, disk.waitFields);
     if (disk.cd) disk.cd->TransferState(io);
     discDrive.TransferState(io);
     bool dvd = discDrive.disc != nullptr, cd = discDrive.cd != nullptr;
     io.fields(dvd, cd);
     if (!io.reading()) return;
     if (!io.good() || (dvd && !disk.image) || (cd && !disk.cd)) { io.reject(); return; }
+    disk.next.reset();
     discDrive.disc = dvd ? disk.image : nullptr;
     discDrive.cd = cd ? disk.cd : nullptr;
     if (dvd && discDrive.offset && !discDrive.frame.Load(*discDrive.disc, discDrive.sector, discDrive.mediumSize)) io.reject();
@@ -104,18 +115,23 @@ void TransferSamsungBoard(StateIO &io)
 
 bool PlayerAudioConsistent(const AriesBusConfig &bus) { return playerAudio.Consistent(bus); }
 
-bool SamsungMediumIdentity(uint32 &id)
+static bool DiscIdentity(const MountedDisc &disc, uint32 &id)
 {
     id = 0;
-    if (playerDisk.cd) {
-        id = playerDisk.cd->Identity();
-    } else if (playerDisk.image) {
+    if (disc.cd) {
+        id = disc.cd->Identity();
+    } else if (disc.image) {
         std::array<uint8, 2048> volume;
         bool eof = false;
-        if (playerDisk.image->readAt(16 * volume.size(), volume.data(), volume.size(), eof) == volume.size())
+        if (disc.image->readAt(16 * volume.size(), volume.data(), volume.size(), eof) == volume.size())
             id = uint32(mz_crc32(MZ_CRC32_INIT, volume.data(), volume.size()));
     }
-    return playerDisk.HasMedia();
+    return disc.HasMedia();
+}
+
+bool SamsungMediumIdentity(uint32 &id)
+{
+    return DiscIdentity(playerDisk, id);
 }
 
 static void (*boardNotice)(const char *text);
@@ -215,14 +231,9 @@ static bool PlayerReportedOpen()
     return playerDisk.action ? playerDisk.requestedOpen : discDrive.trayOpen;
 }
 
-bool SamsungPlayerHasMedia()
-{
-    return playerDisk.HasMedia();
-}
-
 bool SamsungTraySetEjectState(bool open)
 {
-    if (!playerDisk.HasMedia()) return false;
+    if (!PlayerFirmwareRunning()) return false;
     playerDisk.requestedOpen = open;
     if (!playerDisk.action && open != discDrive.trayOpen) playerDisk.action = open;
     return true;
@@ -233,16 +244,106 @@ bool SamsungTrayReportedOpen()
     return PlayerReportedOpen();
 }
 
-unsigned SamsungDiskIndex()
+static std::optional<MountedDisc> OpenDisc(const std::string &path, unsigned number)
 {
-    return playerDisk.index;
+    MountedDisc mounted;
+    mounted.path = path;
+    mounted.number = number;
+    if (path.empty()) return mounted;
+    PlayerDisc disc = OpenPlayerDisc(path);
+    if (!disc) return {};
+    mounted.cd = std::move(disc.cd);
+    // The HLE player's own files and streams come from the image as the host reads it (PE_SetDiscImage)
+    mounted.image = disc.dvd && !nuonEnv.executePlayerFlash ? DiscSource::open(path.c_str()) : std::move(disc.dvd);
+    return mounted;
 }
 
-bool SamsungSetDiskIndex(unsigned index)
+static void PutInDrive(MountedDisc &&disc)
 {
-    if (!playerDisk.HasMedia() || !PlayerReportedOpen()) return false;
-    playerDisk.index = std::min(index, 1u);
+    static_cast<MountedDisc &>(playerDisk) = std::move(disc);
+    ++mountCount;
+    playerDisk.next.reset();
+    if (nuonEnv.executePlayerFlash) discHasProgram = HasNuonProgram({playerDisk.image, playerDisk.cd}, playerDisk.path);
+    else PlayerROM_ChangeDisc(playerDisk.path, playerDisk.cd);
+    // The audio clock, as at the board reset
+    if (playerDisk.HasMedia()) playerAudio.sampleRate = playerDisk.cd ? 44100 : AriesAudioDma::Rate;
+}
+
+unsigned SamsungDiscNumber()
+{
+    return playerDisk.next ? playerDisk.next->number : playerDisk.number;
+}
+
+void SamsungSetDiscNumber(const std::string &path, unsigned number)
+{
+    playerDisk.path = path;
+    playerDisk.number = number;
+}
+
+bool SamsungSelectDisc(const std::string &path, unsigned number)
+{
+    if (!PlayerFirmwareRunning() || !PlayerReportedOpen()) return false;
+    // The disc still in the drive goes back in as it is
+    if (number == playerDisk.number && path == playerDisk.path) {
+        playerDisk.next.reset();
+        return true;
+    }
+    auto disc = OpenDisc(path, number);
+    if (!disc) return false;
+    playerDisk.next = std::move(disc);
     return true;
+}
+
+static void LoadDrive()
+{
+    discDrive.disc = playerDisk.image;
+    discDrive.cd = playerDisk.cd;
+    if (!nuonEnv.executePlayerFlash) discDrive.halModel = playerDisk.HasMedia();
+}
+
+bool SamsungMountDisc(const std::string &path, unsigned number)
+{
+    auto disc = OpenDisc(path, number);
+    if (!disc) return false;
+    PutInDrive(std::move(*disc));
+    LoadDrive();
+    return true;
+}
+
+unsigned SamsungMountCount() { return mountCount; }
+
+struct SamsungDiscKeeper::Kept {
+    MountedDisc disc;
+    std::optional<MountedDisc> next;
+    bool halModel;
+    unsigned sampleRate;
+    std::string prefix;
+};
+SamsungDiscKeeper::SamsungDiscKeeper() = default;
+SamsungDiscKeeper::~SamsungDiscKeeper() = default;
+
+void SamsungDiscKeeper::Keep()
+{
+    kept.reset(new Kept{playerDisk, playerDisk.next, discDrive.halModel, playerAudio.sampleRate, g_ISOPrefix});
+}
+
+void SamsungDiscKeeper::PutBack()
+{
+    if (!kept) return;
+    PutInDrive(std::move(kept->disc));
+    LoadDrive();
+    playerDisk.next = std::move(kept->next);
+    discDrive.halModel = kept->halModel;
+    playerAudio.sampleRate = kept->sampleRate;
+    g_ISOPrefix = kept->prefix;
+    kept.reset();
+}
+
+bool SamsungDiscIdentity(const std::string &path, uint32 &id)
+{
+    const auto disc = OpenDisc(path, 0);
+    id = 0;
+    return disc && DiscIdentity(*disc, id);
 }
 
 // The front panel MCU sends the remote's keys to the firmware as codes, which
@@ -383,11 +484,10 @@ void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &held)
     pressed.reset(PLAYER_POWER_KEY);
     // A tray request from the frontend goes to the player as its OPEN/CLOSE key, and waits for the
     // tray command: MIC2 command 07 or 08 in Full, TRAYOPEN or TRAYCLOSE to the HAL model in Fast.
-    if (playerDisk.action) {
+    if (playerDisk.action && !playerDisk.starting) {
         if (++playerDisk.waitFields > 10 * VIDEO_HZ) {
             FirmwareNotice("Samsung DVD-N501: the player did not respond to the tray command.");
-            if (!discDrive.trayOpen)
-                playerDisk.index = discDrive.disc || discDrive.cd ? 0u : 1u;
+            if (!discDrive.trayOpen) playerDisk.next.reset();
             playerDisk.action.reset();
             playerDisk.keySent = false;
             playerDisk.waitFields = 0;
@@ -448,8 +548,8 @@ void SetPlayerTray(bool open)
     }
     if (discDrive.trayOpen == open) return;
     if (!open) {
-        discDrive.disc = playerDisk.index == 0 ? playerDisk.image : nullptr;
-        discDrive.cd = playerDisk.index == 0 ? playerDisk.cd : nullptr;
+        if (playerDisk.next) PutInDrive(MountedDisc(std::move(*playerDisk.next)));
+        LoadDrive();
     }
     discDrive.SetTray(open, MachineCycle());
     EngineLogf("libretro: N501 tray command, DVD tray %s\n", open ? "open" : "closed");
@@ -460,6 +560,8 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
     static const bool trace = getenv("NUANCE_PERF_EVENTS") != nullptr;
     const bool read = (flags & (1u << 13)) != 0;
     const bool handled = scalar && samsungSally.Access(read, address - 0x90000000u, value);
+    if (handled && !read && address == 0x90000010 && (samsungSally.count & 8) && samsungSally.txSize == 4)
+        playerDisk.starting = false;
     if (handled && !read && address == 0x90000010 && (samsungSally.count & 8))
         samsungFrontPanel.Receive(samsungSally.frontPanelMode, samsungSally.tx, samsungSally.txSize);
     if (handled && !read && address == 0x90000010 && !(samsungSally.count & 8) &&
@@ -477,8 +579,7 @@ bool SamsungCs0Access(uint32 mpe, uint32 pc, uint32 flags, uint32 address, uint3
             samsungSally.ReceiveDriveStatus(discDrive.cd->ReadToc());
     }
     if (handled && !read && address == 0x90000010 && samsungSally.count == 1 &&
-        samsungSally.tx[0] == 0x40 && !samsungSally.receiveCount && !(samsungSally.status & 1) &&
-        playerDisk.HasMedia()) {
+        samsungSally.tx[0] == 0x40 && !samsungSally.receiveCount && !(samsungSally.status & 1)) {
         const auto reply = discDrive.Status(MachineCycle());
         samsungSally.ReceiveDriveStatus(reply);
         if (trace)
@@ -567,12 +668,17 @@ uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContent
         discDrive.continuing = false;
         discDrive.readGeneration = 0;
         discDrive.mediaSince = 0;
+        playerDisk.keySent = false;
+        playerDisk.waitFields = 0;
     } else {
         PlayerPowerOn();
         samsungSally = {};
         samsungFrontPanel = {};
         discDrive = {};
+        const unsigned number = playerDisk.number;
         playerDisk = {};
+        playerDisk.number = number;
+        playerDisk.path = frontendContentPath;
         PlayerDisc disc = OpenPlayerDisc(frontendContentPath);
         discHasProgram = HasNuonProgram(disc, frontendContentPath);
         discDrive.disc = std::move(disc.dvd);
@@ -580,6 +686,7 @@ uint32 BeginSamsungBoardReset(bool chipReset, const std::string &frontendContent
         playerDisk.image = discDrive.disc;
         playerDisk.cd = discDrive.cd;
     }
+    playerDisk.starting = true;
     playerAudio = {};
     if (discDrive.cd) playerAudio.sampleRate=44100;
     if (getenv("NUANCE_TRACE_IEC958")) {
@@ -628,7 +735,11 @@ void FinishSamsungBoardReset(bool chipReset, uint32 debugConfig)
 
 void SamsungDriveMediaLoaded()
 {
+    const unsigned number = playerDisk.number;
+    const std::string path = playerDisk.path;
     playerDisk = {};
+    playerDisk.number = number;
+    playerDisk.path = path;
     playerDisk.image = discDrive.disc;
     playerDisk.cd = discDrive.cd;
     // The audio clock, as at the board reset

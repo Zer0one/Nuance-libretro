@@ -50,6 +50,8 @@ bool PlayerROM_Boot(MPE& mpe, const char* path);
 bool PlayerROM_IsPlayerRunning();
 // The disc in the player: a DVD image, or none ("")
 void PlayerROM_SetDisc(const std::string& image, std::shared_ptr<CdMedium> cd = {});
+// Another disc, or none, goes into the running player (SetPlayerTray)
+void PlayerROM_ChangeDisc(const std::string& image, std::shared_ptr<CdMedium> cd);
 const std::string& PlayerROM_Disc();
 bool PlayerROM_DualLayer();
 // A file of the disc in the player by its path on the disc ("NUON/nuon.dat"), read whole;

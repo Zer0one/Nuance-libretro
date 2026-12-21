@@ -7,6 +7,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- Disc change with both Samsung values: `.m3u` files with several discs,
+  RetroArch's Current Disc Index with the discs' names, and Load New Disc. A
+  saved state puts its own disc back into the drive. The core refused any disc
+  but the first one. The save state format changes: older slots are refused.
 - `NUANCE_PERF` in a `NUANCE_PERF_COUNTERS` build: each MPE's eight busiest
   addresses, with the packets run there and whether each is in a wait loop.
 - macOS app: the Samsung DVD-N501 firmware. With `[PlayerROM]`, DVD-Video
@@ -462,6 +466,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501 (LLE): the player stayed on "Loading" with the empty tray
+  closed, and on the logo when started without a disc. It now shows "No Disc",
+  as with Nuance BIOS + Samsung Player.
+- Samsung DVD-N501 (LLE): the tray opened during a game and closed at once
+  stayed open. The player restarts then and lost the key.
 - Samsung DVD-N501 (Full Player Experience): a power on no longer stops on the
   logo or on a black screen. The firmware leaves short moments unprotected from
   its own line interrupt, and one message is lost if its receiver is busy; the

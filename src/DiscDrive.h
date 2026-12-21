@@ -159,7 +159,11 @@ struct DiscDrive
     // MIC2 FD0496 publishes the newest of three consecutive samples.
     // These are the FD20A5/FD2160 status bits for the closed tray and the
     // ordinary layer-zero DVD profile. Later seeks are separate commands.
-    if (!disc || readFailed) return {0x08, 0x80, 0, 0, 0};
+    // No disc: the recognition is over and found no type. The NIC11 HAL reads the packet at
+    // $8076D5E0 (byte 1 bit 7, then byte 0 bit 3 and byte 1 bit 1) and reports disc type -2, "No
+    // Disc". Byte 0 bit 3 is a recognition still under way: the HAL waits 19 s and asks again.
+    // How long the drive looks for a disc is not known, so it answers at once.
+    if (!disc || readFailed) return {0x00, 0x80, 0, 0, 0};
     uint32_t position = lastPosition.value_or(sectorsRead == required ? 0x030000 + sectorsRead - 1 : 0);
     return {0x04, 0x82, uint8_t(position >> 16), uint8_t(position >> 8), uint8_t(position)};
   }

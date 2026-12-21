@@ -1034,7 +1034,7 @@ void retro_get_system_info(struct retro_system_info *info)
     memset(info, 0, sizeof(*info));
     info->library_name = "Nuance";
     info->library_version = "0.6.7";
-    info->valid_extensions = "run|cof|nuon|cd|iso|img|chd";
+    info->valid_extensions = "run|cof|nuon|cd|iso|img|chd|m3u";
     info->need_fullpath = true;
     info->block_extract = false; // let RetroArch extract ZIPs for us
 }
@@ -1074,6 +1074,8 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
     info->timing.sample_rate = OutputAudioRate();
 }
 
+static void RegisterDiskControl(bool player);
+
 void retro_init(void)
 {
     log_printf("libretro: retro_init start\n");
@@ -1084,6 +1086,8 @@ void retro_init(void)
     // The player's settings are the board's EEPROM, in one settings file (PrepareSamsungSettings)
     n501BoardSettings = true;
     fflush(stderr);
+    // Before the content: the frontend gives the disc to start with
+    RegisterDiskControl(true);
     // Defer heavy init to retro_load_game
     log_printf("libretro: retro_init done\n");
     fflush(stderr);
@@ -1414,15 +1418,148 @@ static bool ReadSamsungFlash(std::vector<uint8> &image)
     return false;
 }
 
-static retro_disk_control_callback playerDiskControl = {
+// Disc Control: the content's discs, one or those of an .m3u, and those the frontend adds. An index past
+// the last one is the empty tray. The disc in the drive changes when the player closes its tray.
+static std::string contentPath; // the .m3u, or the disc itself: it names the save files
+static std::vector<std::string> contentDiscs;
+static unsigned initialDisc;
+static std::string initialDiscPath;
+
+static bool IsPlaylist(const std::string &path)
+{
+    return path.size() > 4 && !strcasecmp(path.c_str() + path.size() - 4, ".m3u");
+}
+
+static std::vector<std::string> ReadPlaylist(const std::string &path)
+{
+    std::vector<std::string> discs;
+    FILE *file = fopen(path.c_str(), "rb");
+    if (!file) return discs;
+    std::string text;
+    char buffer[4096];
+    for (size_t n; (n = fread(buffer, 1, sizeof(buffer), file)) != 0;) text.append(buffer, n);
+    fclose(file);
+    if (!text.compare(0, 3, "\xef\xbb\xbf")) text.erase(0, 3);
+    const size_t slash = path.find_last_of("/\\");
+    const std::string folder = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find_first_of("\r\n", at), text.size());
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && isspace((unsigned char)line.back())) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const bool absolute = line[0] == '/' || line[0] == '\\' || (line.size() > 1 && line[1] == ':');
+        discs.push_back(absolute ? line : folder + line);
+    }
+    return discs;
+}
+
+// The disc to start with: the first one, or the one the frontend remembers
+static bool OpenContent(const std::string &path)
+{
+    contentPath = path;
+    contentDiscs.clear();
+    if (IsPlaylist(path)) contentDiscs = ReadPlaylist(path);
+    else if (!path.empty()) contentDiscs.push_back(path);
+    if (contentDiscs.empty() && !path.empty()) {
+        const std::string text = "No disc in " + path.substr(path.find_last_of("/\\") + 1);
+        Notice(RETRO_LOG_ERROR, text.c_str(), 5000);
+        return false;
+    }
+    if (initialDisc >= contentDiscs.size() || contentDiscs[initialDisc] != initialDiscPath) initialDisc = 0;
+    return true;
+}
+
+static unsigned DiscIndex()
+{
+    return std::min(SamsungDiscNumber(), unsigned(contentDiscs.size()));
+}
+
+static std::string DiscPath(unsigned index)
+{
+    return index < contentDiscs.size() ? contentDiscs[index] : std::string();
+}
+
+static void SetLoadedDisc(unsigned index)
+{
+    const std::string path = DiscPath(index);
+    SamsungSetDiscNumber(path, path.empty() ? ~0u : index);
+    initialDisc = index;
+}
+
+static void NoticeNotADisc(const std::string &path)
+{
+    const std::string text = "Not a disc for the player: " + path.substr(path.find_last_of("/\\") + 1);
+    Notice(RETRO_LOG_ERROR, text.c_str(), 5000);
+}
+
+static bool SelectDisc(unsigned index)
+{
+    index = std::min(index, unsigned(contentDiscs.size()));
+    const std::string path = DiscPath(index);
+    if (SamsungSelectDisc(path, path.empty() ? ~0u : index)) return true;
+    if (SamsungTrayReportedOpen()) NoticeNotADisc(path);
+    return false;
+}
+
+static bool ReplaceDisc(unsigned index, const retro_game_info *game)
+{
+    if (index >= contentDiscs.size() || !SamsungTrayReportedOpen()) return false;
+    const unsigned current = DiscIndex();
+    if (game && game->path) {
+        uint32 volume;
+        if (!SamsungDiscIdentity(game->path, volume)) {
+            NoticeNotADisc(game->path);
+            // The place add_image_index made for it
+            if (contentDiscs[index].empty()) contentDiscs.erase(contentDiscs.begin() + index);
+            return false;
+        }
+        contentDiscs[index] = game->path;
+        return index != current || SelectDisc(index);
+    }
+    contentDiscs.erase(contentDiscs.begin() + index);
+    if (current < index) return true;
+    return SelectDisc(current == index ? unsigned(contentDiscs.size()) : current - 1);
+}
+
+static bool CopyDiscText(const std::string &text, char *out, size_t size)
+{
+    if (text.empty() || !out || !size) return false;
+    snprintf(out, size, "%s", text.c_str());
+    return true;
+}
+
+static retro_disk_control_ext_callback playerDiskControl = {
     SamsungTraySetEjectState,
     SamsungTrayReportedOpen,
-    SamsungDiskIndex,
-    SamsungSetDiskIndex,
-    [] { return SamsungPlayerHasMedia() ? 1u : 0u; },
-    [](unsigned, const retro_game_info *) { return false; },
-    [] { return false; }
+    DiscIndex,
+    SelectDisc,
+    [] { return unsigned(contentDiscs.size()); },
+    ReplaceDisc,
+    [] { contentDiscs.emplace_back(); return true; },
+    [](unsigned index, const char *path) {
+        initialDisc = index;
+        initialDiscPath = path ? path : "";
+        return true;
+    },
+    [](unsigned index, char *path, size_t size) { return CopyDiscText(DiscPath(index), path, size); },
+    [](unsigned index, char *label, size_t size) {
+        std::string name = DiscPath(index);
+        name.erase(0, name.find_last_of("/\\") + 1);
+        return CopyDiscText(name.substr(0, name.find_last_of('.')), label, size);
+    }
 };
+
+// Only the player has a tray: without it the frontend gets an interface that does nothing
+static void RegisterDiskControl(bool player)
+{
+    unsigned version = 0;
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION, &version)) version = 0;
+    static retro_disk_control_ext_callback none;
+    retro_disk_control_ext_callback *control = player ? &playerDiskControl : &none;
+    // The older structure is the first part of this one
+    environ_cb(version ? RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE : RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, control);
+}
 
 static void LoadSamsungSettings()
 {
@@ -1489,8 +1626,6 @@ static void DrainStartupCommRequests()
 static void ResetSamsungPlayer(bool chipReset = false)
 {
     const uint32 debugConfig = BeginSamsungBoardReset(chipReset, frontendContentPath, n501Flash);
-    if (!chipReset && SamsungPlayerHasMedia())
-        environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
     if (!chipReset) EnterSystemDirectory();
     const bool crtFilter = nuonEnv.bUseCRTshader;
     ResetGuest(false, chipReset);
@@ -1511,9 +1646,13 @@ void retro_reset(void)
     SwitchSamsungPlayerOff("restart");
 
     CheckSamsungFlash();
+    // The disc on the tray goes in with the restart
+    const unsigned disc = PlayerFirmwareRunning() ? DiscIndex() : initialDisc;
+    if (PlayerFirmwareRunning()) frontendContentPath = DiscPath(disc);
     const bool runningSamsung = !n501Flash.empty();
     if (samsungHleSelectedAtLoad || HleSelected() || SamsungSystemSelected() != runningSamsung || n501Settings != SelectedPlayerSettings()) {
         if (LoadContent(frontendContentPath, true)) {
+            SetLoadedDisc(disc);
             retro_system_av_info av{};
             retro_get_system_av_info(&av);
             environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
@@ -1523,6 +1662,7 @@ void retro_reset(void)
     StopEmuThread();
     if (runningSamsung) {
         ResetSamsungPlayer();
+        SetLoadedDisc(disc);
         return;
     }
     const std::string scoresPath = t3kScores::savePath;
@@ -1685,8 +1825,7 @@ static bool LoadContent(std::string path, bool restarting)
     samsungHleSelectedAtLoad = hle;
     // With the Samsung firmware the keyboard is the player's remote
     if (SamsungSystemSelected()) RequestKeyboard();
-    // HLE: the HAL model works the shared drive's tray (LLE registers it at the board reset)
-    if (hle && !path.empty()) environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &playerDiskControl);
+    RegisterDiskControl(SamsungSystemSelected());
     n501Settings = SelectedPlayerSettings();
     n501PalRaster = n501Settings.pal;
     nuonEnv.playerROMFile = hle ? SamsungFlashPath() : std::string();
@@ -1814,7 +1953,7 @@ static bool LoadContent(std::string path, bool restarting)
     ApplyInputOptions();
     const char* saveDir = nullptr;
     environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saveDir);
-    std::string contentName = path.empty() ? "Samsung DVD-N501" : path;
+    std::string contentName = contentPath.empty() ? "Samsung DVD-N501" : contentPath;
     const size_t slash = contentName.find_last_of("/\\");
     if (slash != std::string::npos) contentName.erase(0, slash + 1);
     const size_t dot = contentName.find_last_of('.');
@@ -1886,7 +2025,10 @@ static bool LoadContent(std::string path, bool restarting)
 bool retro_load_game(const struct retro_game_info *game)
 {
     ConvertSavedBiosOption();
-    return LoadContent(game && game->path ? game->path : "", false);
+    if (!OpenContent(game && game->path ? game->path : "")) return false;
+    if (!LoadContent(DiscPath(initialDisc), false)) return false;
+    SetLoadedDisc(initialDisc);
+    return true;
 }
 
 bool retro_load_game_special(unsigned, const struct retro_game_info*, size_t) { return false; }
@@ -2545,9 +2687,31 @@ size_t retro_serialize_size(void)
     return game_loaded ? GameplaySlotSize() : 0;
 }
 
+// A slot belongs to the disc in the player's drive, which Disc Control changes
+static void IdentifyPlayerDisc()
+{
+    static unsigned identified;
+    if (slotContent.system == SlotContent::Nuance || identified == SamsungMountCount()) return;
+    slotContent.disc = SamsungMediumIdentity(slotContent.volume);
+    identified = SamsungMountCount();
+}
+
+// A slot of another disc of the content takes that disc into the drive. False if there is none.
+static bool MountSlotDisc(const SlotDisc &wanted)
+{
+    if (!wanted.disc) return SamsungMountDisc({}, ~0u);
+    for (unsigned i = 0; i < contentDiscs.size(); ++i) {
+        uint32 volume = 0;
+        if (SamsungDiscIdentity(contentDiscs[i], volume) && volume == wanted.volume)
+            return SamsungMountDisc(contentDiscs[i], i);
+    }
+    return false;
+}
+
 bool retro_serialize(void *data, size_t size)
 {
     if (!game_loaded || !canTransferSlot()) return false;
+    IdentifyPlayerDisc();
     SlotInput input{};
     for (size_t i = 0; i < spinners.size(); ++i) {
         const auto &p = spinners[i];
@@ -2568,10 +2732,24 @@ bool retro_unserialize(const void *data, size_t size)
     if (!game_loaded || !canTransferSlot()) return false;
     if (const auto system = GameplaySlotSystem(data, size); system && *system != slotContent.system)
         NoticeOtherSlot(*system, slotContent.system);
+    IdentifyPlayerDisc();
+    SamsungDiscKeeper previous;
+    if (const auto disc = GameplaySlotDisc(data, size); disc && slotContent.system != SlotContent::Nuance &&
+        GameplaySlotSystem(data, size) == slotContent.system &&
+        (disc->disc != slotContent.disc || disc->volume != slotContent.volume)) {
+        previous.Keep();
+        if (!MountSlotDisc(*disc)) return false;
+        IdentifyPlayerDisc();
+    }
     SlotInput input{};
+    bool read = false;
     try {
-        if (!ReadGameplaySlot(data, size, input, slotContent, mountedBootPrefix)) return false;
+        read = ReadGameplaySlot(data, size, input, slotContent, mountedBootPrefix);
     } catch (const std::bad_alloc &) {
+    }
+    if (!read) {
+        previous.PutBack();
+        IdentifyPlayerDisc();
         return false;
     }
     for (size_t i = 0; i < spinners.size(); ++i) {

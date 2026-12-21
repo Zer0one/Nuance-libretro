@@ -23,9 +23,15 @@ struct SlotContent {
     uint32_t system, boot, volume;
     bool disc;
 };
+struct SlotDisc {
+    bool disc;
+    uint32_t volume;
+};
 
 size_t GameplaySlotSize();
 // The BIOS value (SlotContent::System) of a slot of this build's format
 std::optional<uint32_t> GameplaySlotSystem(const void *data, size_t size);
+// The disc a slot of this build's format was saved with
+std::optional<SlotDisc> GameplaySlotDisc(const void *data, size_t size);
 bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotContent &content);
 bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const SlotContent &content, const std::string &bootPrefix);

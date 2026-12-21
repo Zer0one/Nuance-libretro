@@ -17,6 +17,7 @@
 
 #include <bitset>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -78,9 +79,8 @@ bool PlayerAudioConsistent(const struct AriesBusConfig &bus);
 bool SamsungMediumIdentity(uint32 &id);
 
 // Disc tray and medium, for the host's disc control.
-bool SamsungPlayerHasMedia();
 // The player's tray command: MIC2 command 07 or 08 in Full, TRAYOPEN or TRAYCLOSE in Fast. Closing
-// loads the selected disc into the drive.
+// loads the disc on the tray into the drive.
 void SetPlayerTray(bool open);
 // Fast: the HAL model has loaded the disc into the drive (PE_SetDiscImage).
 void SamsungDriveMediaLoaded();
@@ -88,8 +88,31 @@ void SamsungDriveMediaLoaded();
 bool SamsungDiscHasProgram();
 bool SamsungTraySetEjectState(bool open);
 bool SamsungTrayReportedOpen();
-unsigned SamsungDiskIndex();
-bool SamsungSetDiskIndex(unsigned index);
+// The host numbers its discs, and the empty tray too. The number of the one on the tray or, with the
+// tray closed, in the drive.
+unsigned SamsungDiscNumber();
+// The path and number, in the host's list, of the disc the player started with
+void SamsungSetDiscNumber(const std::string &path, unsigned number);
+// Puts a disc on the open tray, or none with an empty path. False with the tray closed, or for a file
+// that is not a disc.
+bool SamsungSelectDisc(const std::string &path, unsigned number);
+// Puts it in the drive at once, for a save state that belongs to another disc than the mounted one
+bool SamsungMountDisc(const std::string &path, unsigned number);
+// Changes with each disc put in the drive
+unsigned SamsungMountCount();
+// The disc before SamsungMountDisc, for a save state that is refused after it
+class SamsungDiscKeeper {
+public:
+    SamsungDiscKeeper();
+    ~SamsungDiscKeeper();
+    void Keep();
+    void PutBack();
+private:
+    struct Kept;
+    std::unique_ptr<Kept> kept;
+};
+// SamsungMediumIdentity of a disc that is not mounted
+bool SamsungDiscIdentity(const std::string &path, uint32 &id);
 
 // Once per frame while the player firmware runs, in Fast or Full: the remote's
 // keys held (bit n = key number n, as hal_n501.h numbers them) and, in Full,
