@@ -65,11 +65,10 @@ set_property(TARGET miniaudio_impl PROPERTY POSITION_INDEPENDENT_CODE ON)
 # path share — turning on miniz's archive APIs replaces the older inline
 # external/miniz copy we used to ship.
 set(MINIZ_ARCHIVE_APIS ON CACHE BOOL "" FORCE)
-# nuance-cli (option below) writes its screenshots with miniz's PNG encoder, which needs the deflate API
+# The corrected copy of the Samsung firmware has a deflated section (hal_n501.cpp), and nuance-cli
+# (option below) writes its screenshots with miniz's PNG encoder
+set(MINIZ_DEFLATE_APIS ON CACHE BOOL "" FORCE)
 option(NUANCE_BUILD_CLI "Also build nuance-cli, the headless test runner (Linux)" OFF)
-if(NUANCE_BUILD_CLI)
-    set(MINIZ_DEFLATE_APIS ON CACHE BOOL "" FORCE)
-endif()
 set(MINIZ_STDIO        ON CACHE BOOL "" FORCE)
 set(WITH_LZMA_ASM      OFF CACHE BOOL "" FORCE)  # avoid MASM/arm64 asm path
 set(BUILD_SHARED_LIBS  OFF CACHE BOOL "" FORCE)

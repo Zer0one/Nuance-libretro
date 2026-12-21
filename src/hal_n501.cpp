@@ -3,8 +3,10 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <string>
+#include "miniz.h"
 #include "hal_n501.h"
 #include "byteswap.h"
 #include "mpe.h"
@@ -872,7 +874,85 @@ uint32 HexBytes(const char* hex, uint8* const out)
     out[n++] = uint8(std::stoul(std::string(hex, 2), nullptr, 16));
   return n;
 }
+
+// Three moments of a power on or restart in which the player's firmware does not protect itself from
+// its own raster line interrupt or from a full receive buffer. Each is a few cycles long, so some
+// starts did not finish. The copy of the firmware is corrected; the file is never written.
+struct FirmwareFix
+{
+  uint32 offset;       // in the flash, or in the inflated section
+  const char* before;
+  const char* after;   // same length
+};
+constexpr FirmwareFix firmwareFixes[] = {
+  // $8076A6DC. The routine enabled the settings EEPROM's handler ($80006100) before it wrote the
+  // handler's state to (r15). A line interrupt in between ran the handler, which found no work and
+  // disabled itself: the player stayed on the logo. The state is written first.
+  { 0x4A8A0, "9226b700cfac8b73b101dc00dd42cdea", "dd42cdea9226b700cfac8b73b101dc00" },
+  // $80790980-$80790C78, the routines that read and write an MPE's registers, stop it and start it.
+  // They pass each value by DMA through the word $20100C80, in reach of the stack of the program they
+  // interrupt: a line interrupt between the write and the DMA saved the CPU's registers over it, and
+  // an MPE started at an address with no program, or went on running while its program was replaced.
+  // Interrupts are masked as in the firmware's DMA routine ($8078E6E0, st_s #$88,intctl) before the
+  // word is used and allowed after the DMA (st_s #$44,intctl); all their callers run with interrupts
+  // allowed. Register moves in place of long constants make room.
+  { 0x119F2, "8c00000cdd48922ab7008000000188000900dc0089008064dd408100c9408100", // read
+    "95e8be048c00000cdd48922ab700000188000900dc00c84095e4be0281008100" },
+  { 0x11A68, "89008064dd008100cd0b9801b7298000800089008064dc408c00000cdd089228b70088000800dc0003a1", // write
+    "95e8be0489008064dc40cc4b9801b7298c00000cdd0881009228b70088000800dc0003a195e4be028100" },
+  { 0x11ABA, "800080008100", "800095e8be04" }, // stop
+  { 0x11AE2, "8100cd1d9801b72989008064dc408c00000cdd089228b70088000800dc00890280000401",
+    "cd1d9801b72909028c00000cdd089228b70088000800dc0089028000040195e4be028100" },
+  { 0x11BB8, "800089008064dfa09508b6048100cfa89b9eb7298c00000cdd88890280079a1eb0218000922cb70088000800dc0089008064dc40", // start
+    "95e8be049508b60489008064dfa0cfa8800080009b9eb7298c00000cdd888000890280079a1eb021922cb70088000800dc000ba2" },
+  { 0x11CB6, "8000800088000800dc0089008064dc40", "800088000800dc000ba295e4be028100" },
+};
+// $20300398 in section iram1as of the presentation engine, MPE1's routine that sends a packet. The
+// notice that starts the picture (from $20300264) went to MPE3 once, without a look at the failed
+// bit: with MPE3's receive buffer full it was lost and the screen stayed black. The packet is sent
+// until MPE3 takes it (or #$2000,r4, the retry bit of commctl). The section is a deflate stream.
+constexpr uint32 PE_IRAM1AS = 0x94C20, PE_IRAM1AS_DEFLATED = 824, PE_IRAM1AS_SIZE = 1096;
+constexpr FirmwareFix sendFix = { 0x398, "9705ba8f9784ba8f81009401bb84e15c8100f23081008100",
+  "9705ba8f9824b5539784ba8f81009401bb84e15c8100f231" };
+
+bool ApplyFix(uint8* const data, const uint32 size, const FirmwareFix& fix)
+{
+  uint8 before[64], after[64];
+  const uint32 length = HexBytes(fix.before, before);
+  if(HexBytes(fix.after, after) != length || fix.offset + length > size || memcmp(data + fix.offset, before, length))
+    return false;
+  memcpy(data + fix.offset, after, length);
+  return true;
+}
 } // namespace
+
+// All of them or none
+static bool N501PatchStart(uint8* const flash, const uint32 size)
+{
+  uint8 section[PE_IRAM1AS_SIZE + 1], deflated[PE_IRAM1AS_DEFLATED];
+  size_t deflatedSize = 0;
+  if(PE_IRAM1AS + PE_IRAM1AS_DEFLATED <= size &&
+     tinfl_decompress_mem_to_mem(section, sizeof(section), flash + PE_IRAM1AS, PE_IRAM1AS_DEFLATED, 0) == PE_IRAM1AS_SIZE &&
+     ApplyFix(section, PE_IRAM1AS_SIZE, sendFix))
+    deflatedSize = tdefl_compress_mem_to_mem(deflated, sizeof(deflated), section, PE_IRAM1AS_SIZE, 4); // 4 probes: it fits
+  bool ok = deflatedSize != 0;
+  uint32 done = 0;
+  while(ok && done < std::size(firmwareFixes))
+    if((ok = ApplyFix(flash, size, firmwareFixes[done])))
+      done++;
+  if(!ok)
+  {
+    while(done)
+    {
+      const FirmwareFix& fix = firmwareFixes[--done];
+      HexBytes(fix.before, flash + fix.offset);
+    }
+    fprintf(stderr, "N501: the firmware differs; its start is not corrected\n");
+    return false;
+  }
+  memcpy(flash + PE_IRAM1AS, deflated, deflatedSize);
+  return true;
+}
 
 // The NUON program on a disc (NUON.RUN) is signed; the firmware's ring at $8079BBFC (flash $1CC5C)
 // holds one key for them, VM Labs Application Signing Key 2000-02-18 (key ID F45346AF23C0CC1A),
@@ -911,6 +991,7 @@ static bool N501PatchDiscKeys(uint8* const flash, const uint32 size)
 
 bool N501PatchFirmware(uint8* const flash, const uint32 size)
 {
+  N501PatchStart(flash, size);
   const bool keys = N501PatchDiscKeys(flash, size);
   if(!n501Settings.regionMask && !n501Settings.pal)
     return keys;

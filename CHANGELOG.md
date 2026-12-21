@@ -462,6 +462,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501 (Full Player Experience): a power on no longer stops on the
+  logo or on a black screen. The firmware leaves short moments unprotected from
+  its own line interrupt, and one message is lost if its receiver is busy; the
+  core corrects them in its copy of the firmware, never in the file (0 of 1,488
+  starts fail, against 22 of 1,200).
 - A program that has run wild no longer closes the core. A store to the space
   between the instruction tags and the control registers (`$20490000` to
   `$204FFFFF`) and an access past the last control register wrote outside the
