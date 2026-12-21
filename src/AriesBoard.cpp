@@ -350,13 +350,13 @@ bool SamsungDiscIdentity(const std::string &path, uint32 &id)
 
 // The front panel MCU sends the remote's keys to the firmware as codes, which
 // the HAL turns into key numbers with its table at $80777C5C. Its inverse:
-// the code for each key number, 0xff for a key without one. Code 0x0c, the
-// tray key, goes by the tray command.
+// the code for each key number, 0xff for a key without one. Code 0x0c is the
+// tray key, 13 or 14 for the HAL (TrayKey).
 static const std::array<uint8, PLAYER_REMOTE_KEYS> panelCodes = [] {
     std::array<uint8, PLAYER_REMOTE_KEYS> codes;
     codes.fill(0xff);
     static constexpr uint8 table[][2] = { // code, key number
-        {0x0a,0x0b},{0x0b,0x0c},{0x0e,0x0f},{0x0f,0x10},{0x11,0x11},{0x12,0x12},
+        {0x0a,0x0b},{0x0b,0x0c},{0x0c,PLAYER_TRAY_KEY},{0x0e,0x0f},{0x0f,0x10},{0x11,0x11},{0x12,0x12},
         {0x13,0x13},{0x14,0x14},{0x16,0x19},{0x17,0x1a},{0x18,0x1b},{0x19,0x1c},
         {0x1a,0x1d},{0x1b,0x1e},{0x1c,0x1f},{0x1d,0x20},{0x1e,0x21},{0x1f,0x22},
         {0x20,0x23},{0x21,0x24},{0x22,0x25},{0x23,0x26},{0x25,0x29},{0x26,0x2a},
@@ -504,7 +504,7 @@ void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &held)
     if (!nuonEnv.executePlayerFlash) {
         // Fast: the HAL model queues the key numbers (hal_n501.cpp).
         for (unsigned key = 0; key < pressed.size(); ++key)
-            if (pressed[key] && !previousRemoteKeys[key]) RemotePress(uint8(key));
+            if (pressed[key] && !previousRemoteKeys[key]) RemotePress(key == PLAYER_TRAY_KEY ? TrayKey() : uint8(key));
         previousRemoteKeys = pressed;
         return;
     }
@@ -523,7 +523,7 @@ void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &held)
     }
 }
 
-void PollPlayerRemoteKeys(const int *vkeys, unsigned count)
+void PollPlayerRemoteKeys(const int *vkeys, unsigned count, uint16 padButtons)
 {
     constexpr int numpad0 = 0x60; // VK_NUMPAD0
     std::bitset<PLAYER_REMOTE_KEYS> held;
@@ -532,6 +532,11 @@ void PollPlayerRemoteKeys(const int *vkeys, unsigned count)
         const int key = RemoteKeyForVKey(vkey);
         if (key >= 0 && unsigned(key) < held.size()) held.set(key);
     }
+    static constexpr struct { uint16 button; uint8 key; } arrows[] = {
+        {CTRLR_DPAD_UP, 25}, {CTRLR_DPAD_DOWN, 26}, {CTRLR_DPAD_LEFT, 27}, {CTRLR_DPAD_RIGHT, 28},
+    };
+    for (const auto &arrow : arrows)
+        if (padButtons & arrow.button) held.reset(arrow.key);
     PollPlayerRemote(held);
 }
 

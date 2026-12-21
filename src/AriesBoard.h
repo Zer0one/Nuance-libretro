@@ -120,8 +120,9 @@ bool SamsungDiscIdentity(const std::string &path, uint32 &id);
 constexpr unsigned PLAYER_REMOTE_KEYS = 80;
 void PollPlayerRemote(const std::bitset<PLAYER_REMOTE_KEYS> &pressed);
 // The same from the host keys held, as Windows virtual-key codes (the standalone app's remote keys,
-// hal_n501.cpp). The number row and the keypad give the digits.
-void PollPlayerRemoteKeys(const int *vkeys, unsigned count);
+// hal_n501.cpp). The number row and the keypad give the digits. padButtons: what the first pad
+// holds (joystick.h). An arrow key that also works its D-pad goes to the player as the D-pad only.
+void PollPlayerRemoteKeys(const int *vkeys, unsigned count, uint16 padButtons);
 
 // The player's POWER, remote key number 12 (the front panel's code 0x0b): 'O' on the keyboard, R3 on
 // the RetroPad. Pressed with the player on, the firmware stops, stores its settings and waits for the
@@ -131,6 +132,8 @@ void PollPlayerRemoteKeys(const int *vkeys, unsigned count);
 // display dark, no other key. POWER in standby switches it on: the host starts the player again,
 // as at power on (TakePlayerPowerOn).
 constexpr unsigned PLAYER_POWER_KEY = 12;
+// OPEN/CLOSE: 13 with the tray open, 14 with it closed
+constexpr unsigned PLAYER_TRAY_KEY = 14;
 enum class PlayerPower { On, SwitchingOff, Off };
 PlayerPower PlayerPowerState();
 bool PlayerSwitchedOff();

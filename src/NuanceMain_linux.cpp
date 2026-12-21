@@ -232,7 +232,9 @@ static void PlayPlayerAudio()
 static void PollPlayerRemote()
 {
   int keys[32];
-  PollPlayerRemoteKeys(keys, MacHeldKeys(keys, 32));
+  const uint16 pad = nuonEnv.executePlayerFlash ? AriesControllerInput(0).buttons
+    : controller ? SwapBytes(controller[NuonGamepadSlot(0)].buttons) : 0;
+  PollPlayerRemoteKeys(keys, MacHeldKeys(keys, 32), pad);
 }
 
 // As in the core: the player stores its settings only when switched off, so before its content closes

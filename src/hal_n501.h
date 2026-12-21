@@ -87,7 +87,9 @@ void HAL_InstallROMEntries(MPE& mpe);
 // The player's IR remote: a keyboard key (Windows virtual key code) pressed or released. Numpad
 // 0-9 are the digits, Enter ENTER, Backspace RETURN, Space PLAY, Home TITLE MENU, M DISC MENU,
 // End STOP, Page Up/Down previous/next chapter, [ and ] fast reverse/forward, U SUBTITLE, L AUDIO,
-// G ANGLE, I DISPLAY, Z ZOOM, P SETUP, C CLEAR, O POWER (key number 12). Returns true if the key is one of them and a
+// G ANGLE, I DISPLAY, Z ZOOM, P SETUP, C CLEAR, O POWER (key number 12), J OPEN/CLOSE, N NUON, the
+// arrows, . STEP, B BOOKMARK, V V.L.M., F10 3D SOUND, - S.FIT, = DIGEST, / REPEAT, \ REPEAT A-B,
+// ; STROBE. Returns true if the key is one of them and a
 // player firmware is running; the HAL's IR entries hand the remote's key codes to the player.
 bool RemoteKey(int vkey, bool bDown);
 // The remote's key number (0-79) for one of those keyboard keys, -1 for another key

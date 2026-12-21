@@ -7,6 +7,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- Samsung DVD-N501: the keyboard has all the keys of the player's remote, in the
+  core and in the macOS app: J OPEN/CLOSE, N NUON, the arrows, `.` STEP, B
+  BOOKMARK, V V.L.M., F10 3D SOUND, `-` S.FIT, `=` DIGEST, `/` REPEAT, `\`
+  REPEAT A-B and `;` STROBE. In the app the punctuation goes by its place on a
+  US keyboard, as in RetroArch.
 - Samsung DVD-N501: the Front Display overlay shows the STANDBY lamp while the
   player is off, with both Samsung values.
 - Disc change with both Samsung values: `.m3u` files with several discs,

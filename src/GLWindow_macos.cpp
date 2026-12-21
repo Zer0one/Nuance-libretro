@@ -105,8 +105,9 @@ void GLWindow::CleanUp()
   SDL_Quit();
 }
 
-static int16 MapKey(SDL_Keycode key)
+static int16 MapKey(const SDL_Keysym &keysym)
 {
+  const SDL_Keycode key = keysym.sym;
   if (key >= SDLK_a && key <= SDLK_z)
     return 'A' + (key - SDLK_a);
   if (key >= SDLK_0 && key <= SDLK_9)
@@ -121,14 +122,25 @@ static int16 MapKey(SDL_Keycode key)
     case SDLK_END: return 0x23;          // VK_END
     case SDLK_PAGEUP: return 0x21;       // VK_PRIOR
     case SDLK_PAGEDOWN: return 0x22;     // VK_NEXT
-    case SDLK_LEFTBRACKET: return 0xDB;  // VK_OEM_4
-    case SDLK_RIGHTBRACKET: return 0xDD; // VK_OEM_6
+    case SDLK_F10: return 0x79;          // VK_F10
     case SDLK_UP: return VK_UP;
     case SDLK_DOWN: return VK_DOWN;
     case SDLK_LEFT: return VK_LEFT;
     case SDLK_RIGHT: return VK_RIGHT;
     case SDLK_RETURN: return VK_RETURN;
     case SDLK_SPACE: return VK_SPACE;
+    default: break;
+  }
+  // The punctuation by its place on a US keyboard, as RetroArch does: other layouts have letters there
+  switch (keysym.scancode) {
+    case SDL_SCANCODE_LEFTBRACKET: return 0xDB;  // VK_OEM_4
+    case SDL_SCANCODE_RIGHTBRACKET: return 0xDD; // VK_OEM_6
+    case SDL_SCANCODE_PERIOD: return 0xBE;       // VK_OEM_PERIOD
+    case SDL_SCANCODE_MINUS: return 0xBD;        // VK_OEM_MINUS
+    case SDL_SCANCODE_EQUALS: return 0xBB;       // VK_OEM_PLUS
+    case SDL_SCANCODE_SLASH: return 0xBF;        // VK_OEM_2
+    case SDL_SCANCODE_BACKSLASH: return 0xDC;    // VK_OEM_5
+    case SDL_SCANCODE_SEMICOLON: return 0xBA;    // VK_OEM_1
     default: return 0;
   }
 }
@@ -167,13 +179,13 @@ void GLWindow::MessagePump()
           ToggleFullscreen();
         } else if (event.key.keysym.sym == SDLK_F2) {
           OpenMacGame();
-        } else if (const int16 key = MapKey(event.key.keysym.sym)) {
+        } else if (const int16 key = MapKey(event.key.keysym)) {
           heldKeys.insert(key);
           inputManager->keyDown(applyControllerState, key);
         }
         break;
       case SDL_KEYUP:
-        if (const int16 key = MapKey(event.key.keysym.sym); heldKeys.erase(key))
+        if (const int16 key = MapKey(event.key.keysym); heldKeys.erase(key))
           inputManager->keyUp(applyControllerState, key);
         break;
     }

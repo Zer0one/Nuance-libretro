@@ -194,8 +194,12 @@ LLE and HLE, with the standalone app's keys: the number row or numeric
 keypad for the digits (enter a title in Movie information and press A to
 confirm), Enter ENTER, Backspace RETURN, Space PLAY, Home TITLE MENU, M DISC
 MENU, End STOP, Page Up/Down previous/next chapter, [ and ] fast reverse/forward,
-U SUBTITLE, L AUDIO, G ANGLE, I DISPLAY, Z ZOOM, P SETUP, C CLEAR and O POWER (see
-[docs/dvd-player.md](docs/dvd-player.md)). On the RetroPad R3 is POWER and L3 is DISC MENU; Quick Menu → Controls names what each button does in the player.
+U SUBTITLE, L AUDIO, G ANGLE, I DISPLAY, Z ZOOM, P SETUP, C CLEAR, O POWER, J
+OPEN/CLOSE, N NUON, the arrows, `.` STEP, B BOOKMARK, V V.L.M. (audio CDs), F10 3D
+SOUND, `-` S.FIT (zoom out), `=` DIGEST (zoom in), `/` REPEAT, `\` REPEAT A-B and `;` STROBE (see
+[docs/dvd-player.md](docs/dvd-player.md)). The punctuation goes by its place on a US
+keyboard: on an Italian one `-` is ', `=` is ì, `/` is -, `\` is ù, `;` is ò, `[` is è
+and `]` is +. The remote's TV keys (TV Power, TV/Video, Volume, Channel) have none. On the RetroPad R3 is POWER and L3 is DISC MENU; Quick Menu → Controls names what each button does in the player.
 POWER works as on the player: the firmware stores its settings and the player
 goes to standby, with a black picture, no sound and the front display dark;
 pressed again it switches the player on, which starts it as at power on. A NUON
@@ -208,7 +212,8 @@ core: RetroArch's hotkeys and keyboard RetroPad binds wait until the **Game
 Focus (Toggle)** hotkey turns it off (Scroll Lock by default; on a Mac keyboard
 without one, bind another key in **Settings → Input → Hotkeys**). Without Game
 Focus, RetroArch's default binds also use Enter (Start), Z (B), Space and L
-(fast-forward), P (pause), M (next shader) and U (cheats).
+(fast-forward), P (pause), M and N (next and previous shader) and U (cheats); the arrows are its D-pad,
+and then work the player as the D-pad only.
 **Samsung DVD-N501: Front Display** shows the player's front panel in LLE and
 HLE, with the red STANDBY lamp while the player is off. During DVD or CD playback, in LLE and HLE,
 press NUON + L + R to open the tray. Press Start to close it and reload the disc. You can
@@ -277,7 +282,7 @@ in the log. The former
 settings file is `<[PlayerROM] file name>.nv` in the app's data folder. The keyboard
 works the player's remote with the core's keys, O for POWER. Quitting the app or
 opening other content switches the player off first, so its settings are stored. The app keeps the front
-display's state but does not show it yet, and has no tray command.
+display's state but does not show it yet; J opens and closes the player's tray.
 
 ## Roadmap
 

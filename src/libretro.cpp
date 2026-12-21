@@ -750,7 +750,7 @@ static void RequestKeyboard()
 }
 
 // The keys of the standalone app's remote, as Windows virtual-key codes.
-static void PollRemoteKeys()
+static void PollRemoteKeys(uint16 padButtons)
 {
     static const struct { unsigned id; int vkey; } keys[] = {
         { RETROK_RETURN, 0x0D }, { RETROK_BACKSPACE, 0x08 }, { RETROK_SPACE, 0x20 },
@@ -758,7 +758,10 @@ static void PollRemoteKeys()
         { RETROK_PAGEUP, 0x21 }, { RETROK_PAGEDOWN, 0x22 }, { RETROK_LEFTBRACKET, 0xDB },
         { RETROK_RIGHTBRACKET, 0xDD }, { RETROK_u, 'U' }, { RETROK_l, 'L' }, { RETROK_g, 'G' },
         { RETROK_i, 'I' }, { RETROK_z, 'Z' }, { RETROK_p, 'P' }, { RETROK_c, 'C' },
-        { RETROK_o, 'O' },
+        { RETROK_o, 'O' }, { RETROK_j, 'J' }, { RETROK_n, 'N' }, { RETROK_UP, 0x26 }, { RETROK_DOWN, 0x28 },
+        { RETROK_LEFT, 0x25 }, { RETROK_RIGHT, 0x27 }, { RETROK_PERIOD, 0xBE }, { RETROK_b, 'B' },
+        { RETROK_v, 'V' }, { RETROK_F10, 0x79 }, { RETROK_MINUS, 0xBD }, { RETROK_EQUALS, 0xBB },
+        { RETROK_SLASH, 0xBF }, { RETROK_BACKSLASH, 0xDC }, { RETROK_SEMICOLON, 0xBA },
     };
     int held[std::size(keys) + 12];
     unsigned count = 0;
@@ -774,7 +777,7 @@ static void PollRemoteKeys()
         if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
             input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_KP0 + digit))
             held[count++] = '0' + int(digit);
-    PollPlayerRemoteKeys(held, count);
+    PollPlayerRemoteKeys(held, count, padButtons);
 }
 
 static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &buttons, bool optionsChanged)
@@ -785,7 +788,7 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
         ApplyMachineOptions();
     }
     if (PlayerFirmwareRunning())
-        PollRemoteKeys();
+        PollRemoteKeys(buttons[0]);
     if (nuonEnv.executePlayerFlash) {
         for (unsigned port = 0; port < buttons.size(); ++port) {
             auto &input = AriesControllerInput(port);

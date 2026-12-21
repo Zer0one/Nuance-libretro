@@ -412,6 +412,10 @@ constexpr uint8 IR_KEY_SKIP_NEXT = 18;
 constexpr uint8 IR_KEY_FF = 19;
 constexpr uint8 IR_KEY_FR = 20;
 constexpr uint8 IR_KEY_DISPLAY = 24;
+constexpr uint8 IR_KEY_UP = 25;
+constexpr uint8 IR_KEY_DOWN = 26;
+constexpr uint8 IR_KEY_LEFT = 27;
+constexpr uint8 IR_KEY_RIGHT = 28;
 constexpr uint8 IR_KEY_ENTER = 29;
 constexpr uint8 IR_KEY_CLEAR = 30;
 constexpr uint8 IR_KEY_RETURN = 31;
@@ -427,7 +431,7 @@ const struct { const char* name; uint8 key; } remoteKeyNames[] =
   { "0", 0 }, { "1", 1 }, { "2", 2 }, { "3", 3 }, { "4", 4 }, { "5", 5 }, { "6", 6 }, { "7", 7 }, { "8", 8 }, { "9", 9 },
   { "POWER", 11 }, { "OPEN", 13 }, { "STOP", IR_KEY_STOP }, { "PLAY", IR_KEY_PLAY }, { "PREV", IR_KEY_SKIP_PREV },
   { "NEXT", IR_KEY_SKIP_NEXT }, { "FF", IR_KEY_FF }, { "FR", IR_KEY_FR }, { "SLOW_FWD", 21 }, { "SLOW_REV", 22 },
-  { "RESUME", 23 }, { "DISPLAY", IR_KEY_DISPLAY }, { "UP", 25 }, { "DOWN", 26 }, { "LEFT", 27 }, { "RIGHT", 28 },
+  { "RESUME", 23 }, { "DISPLAY", IR_KEY_DISPLAY }, { "UP", IR_KEY_UP }, { "DOWN", IR_KEY_DOWN }, { "LEFT", IR_KEY_LEFT }, { "RIGHT", IR_KEY_RIGHT },
   { "ENTER", IR_KEY_ENTER }, { "CLEAR", IR_KEY_CLEAR }, { "RETURN", IR_KEY_RETURN }, { "SETUP", IR_KEY_SETUP },
   { "TITLE", IR_KEY_TITLE_MENU }, { "MENU", IR_KEY_DISC_MENU }, { "ANGLE", IR_KEY_ANGLE }, { "SUBTITLE", IR_KEY_SUBTITLE },
   { "AUDIO", IR_KEY_AUDIO }, { "STEP", 38 }, { "STROBE", 40 }, { "REPEAT", 41 }, { "REPEAT_AB", 42 },
@@ -456,6 +460,22 @@ const struct { int vkey; uint8 key; } remoteKeys[] =
   { 'P', IR_KEY_SETUP },
   { 'C', IR_KEY_CLEAR },
   { 'O', 12 },                  // POWER: key number 12 switches the player off (11 does not)
+  { 'J', PLAYER_TRAY_KEY },     // OPEN/CLOSE
+  { 'N', 47 },                  // NUON
+  { 0x26, IR_KEY_UP },
+  { 0x28, IR_KEY_DOWN },
+  { 0x25, IR_KEY_LEFT },
+  { 0x27, IR_KEY_RIGHT },
+  // Not the hidden 52, which resets the player to its factory settings
+  { 0xBE, 38 },                 // . STEP
+  { 'B', 44 },                  // BOOKMARK
+  { 'V', 70 },                  // V.L.M.
+  { 0x79, 46 },                 // F10 3D SOUND
+  { 0xBD, 54 },                 // - S.FIT, zoom out
+  { 0xBB, 71 },                 // = DIGEST, zoom in
+  { 0xBF, 41 },                 // / REPEAT
+  { 0xDC, 42 },                 // \ REPEAT A-B
+  { 0xBA, 40 },                 // ; STROBE
 };
 std::mutex irLock;            // keys come from the frontend's thread
 uint8 irQueue[IR_QUEUE_SIZE];
