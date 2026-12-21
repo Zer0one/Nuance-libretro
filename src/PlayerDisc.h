@@ -51,6 +51,7 @@ inline const char* PlayerOnlyDiscKind(const char* path)
 
 // The NUON program of a NUON enhanced movie: its Bles header is signed as one (byte 6 is 1, 0 for a game),
 // as src/archive.cpp reads it. The DVD player starts it once it has mounted the disc.
+// A game beside it on the disc is started in its place (GameBesideMenu in src/archive.cpp).
 inline bool IsEnhancedMovieProgram(const std::string& program)
 {
     unsigned char bles[8] = {};

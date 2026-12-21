@@ -219,6 +219,39 @@ bool IsOtherArchivePath(const std::string& s)
 }
 #endif
 
+// The program at path is signed as a NUON enhanced movie's: byte 6 of its Bles header is 1, 0 for a game
+bool IsSignedAsMovie(ISO9660Reader& reader, const char* path)
+{
+  uint8_t bles[8] = {};
+  return (reader.readFileStart(path, bles, sizeof(bles)) == sizeof(bles)) &&
+         (memcmp(bles, "Bles", 4) == 0) && (bles[6] == 1);
+}
+
+// A disc whose nuon.run is signed as a movie's can hold games beside it: that nuon.run is the
+// program of the disc's DVD menu, which only the DVD player can run, and the menu starts the games
+// (The Next Tetris, Interactive Sampler). The game to start without the player: the first program
+// (.cof) of the folder, in the disc's order, that has a data file (.dat) of its own name, or else
+// the first program. "" if there is none, as on a movie.
+std::string GameBesideMenu(ISO9660Reader& reader, const std::string& menuPath)
+{
+  const std::string folder = menuPath.substr(0, menuPath.find_last_of('/') + 1);
+  std::vector<ISO9660Entry> files;
+  if (!reader.listDir(folder.c_str(), files))
+    return std::string();
+  std::string first;
+  for (const ISO9660Entry& file : files) {
+    if (file.isDir || !HasExtensionICase(file.name, ".cof"))
+      continue;
+    const std::string data = file.name.substr(0, file.name.size() - 4) + ".dat";
+    for (const ISO9660Entry& other : files)
+      if (!other.isDir && strcasecmp(other.name.c_str(), data.c_str()) == 0)
+        return folder + file.name;
+    if (first.empty())
+      first = folder + file.name;
+  }
+  return first;
+}
+
 // Common helper: open an ISO, find a NUON boot file inside it, extract that
 // boot file to <tempDir>/<subdir>/<bootname>, set g_ISOPath/g_ISOPrefix so
 // MediaRead can pull data files from the ISO at runtime. Returns the path to
@@ -236,14 +269,10 @@ std::string ExtractIsoBootAndArmDataReads(const char* isoPath, const std::string
   }
 
   // A video disc: the DVD player's firmware ROM, if one is configured, plays it. So does a NUON
-  // enhanced movie: its nuon.run is signed as one (byte 6 of the Bles header is 1, 0 for a game)
-  // and the player starts it once it has mounted the disc.
+  // enhanced movie: the player starts its nuon.run once it has mounted the disc.
+  const bool bEnhanced = foundPath && IsSignedAsMovie(reader, foundPath);
   const std::string& rom = nuonEnv.playerROMFile;
   if (!rom.empty() && reader.findFile("VIDEO_TS/VIDEO_TS.IFO", lba, fsize)) {
-    uint8_t bles[8] = {};
-    const bool bEnhanced = foundPath &&
-      (reader.readFileStart(foundPath, bles, sizeof(bles)) == sizeof(bles)) &&
-      (memcmp(bles, "Bles", 4) == 0) && (bles[6] == 1);
     if ((!foundPath || bEnhanced) && PlayerROM_IsImage(rom.c_str())) {
       reader.close();
       g_ISOPath   = isoPath;
@@ -259,6 +288,13 @@ std::string ExtractIsoBootAndArmDataReads(const char* isoPath, const std::string
   }
 
   std::string ff(foundPath);
+  if (bEnhanced) {
+    const std::string game = GameBesideMenu(reader, ff);
+    if (!game.empty()) {
+      fprintf(stderr, "%s is the program of the DVD menu; starting %s\n", foundPath, game.c_str());
+      ff = game;
+    }
+  }
   const size_t slash = ff.find('/');
   const std::string subdir   = (slash != std::string::npos) ? ff.substr(0, slash) : std::string();
   const std::string bootName = (slash != std::string::npos) ? ff.substr(slash + 1) : ff;
@@ -274,7 +310,7 @@ std::string ExtractIsoBootAndArmDataReads(const char* isoPath, const std::string
   }
 
   const std::string dstPath = nuonDir + PATH_SEP + bootName;
-  const bool ok = reader.extractFile(foundPath, dstPath.c_str());
+  const bool ok = reader.extractFile(ff.c_str(), dstPath.c_str());
   reader.close();
   if (!ok) return std::string();
 
