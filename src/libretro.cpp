@@ -1499,7 +1499,8 @@ static void ResetSamsungPlayer(bool chipReset = false)
     if (chipReset) nuonEnv.bUseCRTshader = crtFilter;
     else ApplyVideoOptions();
     emuThreadWanted = false;
-    SetFrameClock(false);
+    // Fast-forward goes on through the reset, and it runs on the frame clock
+    SetFrameClock(fastForward);
 }
 
 void retro_reset(void)
