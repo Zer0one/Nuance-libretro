@@ -268,7 +268,8 @@ and the log says so. The macOS standalone app uses SDL and a macOS OpenGL contex
 The standalone app runs the same engine as the libretro core, on the same
 54 MHz machine scheduler: disc BIOS, direct CHD reading, guest file rules and
 timers behave as in the core with the Nuance BIOS. It reads the keyboard only, for
-the controller in the first port.
+the controller in the first port; the functions that connect gamepads to both
+ports are shared with the core (`src/joystick.h`).
 
 `[System]` in `nuance.cfg` has the three values of the core's BIOS option:
 `N501`, the default (Samsung DVD-N501 (Full Player Experience): the board boots

@@ -5,6 +5,7 @@
 #include "mpe.h"
 #include "joystick.h"
 #include "NuonEnvironment.h"
+#include "AriesBoard.h"
 
 extern NuonEnvironment nuonEnv;
 ControllerData *controller;
@@ -64,6 +65,19 @@ unsigned SetConnectedControllers(unsigned count)
 {
   connectedControllers = count;
   return ConnectGamepads();
+}
+
+void SetGamepadButtons(unsigned port, uint16 buttons)
+{
+  if (port >= NUON_GAMEPAD_PORTS) return;
+  if (nuonEnv.executePlayerFlash)
+  {
+    AriesControllerBus::Input &input = AriesControllerInput(port);
+    input = {};
+    if (nuonGamepadConnected[port]) input.buttons = buttons;
+  }
+  else if (controller && nuonGamepadConnected[port])
+    controller[NuonGamepadSlot(port)].buttons = SwapBytes(buttons);
 }
 
 unsigned ReconcileLoadedGamepads()

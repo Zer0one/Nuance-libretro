@@ -117,6 +117,14 @@ git log --oneline upstream/master..jake74/macos-arm64
   draws it over the picture. How the standalone app shows a second display is
   andkrau's choice.
 
+- **Gamepads and a second controller in the standalone app.** The macOS app, like
+  the official Linux port, reads the keyboard only. The machine side is shared
+  with the libretro core (`src/joystick.h`), for every BIOS value:
+  `SetGamepadPort` when a gamepad is plugged in or taken away,
+  `SetConnectedControllers` for the setting (1 or 2) and `SetGamepadButtons`
+  once a frame for each port. Reading the gamepads, their buttons and the
+  setting's place are andkrau's choice.
+
 - **`MPE3PacketHack`.** This fork's `nuance.cfg` defaults it to Disabled
   (official: Enabled): with the machine scheduler the Tempest 3000 level
   select works without it. Candidate for removal upstream (ROADMAP).

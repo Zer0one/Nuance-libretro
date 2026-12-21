@@ -796,11 +796,11 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
     }
     if (PlayerFirmwareRunning())
         PollRemoteKeys(buttons[0]);
+    for (unsigned port = 0; port < buttons.size(); ++port)
+        SetGamepadButtons(port, buttons[port]);
     if (nuonEnv.executePlayerFlash) {
         for (unsigned port = 0; port < buttons.size(); ++port) {
             auto &input = AriesControllerInput(port);
-            input = {};
-            input.buttons = buttons[port];
             if (nuonGamepadConnected[port] && controlMode == CONTROL_NUON_ANALOG) {
                 auto axis = [&](unsigned id) -> uint8 {
                     const int value = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, id);
@@ -815,7 +815,6 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
     for (unsigned port = 0; controller && port < buttons.size(); ++port) {
         if (nuonGamepadConnected[port]) {
             ControllerData &pad = controller[NuonGamepadSlot(port)];
-            pad.buttons = SwapBytes(buttons[port]);
             spinners[port].Apply(port, pad);
         }
     }

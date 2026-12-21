@@ -176,6 +176,9 @@ extern uint32 nuonControllerProperties;
 // ports that changed, one bit for each.
 unsigned SetGamepadPort(unsigned port, bool plugged);
 unsigned SetConnectedControllers(unsigned count);
+// The buttons held on a port (CTRLR_BUTTON bits), once a frame: to the controller bus when the Samsung
+// firmware runs the board, else to the BIOS's controller slot. A stick is centred on the bus.
+void SetGamepadButtons(unsigned port, uint16 buttons);
 // After a saved state is loaded: it holds the controllers of the moment it was saved.
 unsigned ReconcileLoadedGamepads();
 
