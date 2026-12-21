@@ -1479,8 +1479,8 @@ void PE_Load(MPE &mpe)
     uint32 size;
     const uint8* const pe = PlayerROM_Load(file) ? PlayerROM_File("pe", size) : nullptr;
     bImage = pe && (mpe3.LoadCoffBuffer(pe, size) != 0);
-    if(bImage && !N501CorrectPlayerText(SystemRAM(N501_PLAYER_TEXT)))
-      EngineLog("N501: the firmware differs; an audio CD resumed in a pause stays silent");
+    if(bImage)
+      N501CorrectPlayerText(SystemRAM(N501_PLAYER_TEXT));
   }
   else
     bImage = mpe3.LoadCoffFile(file.c_str(), false);

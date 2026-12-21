@@ -945,6 +945,16 @@ constexpr FirmwareFix sendFix = { 0x398, "9705ba8f9784ba8f81009401bb84e15c8100f2
 // track (bra ne) goes; the window alone decides.
 constexpr FirmwareFix resumeFix = { 0x463F6, "9800b8271f40e82481008c03", "9800b8271f40810081008c03" };
 
+// $805E0B00-$805E1374 in the same section: routines that leave a disc command to the timer interrupt,
+// in a list at $80634624, and wait for it. Ten of the 34 wrote the command's number, which starts it,
+// before its arguments: an interrupt in between ran it with those of the command before. With command
+// 29, which comes before a program is read, Doom's first read then brought 1 sector in place of 64,
+// and the player's watchdog sent it back to its menu. The number is written last. No
+// instruction may cross a line of 32 bytes, hence the order of the others.
+constexpr FirmwareFix commandFix = { 0x4117C, // command 29
+  "955db600cd8a9a1cb02b999cb02acd419b1cb03dcd629a9cb02acd439b9cb02b8000cfa488000001981cb028cd65cd06",
+  "9a1cb02b999cb02acd419b1cb03dcd629a9cb02acd439b9cb02bcfa488000001981cb028cd65cd06955db600cd8a8000" };
+
 // The sections of the presentation engine are deflate streams in the flash. probes: the effort with
 // which the corrected one fits in the space of the original.
 struct PackedSection { uint32 offset, deflated, size; int probes; };
@@ -961,13 +971,26 @@ bool ApplyFix(uint8* const data, const uint32 size, const FirmwareFix& fix)
   return true;
 }
 
-// The section's stream with the fix; empty if the section differs
-std::vector<uint8> CorrectedSection(const uint8* const flash, const uint32 size, const PackedSection& packed, const FirmwareFix& fix)
+bool ApplySendFix(uint8* const section, const uint32 size) { return ApplyFix(section, size, sendFix); }
+
+// Each by itself: the others hold if one doesn't
+bool ApplyTextFixes(uint8* const text, const uint32 size)
+{
+  const bool resume = ApplyFix(text, size, resumeFix), command = ApplyFix(text, size, commandFix);
+  if(!resume)
+    fprintf(stderr, "N501: the firmware differs; an audio CD resumed in a pause stays silent\n");
+  if(!command)
+    fprintf(stderr, "N501: the firmware differs; a game's start can go back to the menu\n");
+  return resume || command;
+}
+
+// The section's stream with its fixes; empty if the section differs
+std::vector<uint8> CorrectedSection(const uint8* const flash, const uint32 size, const PackedSection& packed, bool (*apply)(uint8*, uint32))
 {
   std::vector<uint8> section(packed.size + 1), deflated(packed.deflated);
   if(packed.offset + packed.deflated > size ||
      tinfl_decompress_mem_to_mem(section.data(), section.size(), flash + packed.offset, packed.deflated, 0) != packed.size ||
-     !ApplyFix(section.data(), packed.size, fix))
+     !apply(section.data(), packed.size))
     return {};
   deflated.resize(tdefl_compress_mem_to_mem(deflated.data(), deflated.size(), section.data(), packed.size, packed.probes));
   return deflated;
@@ -977,7 +1000,7 @@ std::vector<uint8> CorrectedSection(const uint8* const flash, const uint32 size,
 // All of them or none
 static bool N501PatchStart(uint8* const flash, const uint32 size)
 {
-  const std::vector<uint8> notice = CorrectedSection(flash, size, PE_IRAM1AS, sendFix);
+  const std::vector<uint8> notice = CorrectedSection(flash, size, PE_IRAM1AS, ApplySendFix);
   bool ok = !notice.empty();
   uint32 done = 0;
   while(ok && done < std::size(firmwareFixes))
@@ -997,21 +1020,21 @@ static bool N501PatchStart(uint8* const flash, const uint32 size)
   return true;
 }
 
-static bool N501PatchResume(uint8* const flash, const uint32 size)
+static bool N501PatchText(uint8* const flash, const uint32 size)
 {
-  const std::vector<uint8> text = CorrectedSection(flash, size, PE_TEXT, resumeFix);
+  const std::vector<uint8> text = CorrectedSection(flash, size, PE_TEXT, ApplyTextFixes);
   if(text.empty())
   {
-    fprintf(stderr, "N501: the firmware differs; an audio CD resumed in a pause stays silent\n");
+    fprintf(stderr, "N501: the firmware differs; its presentation engine is not corrected\n");
     return false;
   }
   memcpy(flash + PE_TEXT.offset, text.data(), text.size());
   return true;
 }
 
-bool N501CorrectPlayerText(uint8* const text)
+void N501CorrectPlayerText(uint8* const text)
 {
-  return ApplyFix(text, PE_TEXT.size, resumeFix);
+  ApplyTextFixes(text, PE_TEXT.size);
 }
 
 // The NUON program on a disc (NUON.RUN) is signed; the firmware's ring at $8079BBFC (flash $1CC5C)
@@ -1052,7 +1075,7 @@ static bool N501PatchDiscKeys(uint8* const flash, const uint32 size)
 bool N501PatchFirmware(uint8* const flash, const uint32 size)
 {
   N501PatchStart(flash, size);
-  N501PatchResume(flash, size);
+  N501PatchText(flash, size);
   const bool keys = N501PatchDiscKeys(flash, size);
   if(!n501Settings.regionMask && !n501Settings.pal)
     return keys;

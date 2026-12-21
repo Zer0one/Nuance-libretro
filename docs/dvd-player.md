@@ -96,8 +96,9 @@ in `src/hal_n501.cpp` lists each change with the HAL's bytes; if they differ the
 applied and the log says so. **Firmware Default** leaves the firmware and the EEPROM as they are.
 In HLE the HAL model builds its settings image with the same values. The files in the
 system directory are never written. The same copy gets the corrections of the firmware's own faults
-(`N501PatchStart`, a power on that did not finish; `N501PatchResume`, an audio CD resumed in the
-pause before a track), whatever these options say. HLE needs the second one only and has it in the
+(`N501PatchStart`, a power on that did not finish; `N501PatchText`, an audio CD resumed in the
+pause before a track and a disc command that starts before its arguments are written), whatever these
+options say. HLE needs the last two only and has them in the
 loaded presentation engine. The standalone app has the same settings as `[DVDRegion]`
 and `[DVDVideoSystem]` in `nuance.cfg`.
 

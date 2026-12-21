@@ -473,6 +473,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- With both Samsung values, the start of a game could bring the player back to
+  its menu (about 1 start of Doom in 70). The firmware can start a disc command
+  before it has written its arguments; the core corrects its copy of the
+  firmware, never the file.
 - Samsung DVD-N501 (LLE): games ran too slowly where they draw much. Pixel
   transfers now take 50% of the time of linear ones there, and Space Invaders XL
   keeps the pace of a real DVD-N501 with one controller connected (in Classic it
