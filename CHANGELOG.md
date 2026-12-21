@@ -462,6 +462,8 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Standalone app: the Kc/s in the window title count every packet; most were
+  lost when a video field took more than one pass of the main loop.
 - Nuance BIOS + Samsung Player: The Next Tetris plays its own logo and
   introduction instead of clips of the disc's menu. A program that the player
   starts finds its files in its own folder of the disc.

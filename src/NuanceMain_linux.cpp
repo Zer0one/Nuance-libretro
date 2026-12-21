@@ -439,12 +439,10 @@ int main(int argc, char* argv[])
   {
     display.MessagePump();
 
-    uint64 cycles = 0;
     if (bRun)
     {
       // One video field of the machine on the 54 MHz scheduler shared with
       // the libretro core: MPEs, communication bus, devices, timers, audio.
-      static uint64 lastPackets = 0;
       // A system reset comes only from the Samsung firmware, which the
       // standalone does not boot yet.
 #ifdef NUANCE_MAC_STANDALONE
@@ -463,9 +461,6 @@ int main(int argc, char* argv[])
       if (RunMachineField({}) == MachineFieldEnd::SystemReset)
         bRun = false;
 #endif
-      const uint64 packets = perf_packets[0] + perf_packets[1] + perf_packets[2] + perf_packets[3];
-      cycles = packets - lastPackets;
-      lastPackets = packets;
       if (nuonEnv.trigger_render_video)
         LiveAudio_Poll(); // live audio injection mailbox (liveaudio.h)
     }
@@ -475,13 +470,14 @@ int main(int argc, char* argv[])
       static uint64 old_time = 0;
       static uint64 old_acc_time = 0;
       static int acc_kcs = 0;
-      static uint64 acc_cycles = 0;
-      acc_cycles += cycles;
+      static uint64 lastPackets = 0;
 
       const uint64 new_time = useconds_since_start();
       if (new_time - old_acc_time > 2000000) {
-        acc_kcs = (int)(acc_cycles * 1000 / (double)(new_time - old_acc_time));
-        acc_cycles = 0;
+        // All packets since the last count: a field can take more than one call of RunMachineField
+        const uint64 packets = perf_packets[0] + perf_packets[1] + perf_packets[2] + perf_packets[3];
+        acc_kcs = (int)((packets - lastPackets) * 1000 / (double)(new_time - old_acc_time));
+        lastPackets = packets;
         old_acc_time = new_time;
       }
       int fps = (old_time != 0) ? (int)(1000000.0 / (double)(new_time - old_time)) : 0;
