@@ -75,6 +75,10 @@ extern uint32 n501SettingsWrites;
 // firmware has them, and with foreignDiscs its signature check for NUON discs (NUON Disc Region).
 // False, and that part of the copy unchanged, if the code isn't the one the patch is for.
 bool N501PatchFirmware(uint8* flash, uint32 size);
+// The presentation engine's section text, loaded at N501_PLAYER_TEXT: an audio CD resumed in the pause
+// before a track plays. N501PatchFirmware does the same in the flash. False if the code differs.
+constexpr uint32 N501_PLAYER_TEXT = 0x805A0000;
+bool N501CorrectPlayerText(uint8* text);
 // Loads the HAL of the player firmware ROM and points the entries the model leaves to it at its
 // code: IRGETEXTCONTROLEVENT and IRGENERATEEXTCONTROLEVENT, which turn the remote's keys into the
 // control events of VM Labs' DVD navigator (the program of a NUON enhanced movie). They call the

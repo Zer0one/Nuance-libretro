@@ -94,7 +94,10 @@ updated (an EEPROM whose CRC already fails is left as it is). The patch table
 in `src/hal_n501.cpp` lists each change with the HAL's bytes; if they differ the patch is not
 applied and the log says so. **Firmware Default** leaves the firmware and the EEPROM as they are.
 In HLE the HAL model builds its settings image with the same values. The files in the
-system directory are never written. The standalone app has the same settings as `[DVDRegion]`
+system directory are never written. The same copy gets the corrections of the firmware's own faults
+(`N501PatchStart`, a power on that did not finish; `N501PatchResume`, an audio CD resumed in the
+pause before a track), whatever these options say. HLE needs the second one only and has it in the
+loaded presentation engine. The standalone app has the same settings as `[DVDRegion]`
 and `[DVDVideoSystem]` in `nuance.cfg`.
 
 The output follows the raster the firmware programs: the player starts in the TV system of its

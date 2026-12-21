@@ -478,6 +478,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - Samsung DVD-N501: Iron Soldier 3 showed the upper half of its mission screens
   only, and wider than they are. An OSD shown larger than its pixmap is now
   scaled, and a picture of an odd number of lines keeps its own window.
+- With both Samsung values, an audio CD resumed in the pause before a track
+  stayed silent. The firmware waits there for a track number that the disc does
+  not give; the core's copy of the firmware is corrected, the file is never
+  written.
 - Save states: a program that uses the audio sample interrupt, such as the
   Merlin Racing demo of Interactive Sampler, had no sound after a state was
   loaded in the same session. Slot revision 13: earlier slots are refused.
