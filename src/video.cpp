@@ -1658,13 +1658,13 @@ void VidShowPresentationFrame(const uint32 base, const uint32 width, const uint3
 }
 
 void VidShowPresentationOverlay(const uint32 base, const uint32 width, const uint32 height, const uint32 pixType, const AriesDisplayArea& area,
-                                const uint32 displayLines, const uint32* const pixels, const uint8 alpha)
+                                const uint32 displayLines, const uint32* const pixels, const uint8 alpha, const uint32 pitch)
 {
   presentationOverlayPixels = (const uint8*)pixels;
   const bool bActive = (base != 0) || pixels;
   VidChannel channel;
   memset(&channel, 0, sizeof(channel));
-  channel.dmaflags = (int32)(pixType << 4);
+  channel.dmaflags = (int32)(((pitch / 8) << 16) | (pixType << 4));
   channel.base = (int32)base;
   channel.dest_xoff = area.left;
   channel.dest_yoff = area.top * structMainDisplay.dispheight / (int32)displayLines;

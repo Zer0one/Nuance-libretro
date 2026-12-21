@@ -475,6 +475,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   one part to the next, such as from the menu to a mission: `MPEStop` of an MPE
   that runs the mini BIOS sends it back to its wait loop, as the VM Labs BIOS
   does, instead of halting it inside its audio interrupt handler.
+- Samsung DVD-N501: Iron Soldier 3 showed the upper half of its mission screens
+  only, and wider than they are. An OSD shown larger than its pixmap is now
+  scaled, and a picture of an odd number of lines keeps its own window.
 - Save states: a program that uses the audio sample interrupt, such as the
   Merlin Racing demo of Interactive Sampler, had no sound after a state was
   loaded in the same session. Slot revision 13: earlier slots are refused.

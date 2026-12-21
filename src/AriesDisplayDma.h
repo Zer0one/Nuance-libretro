@@ -137,11 +137,12 @@ struct AriesDisplayArea
 // originX and originY. A window as large as the display is the whole of it: the origin of its
 // columns depends on the television standard. No window, or one of other lines than the DMA
 // controller fetches for it (registers on their way to another picture), gives the whole display.
+// A picture of an odd number of lines has one line more in its window than the fetch has.
 inline AriesDisplayArea AriesWindowArea(const AriesDisplayWindow& w, const uint32_t fieldLines, const uint32_t originX, const uint32_t originY,
                                         const uint32_t displayWidth, const uint32_t displayHeight)
 {
   AriesDisplayArea area = { 0, 0, displayWidth, displayHeight };
-  if(w.right <= w.left || w.bottom <= w.top || w.bottom - w.top != fieldLines || !originX || !originY)
+  if(w.right <= w.left || w.bottom <= w.top || (w.bottom - w.top != fieldLines && w.bottom - w.top != fieldLines + 1) || !originX || !originY)
     return area;
   const uint32_t width = (w.right - w.left) / 4;
   const uint32_t height = (w.bottom - w.top) * 2;

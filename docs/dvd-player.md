@@ -589,6 +589,8 @@ are fetched. A translucent OSD pixel, such as those of
 the player's information panel, shows the subpicture as it shows the film. That is how Nuance mixes
 them: the registers seen so far do not tell how the chip does. The OSD shows in its window
 (`UpdateOsd`): the panel over a PAL film has 480 lines of the picture's 576.
+Its pixmap comes from the channel's fetch registers, as for the main channel, and the window can
+show it scaled: Iron Soldier 3 has an OSD of 240 rows in 480 lines.
 In the 625-line raster the PE centres the panel and the Setup screen (first line 47, not 23) but
 leaves Setup's preview of the film on the lines that it has in NTSC (67 to 246), so the film does
 not fill the frame around it.

@@ -763,24 +763,26 @@ void DrawSpField(const SpField& field, const uint32 bottom, uint32* const pixels
 
 // Composes the OSD (4-bit or 8-bit CLUT pixels) and the subpicture below it; false if the OSD
 // cannot be drawn this way.
-bool ComposeSp(const uint32 osdBase, const uint32 osdWidth, const uint32 osdHeight, const uint32 osdPixType, uint32* const pixels)
+bool ComposeSp(const uint32 osdBase, const uint32 osdPitch, const uint32 osdWidth, const uint32 osdHeight, const uint32 osdPixType,
+               const uint32 shownWidth, const uint32 shownHeight, uint32* const pixels)
 {
   memset(pixels, 0, SP_WIDTH * SP_HEIGHT * sizeof(uint32));
   if(osdBase)
   {
     if(osdPixType != 1 && osdPixType != 3)
       return false;
-    const uint32 bytes = (osdPixType == 1) ? ((osdWidth + 1) >> 1) : osdWidth;
+    const uint32 bytes = (osdPixType == 1) ? ((osdPitch + 1) >> 1) : osdPitch;
     const uint8* const osd = MainBus(osdBase, bytes * osdHeight);
     if(!osd)
       return false;
     const uint32 x0 = (vdgOsdHstart > FirstColumn()) ? ((vdgOsdHstart - FirstColumn()) >> 2) : 0;
     const uint32 y0 = (vdgOsdVstart > VDG_FIRST_LINE) ? ((vdgOsdVstart - VDG_FIRST_LINE) << 1) : 0;
-    for(uint32 y = 0; y < osdHeight && y0 + y < SP_HEIGHT; y++)
-      for(uint32 x = 0; x < osdWidth && x0 + x < SP_WIDTH; x++)
+    for(uint32 y = 0; y < shownHeight && y0 + y < SP_HEIGHT; y++)
+      for(uint32 x = 0; x < shownWidth && x0 + x < SP_WIDTH; x++)
       {
-        const uint8 b = osd[y * bytes + ((osdPixType == 1) ? (x >> 1) : x)];
-        const uint32 index = (osdPixType == 1) ? ((x & 1) ? (b & 0xFU) : (b >> 4)) : b;
+        const uint32 column = x * osdWidth / shownWidth;
+        const uint8 b = osd[(y * osdHeight / shownHeight) * bytes + ((osdPixType == 1) ? (column >> 1) : column)];
+        const uint32 index = (osdPixType == 1) ? ((column & 1) ? (b & 0xFU) : (b >> 4)) : b;
         //Y, Cr, Cb of 0 is transparent
         const uint32 c = vdgCLUT[index];
         uint8 ycrcb[4];
@@ -821,15 +823,27 @@ void UpdateOsd()
   }
   const uint32 width = (vdgOsdHend > vdgOsdHstart) ? ((vdgOsdHend - vdgOsdHstart) >> 2) : 0;
   const uint32 height = (vdgOsdVend > vdgOsdVstart) ? ((vdgOsdVend - vdgOsdVstart) << 1) : 0;
-  const uint32 base = dmacOsdBase << 7;
+  //the pixmap the DMA controller fetches, which the window can show scaled; one as large as the window
+  //while the channel's registers give none
+  uint32 base = dmacOsdBase << 7, pitch = width, srcWidth = width, srcHeight = height;
+  const AriesDisplaySource source = DecodeAriesDisplay((vdgCtrl1 >> 8) & 0x1FU, PE_DisplayChannelDMA(DMAC_OSD));
+  if(source.kind == AriesDisplaySource::Kind::Pixmap && source.pixelType == pixType &&
+     (source.fieldLines == (height >> 1) || source.fieldLines + 1 == (height >> 1)) &&
+     !(source.pitch & 7U) && source.pitch <= 0x7F8U && (pixType == 2 || source.pitch == source.width))
+  {
+    base = source.base;
+    pitch = source.pitch;
+    srcWidth = source.width;
+    srcHeight = source.height;
+  }
   const bool bOsd = (vdgCtrl1 & VDG_CTRL1_OSD_ENABLE) && base && width && height &&
-    (width <= ALLOCATED_TEXTURE_WIDTH) && (height <= ALLOCATED_TEXTURE_HEIGHT) &&
-    MainBus(base, ((width * height) << 2) >> ((pixType == 1) ? 3 : (pixType == 3) ? 2 : 1));
+    (srcWidth <= ALLOCATED_TEXTURE_WIDTH) && (srcHeight <= ALLOCATED_TEXTURE_HEIGHT) &&
+    MainBus(base, ((pitch * srcHeight) << 2) >> ((pixType == 1) ? 3 : (pixType == 3) ? 2 : 1));
   if(UpdateSpFields())
   {
     std::vector<uint32>& pixels = spPixels[spPixelsShown ^ 1];
     pixels.resize(SP_WIDTH * SP_HEIGHT);
-    if(ComposeSp(bOsd ? base : 0, width, height, pixType, pixels.data()))
+    if(ComposeSp(bOsd ? base : 0, pitch, srcWidth, srcHeight, pixType, width, height, pixels.data()))
     {
       spPixelsShown ^= 1;
       VidShowPresentationOverlay(0, SP_WIDTH, SP_HEIGHT, 4, { 0, 0, SP_WIDTH, SP_HEIGHT }, SP_HEIGHT, pixels.data());
@@ -838,8 +852,8 @@ void UpdateOsd()
   }
   //its window in the raster: the player's panel has 480 lines of a PAL film's 576
   const AriesDisplayArea area = AriesWindowArea({ vdgOsdHstart, vdgOsdHend, vdgOsdVstart, vdgOsdVend }, height >> 1, FirstColumn(), VDG_FIRST_LINE, SP_WIDTH, SP_HEIGHT);
-  VidShowPresentationOverlay(bOsd ? base : 0, width, height, pixType, area, SP_HEIGHT, nullptr,
-    (pixType == 2) ? (uint8)(vdgRegs2[VDG2_OSD_ALPHA] & 0xFFU) : 0);
+  VidShowPresentationOverlay(bOsd ? base : 0, srcWidth, srcHeight, pixType, area, SP_HEIGHT, nullptr,
+    (pixType == 2) ? (uint8)(vdgRegs2[VDG2_OSD_ALPHA] & 0xFFU) : 0, pitch);
 }
 
 //Copies the rows up to last that the frame being fetched does not have yet

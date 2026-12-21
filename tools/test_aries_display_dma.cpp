@@ -52,6 +52,7 @@ int main()
     failed += !ok;
   };
   area("whole display", { 0x21F, 0x21F + 2880, 0x17, 0x17 + 240 }, 240, 0, 0, 720, 480);
+  area("479 lines of 640 columns (Iron Soldier 3)", { 703, 703 + 2560, 0x17, 0x17 + 240 }, 239, 40, 0, 640, 480);
   area("whole width of a PAL display", { 0x237, 0x237 + 2880, 0x17, 0x17 + 240 }, 240, 0, 0, 720, 480);
   area("360 x 240 at 180, 120", { 0x21F + 720, 0x21F + 2160, 0x17 + 60, 0x17 + 180 }, 120, 180, 120, 360, 240);
   area("closed", { 0, 0, 0, 0 }, 240, 0, 0, 720, 480);

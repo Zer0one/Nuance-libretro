@@ -141,10 +141,11 @@ void VidShowPresentationFrame(uint32 base, uint32 width, uint32 height, bool bIn
 // The presentation's OSD channel, NUON pixel type pixType (base 0: no OSD). With pixels, the
 // channel shows those instead: width x height 32-bit pixels (pixel type 4) in host memory, which
 // the caller keeps until the next call. It fills area of a display of displayLines lines. A 16-bit
-// channel (pixel type 2) takes alpha for all its pixels: 0 opaque to 255 transparent.
+// channel (pixel type 2) takes alpha for all its pixels: 0 opaque to 255 transparent. pitch is the
+// pixels from one row to the next, 0 for width.
 struct AriesDisplayArea;
 void VidShowPresentationOverlay(uint32 base, uint32 width, uint32 height, uint32 pixType, const AriesDisplayArea& area, uint32 displayLines,
-                                const uint32* pixels = nullptr, uint8 alpha = 0);
+                                const uint32* pixels = nullptr, uint8 alpha = 0, uint32 pitch = 0);
 // The main channel as display hardware registers give it: the picture the DMA controller's main
 // channel fetches (dma) in the VDG's display mode, in the VDG's window (originX, originY: the
 // display's first column and line). Returns false, with nothing changed, if the registers give no
