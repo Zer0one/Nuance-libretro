@@ -915,7 +915,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
           "Apply the Nuance CRT shader when using the OpenGL renderer.", nullptr, "video",
           {{ "config file", "Configuration File" }, { "enabled", "Enabled" }, { "disabled", "Disabled" }}, "config file" },
         { "nuance_max_fps", "Maximum game frame rate", nullptr,
-          "Caps how fast every game draws. Configuration File uses [MaxFrameRate] in nuance.cfg.",
+          "Caps how fast every game draws. Configuration File uses [MaxFrameRate] in nuance.cfg. Not used by Samsung DVD-N501 (Full Player Experience).",
           nullptr, "video",
           {{ "config file", "Configuration File" }, { "unlimited", "Unlimited" }, { "30", "30 FPS" },
            { "24", "24 FPS" }, { "20", "20 FPS" }, { "15", "15 FPS" }}, "config file" },

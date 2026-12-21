@@ -153,7 +153,8 @@ at game startup. For the RetroArch display effect, copy the [Nuance shader folde
 
 **Maximum game frame rate** caps how fast every game draws (**Unlimited**, 30,
 24, 20 or 15 FPS); **Configuration File**, the default, uses `[MaxFrameRate]`
-from `nuance.cfg` (`Disabled` unless changed).
+from `nuance.cfg` (`Disabled` unless changed). It does nothing with
+Samsung DVD-N501 (Full Player Experience), whose own firmware answers the game.
 
 **Quick Menu → Core Options → Video → Timing / FPS Overlay** uses the Model2EmuEx timing panel. Off is the default. Auto uses 13 px. Sizes from 11 to 14 px apply on resume. Each sample covers 61 frontend callbacks. **Actual** measures their wall-clock cadence. **Machine**, **Video**, **Audio** and **Audio Submit** show where callback time goes. **Worst** is the longest callback in the window. **Engine cap** estimates capacity from machine plus video time, and **Callback cap** uses total callback time. Both include any waits inside the measured code.
 
