@@ -845,7 +845,7 @@ stream their data through the firmware keep step with the audio and video
 hardware. A disc without a NUON program (DVD-Video, Video CD, audio CD) plays at
 the real speed: at 200% the player's own programs could keep a PAL Video CD in
 its NTSC raster, with the picture cropped. A NUON enhanced DVD has a program and
-follows the MPE Clock. **All Code**
+follows the MPE Clock. **All Code (Game + BIOS)**
 speeds up everything; then Space Invaders XL does not
 get past its title, and at 200% Ballistic, Merlin Racing and Jjangguneun
 Monmallyeo 3 stop too, but programs that call the firmware often gain more (in
