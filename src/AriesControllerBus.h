@@ -21,10 +21,12 @@ struct AriesControllerBus {
         bool reply = false;
         uint32 data = 0;
         uint16 state = 0;
+        bool spinner = false; // the kind of pad that the firmware found
     } ports[2];
     struct Input {
         uint16 buttons = 0;
         uint8 x = 0x80, y = 0x80;
+        uint8 spinner = 0; // a running count, clockwise up
     };
     std::array<Input, NUON_GAMEPAD_PORTS> inputs{};
 
@@ -43,6 +45,8 @@ struct AriesControllerBus {
     static bool Decode(Port &p, bool connected, uint32 word, const Input &input) {
         p.reply = false;
         if (!connected) { p = {}; return true; }
+        // The firmware asks for the kind of pad only when it finds one: another kind is another pad
+        if (p.id && p.spinner != nuonControllerSpinner) p = {};
         // The inactive port receives this word during NIC11 discovery.
         // The reference Polyface pad produces no reply for it.
         if (word == 0x01400000) return true;
@@ -71,14 +75,17 @@ struct AriesControllerBus {
             return true;
           case 0x35: {
             if (!read || sub != 1 || arg) return false;
-            const uint8 sample = p.channel == 0 ? 0x9d : p.channel == 2 ? input.x :
+            // Channel 0 and the operations 0x25 and 0x31 give the kind of pad, which the firmware looks up
+            // in its table: 0xb9, 0x80 and 0x80 for "Game Pad - Extended" (the properties of the Nuance
+            // BIOS's pad), 0xb9, 0x80 and 0x40 for "Analog Game Pad w/Quad Spinner Paddle".
+            const uint8 sample = p.channel == 0 ? 0xb9 : p.channel == 2 ? input.x :
                                  p.channel == 3 ? input.y : 0x80;
             p.data = DataPacket(sample, 1);
             break;
           }
           case 0x32:
             if (!read || sub != 2 || arg) return false;
-            p.data = DataPacket(0, 1);
+            p.data = DataPacket(uint16(input.spinner << 8), 2); // the two quadrature counters
             break;
           case 0x99:
             if (!p.id || sub != 1) return false;
@@ -95,7 +102,7 @@ struct AriesControllerBus {
           case 0x25:
           case 0x31:
             if (!p.id || sub != 1 || arg) return false;
-            p.data = DataPacket(0xc0, 1);
+            p.data = DataPacket(op == 0x31 && p.spinner ? 0x40 : 0x80, 1);
             break;
           case 0xb0:
             // NIC11 broadcasts this write before PROBE. The reference pad
@@ -118,6 +125,7 @@ struct AriesControllerBus {
           case 0xb4:
             if (sub || !arg || arg > 31) return false;
             p.id = arg;
+            p.spinner = nuonControllerSpinner;
             return true;
           case 0xb1:
             if (sub || arg) return false;
@@ -149,8 +157,8 @@ struct AriesControllerBus {
     void TransferState(StateIO &io) {
         io.fields(next, sent);
         for (auto &p : ports)
-            io.fields(p.alive, p.id, p.discoveryId, p.channel, p.requestBit, p.reply, p.data, p.state);
-        for (auto &i : inputs) io.fields(i.buttons, i.x, i.y);
+            io.fields(p.alive, p.id, p.discoveryId, p.channel, p.requestBit, p.reply, p.data, p.state, p.spinner);
+        for (auto &i : inputs) io.fields(i.buttons, i.x, i.y, i.spinner);
     }
 
     bool Start(const AriesBusConfig &bus, uint32 first, uint64 cycle) {

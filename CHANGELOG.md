@@ -7,6 +7,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- Samsung DVD-N501 (Full Player Experience): the spinner of Controller Profile
+  Type, with the left stick or the mouse. The controller has it all the time, as
+  on a real player, so Tempest 3000 takes the starting level and the initials from
+  the spinner only. The save state format changes: older slots are refused.
 - Connected Controllers, in Input: 1, the default, or 2, for every BIOS value.
   RetroArch puts a controller in both ports, and with Samsung DVD-N501 the
   second one slows games by 11 to 14%. **Games with two players now need 2.**
@@ -481,6 +485,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Samsung DVD-N501 (LLE): the controller was always one with a spinner to the
+  firmware, so that the D-pad did not choose the starting level in Tempest 3000.
+  It is now the firmware's "Game Pad - Extended", with the same properties as
+  the Nuance BIOS's controller.
 - Samsung DVD-N501 (LLE): the Input options are applied from the start, not only
   when an option changes.
 - Nuance BIOS and Nuance BIOS + Samsung Player: a state saved with two

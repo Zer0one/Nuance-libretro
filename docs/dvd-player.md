@@ -387,6 +387,33 @@ blank EEPROM makes the player ask for the parental password at every disc.
 The BIOS settings calls (137-142, 148) pass through to these; setting numbers with `$71` in the
 top byte are the BIOS's own.
 
+### Controllers
+
+The firmware finds a controller on the serial bus (Polyface), reads what kind it is and then, every
+field, its buttons (operation 0x30), the analog channels of its kind (0x34 and 0x35) and its two
+quadrature counters (0x32, two bytes, running counts that go to `spinner1` and `spinner2` as they
+are). The kind is three bytes: analog channel 0 and the operations 0x25 and 0x31. A table at
+$807812CC in RAM (XAA v1.2), with rows of 20 bytes, turns them into the controller's properties and a
+name, about 60 kinds from "Game Pad - Original Prototype" to "Pachinko Controller". The core presents
+two (`src/AriesControllerBus.h`):
+
+| Bytes | Name in the firmware | Properties |
+|---|---|---|
+| B9 80 80 | Game Pad - Extended | $1F: buttons, D-pad, L/R, C buttons, one stick |
+| B9 80 40 | Analog Game Pad w/Quad Spinner Paddle | $101F: the same with a spinner |
+
+The bytes 9D C0 C0, which the core gave before, are "Dual Analog Game Pad w/Quad Spinner Paddle"
+($103F). The bytes of several kinds are in the source of the
+[joypad-os](https://github.com/joypad-ai/joypad-os) adapter; the names and properties were read in the
+firmware. The kind is read only when a controller is found. One that changes has to be found again:
+the core lets it forget its address on the bus, the firmware sets the changed bit and Tempest 3000 asks for
+START. So the spinner cannot come and go while it turns, as it does with the Nuance BIOS.
+
+Tempest 3000 accepts a controller that has a D-pad, a stick or a spinner (mask $1012). If there is a
+spinner it takes the starting level and the initials from it and not from the D-pad; both move the
+claw. Of the ten games at hand it is the only one that reads the spinner, and none reads the mouse,
+the trackball or the second stick (reads of the controller's data traced in menus and play).
+
 ### IR remote
 
 The HAL decodes the remote's signal into a key number from 0 to 79. `IRSETMODE`/`IRGETMODE` keep

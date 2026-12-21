@@ -13,6 +13,7 @@ bool nuonGamepadConnected[NUON_GAMEPAD_PORTS] = {true, false};
 static bool pluggedGamepads[NUON_GAMEPAD_PORTS] = {true, true};
 static unsigned connectedControllers = 1;
 uint32 nuonControllerProperties = KEYBOARD_JOYSTICK_PROPERTIES;
+bool nuonControllerSpinner = false;
 // The controller is announced at start-up as newly plugged in, and a game that
 // looks (Tempest 3000) then stops at "your controller configuration has
 // changed, press start". With this false it is presented as having been
@@ -73,7 +74,9 @@ void SetGamepadButtons(unsigned port, uint16 buttons)
   if (nuonEnv.executePlayerFlash)
   {
     AriesControllerBus::Input &input = AriesControllerInput(port);
+    const uint8 spinner = input.spinner;
     input = {};
+    input.spinner = spinner;
     if (nuonGamepadConnected[port]) input.buttons = buttons;
   }
   else if (controller && nuonGamepadConnected[port])

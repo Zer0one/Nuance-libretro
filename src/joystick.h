@@ -170,6 +170,8 @@ constexpr unsigned NUON_GAMEPAD_PORTS = 2;
 constexpr unsigned NuonGamepadSlot(unsigned port) { return 1 + 4 * port; }
 extern bool nuonGamepadConnected[NUON_GAMEPAD_PORTS];
 extern uint32 nuonControllerProperties;
+// The pads on the controller bus have a spinner. The Nuance BIOS's have it in their properties.
+extern bool nuonControllerSpinner;
 
 // nuonGamepadConnected follows these two: the ports where the frontend has a controller, up to the first
 // `count` ones (the Connected Controllers option). A running game is told of a change. Each returns the
@@ -177,7 +179,7 @@ extern uint32 nuonControllerProperties;
 unsigned SetGamepadPort(unsigned port, bool plugged);
 unsigned SetConnectedControllers(unsigned count);
 // The buttons held on a port (CTRLR_BUTTON bits), once a frame: to the controller bus when the Samsung
-// firmware runs the board, else to the BIOS's controller slot. A stick is centred on the bus.
+// firmware runs the board, else to the BIOS's controller slot. A stick is centred on the bus, a spinner stays.
 void SetGamepadButtons(unsigned port, uint16 buttons);
 // After a saved state is loaded: it holds the controllers of the moment it was saved.
 unsigned ReconcileLoadedGamepads();

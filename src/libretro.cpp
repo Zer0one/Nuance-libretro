@@ -361,26 +361,22 @@ struct SpinnerState {
     unsigned turnGameFrame = perfVidSyncTotal;
     int spinnerIdleFrames = 1000;
 
+    bool Present() const { return spinnerIdleFrames < 15; }
+    void Turn(unsigned port, float x, bool dpadHeld);
+    void HandOver(float share, double limit);
     void Apply(unsigned port, ControllerData &pad);
+    void ApplyToBus(unsigned port, AriesControllerBus::Input &input);
 };
 static std::array<SpinnerState, NUON_GAMEPAD_PORTS> spinners;
 
-void SpinnerState::Apply(unsigned port, ControllerData &pad)
+static float LeftStick(unsigned port, unsigned axis)
 {
-    if (controlMode == CONTROL_DPAD)
-        return;
+    return std::clamp(input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, axis) / 32767.0f, -1.0f, 1.0f);
+}
 
-    float x = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) / 32767.0f;
-    float y = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y) / 32767.0f;
-    x = x < -1.0f ? -1.0f : (x > 1.0f ? 1.0f : x);
-    y = y < -1.0f ? -1.0f : (y > 1.0f ? 1.0f : y);
-
-    if (controlMode == CONTROL_NUON_ANALOG) {
-        pad.d1.xAxis = (int8)(x * 127.0f);
-        pad.d2.yAxis = (int8)(-y * 127.0f);
-        return;
-    }
-
+// Once a field: the knob follows the stick and the mouse.
+void SpinnerState::Turn(unsigned port, float x, bool bDpadHeld)
+{
     // Dead zone, then a squared response: half stick is a quarter speed.
     constexpr float deadZone = 0.12f;
     float drive = 0.0f;
@@ -390,7 +386,6 @@ void SpinnerState::Apply(unsigned port, ControllerData &pad)
     }
 
     constexpr float kFullStickCountsPerGameFrame = 14.0f; // just past where the game's response tops out
-    constexpr double kMaxCountsPerRead = 100.0;
     const float target = drive * kFullStickCountsPerGameFrame * spinnerSensitivity * spinnerDirection;
     // The weight runs from 0 to 1.7 (the option's 0% to 200%), default 0.85. Past 1 both scales
     // taper (t goes 0 to 1, eased so the last steps change least).
@@ -416,7 +411,7 @@ void SpinnerState::Apply(unsigned port, ControllerData &pad)
             flywheelSpeed = 0.0f;
     }
 
-    // The spinner is only "plugged in" while it is being turned. With a
+    // With the Nuance BIOS the spinner is only "plugged in" while it is being turned. With a
     // spinner present the game takes it and ignores the d-pad on some screens
     // (choosing the starting level, entering a name for the high-score table),
     // so a controller that always showed one made those screens unusable from
@@ -427,7 +422,6 @@ void SpinnerState::Apply(unsigned port, ControllerData &pad)
     const float mouseNow = input_state_cb(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) * 0.25f * spinnerSensitivity * spinnerDirection;
     // The d-pad wins: pressing left or right on it stops the flywheel dead and
     // takes the spinner away at once, so the d-pad is in charge on every screen.
-    const bool bDpadHeld = (SwapBytes(pad.buttons) & (CTRLR_DPAD_LEFT | CTRLR_DPAD_RIGHT | CTRLR_DPAD_UP | CTRLR_DPAD_DOWN)) != 0;
     if (bDpadHeld) {
         flywheelSpeed = 0.0f;
         turnOwed = 0.0;
@@ -437,31 +431,57 @@ void SpinnerState::Apply(unsigned port, ControllerData &pad)
         spinnerIdleFrames = 0;
     else if (spinnerIdleFrames < 1000)
         spinnerIdleFrames++;
-    const bool bSpinnerPresent = spinnerIdleFrames < 15;
-    {
-        const uint32 config = SwapBytes(pad.config);
-        if (!(config & CONTROLLER_CHANGED_BIT)) { // not while the game has yet to notice the controller at all
-            const uint32 wanted = (uint32)CONTROLLER_STATUS_BIT | KEYBOARD_JOYSTICK_PROPERTIES | (bSpinnerPresent ? CTRLR_QUADSPINNER1 : 0);
-            if (config != wanted) pad.config = SwapBytes(wanted);
-        }
-    }
 
     // Mouse or trackpad: straight onto the knob, no flywheel of ours.
     if (!bDpadHeld) mouseOwed += mouseNow;
+}
 
+// The counts turned since the last time go to the game: `share` of the flywheel's speed, at most `limit`.
+void SpinnerState::HandOver(float share, double limit)
+{
+    turnOwed += flywheelSpeed * share + mouseOwed;
+    mouseOwed = 0.0;
+    // What the game cannot take in one read is not kept for later: a knob
+    // that carried on turning after the hand had stopped would feel wrong.
+    turnOwed = std::clamp(turnOwed, -limit, limit);
+    const double counts = (double)(long long)turnOwed; // whole counts; the fraction stays owed
+    turnOwed -= counts;
+    spinnerCount += counts;
+}
+
+constexpr uint16 kDpad = CTRLR_DPAD_LEFT | CTRLR_DPAD_RIGHT | CTRLR_DPAD_UP | CTRLR_DPAD_DOWN;
+
+void SpinnerState::Apply(unsigned port, ControllerData &pad)
+{
+    if (controlMode == CONTROL_DPAD)
+        return;
+    const float x = LeftStick(port, RETRO_DEVICE_ID_ANALOG_X);
+    if (controlMode == CONTROL_NUON_ANALOG) {
+        pad.d1.xAxis = (int8)(x * 127.0f);
+        pad.d2.yAxis = (int8)(-LeftStick(port, RETRO_DEVICE_ID_ANALOG_Y) * 127.0f);
+        return;
+    }
+    Turn(port, x, (SwapBytes(pad.buttons) & kDpad) != 0);
+    const uint32 config = SwapBytes(pad.config);
+    if (!(config & CONTROLLER_CHANGED_BIT)) { // not while the game has yet to notice the controller at all
+        const uint32 wanted = (uint32)CONTROLLER_STATUS_BIT | KEYBOARD_JOYSTICK_PROPERTIES | (Present() ? CTRLR_QUADSPINNER1 : 0);
+        if (config != wanted) pad.config = SwapBytes(wanted);
+    }
     if (perfVidSyncTotal != turnGameFrame) {
         turnGameFrame = perfVidSyncTotal;
-        turnOwed += flywheelSpeed + mouseOwed;
-        mouseOwed = 0.0;
-        // What the game cannot take in one read is not kept for later: a knob
-        // that carried on turning after the hand had stopped would feel wrong.
-        if (turnOwed > kMaxCountsPerRead) turnOwed = kMaxCountsPerRead;
-        if (turnOwed < -kMaxCountsPerRead) turnOwed = -kMaxCountsPerRead;
-        const double counts = (double)(long long)turnOwed; // whole counts; the fraction stays owed
-        turnOwed -= counts;
-        spinnerCount += counts;
+        HandOver(1.0f, 100.0);
         pad.d5.spinner1 = (int8)(uint8)((long long)spinnerCount & 0xFF);
     }
+}
+
+// The Samsung firmware reads the count every field, and the game takes the difference between two of
+// its frames. The speed is in counts per frame of a game at 30 frames a second; the limit keeps the
+// difference within the counter's 8 bits down to 20 frames a second.
+void SpinnerState::ApplyToBus(unsigned port, AriesControllerBus::Input &input)
+{
+    Turn(port, LeftStick(port, RETRO_DEVICE_ID_ANALOG_X), (input.buttons & kDpad) != 0);
+    HandOver(0.5f, 40.0);
+    input.spinner = (uint8)((long long)spinnerCount & 0xFF);
 }
 
 static bool configScanlines;
@@ -661,12 +681,15 @@ static void ApplyInputOptions()
     const char* value = CoreOption("nuance_controller", "d-pad only");
     const int wanted = (!strcmp(value, "analog stick") || !strcmp(value, "spinner")) ? CONTROL_STICK
         : (!strncmp(value, "NUON analog", 11) ? CONTROL_NUON_ANALOG : CONTROL_DPAD);
-    // The analog axes are part of the controller. The quadrature spinner is
-    // advertised only while moving so the game still accepts the D-pad.
+    // The analog axes are part of the controller. With the Nuance BIOS the quadrature
+    // spinner is advertised only while moving so the game still accepts the D-pad.
+    // On the controller bus it is always there: the Samsung firmware asks for the kind
+    // of pad only when it finds one, and a game stops at a pad that was changed.
     const uint32 properties = KEYBOARD_JOYSTICK_PROPERTIES | (wanted == CONTROL_NUON_ANALOG ? CTRLR_ANALOG1 : 0);
     if (wanted != controlMode || properties != nuonControllerProperties) {
         controlMode = wanted;
         nuonControllerProperties = properties;
+        nuonControllerSpinner = wanted == CONTROL_STICK;
         spinners = {};
         for (unsigned port = 0; controller && port < NUON_GAMEPAD_PORTS; ++port) {
             if (nuonGamepadConnected[port]) {
@@ -809,6 +832,8 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
                 input.x = axis(RETRO_DEVICE_ID_ANALOG_X);
                 input.y = axis(RETRO_DEVICE_ID_ANALOG_Y);
             }
+            if (nuonGamepadConnected[port] && controlMode == CONTROL_STICK)
+                spinners[port].ApplyToBus(port, input);
         }
         return;
     }
@@ -920,7 +945,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
           {{ "config file", "Configuration File" }, { "unlimited", "Unlimited" }, { "30", "30 FPS" },
            { "24", "24 FPS" }, { "20", "20 FPS" }, { "15", "15 FPS" }}, "config file" },
         { "nuance_controller", "Controller Profile Type", nullptr,
-          "Use the D-pad, emulate a spinner with the left stick or mouse, or use the native NUON analog axes.", nullptr, "input",
+          "Use the D-pad, emulate a spinner with the left stick or mouse, or use the native NUON analog axes. With Samsung DVD-N501 (Full Player Experience) the spinner is always connected: Tempest 3000 then takes only the spinner, not the D-pad, for the starting level and the initials.", nullptr, "input",
           {{ "d-pad only", "D-Pad" }, { "analog stick", "Spinner (Stick or Mouse)" },
            { "NUON analog stick (not for Tempest 3000)", "NUON Analog Stick" }}, "d-pad only" },
         { "nuance_connected_controllers", "Connected Controllers", nullptr,
