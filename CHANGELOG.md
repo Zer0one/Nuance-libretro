@@ -503,6 +503,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Interpreter: a 4-bit pixel at x = 0 of a bilinear address took the nibble of
+  the pixel addressed before it (Space Invaders XL with Nuance BIOS). The
+  official core has the same fault.
 - Save states with Nuance BIOS: loading a slot rewrote the game's controller
   slot when the game had changed it, so the machine after a load differed from
   the one saved (Freefall 3050 A.D. during its opening film). A slot now holds

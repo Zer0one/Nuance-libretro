@@ -245,7 +245,10 @@ inline uint32 CalculateBilinearAddress(MPE &mpe, const uint32 control, uint32 x,
   y>>=16;
 
   if ((x|y) == 0) // quick computation possible?
+  {
+    mpe.ba_mipped_xoffset = 0; // the nibble of a 4-bit pixel at x = 0 is the high one
     return 0;
+  }
 
   if (BilinearInfo_XRev(control))
     x = mirrorLookup[x];
