@@ -2123,7 +2123,7 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
     }
 
     noBlockLookup = lookup; // the end of the turn looks at what is there, if NUANCE_PERF is on
-    if(!ecuSkipCounter && bInvalidateInterpreterCache)
+    if(bInvalidateInterpreterCache) // the interpreter decodes the packet again (FetchDecodeExecute)
       return A64END_NO_BLOCK;
     bool bValid;
     InstructionCacheEntry &entry = *instructionCache->FindInstructionCacheEntry(pc, bValid);
@@ -2421,7 +2421,13 @@ bool MPE::FetchDecodeExecute()
         nativeCodeCacheEntryPoint = pNativeCodeCacheEntry->entryPoint;
         skip_to_execute_block = true;
       }
-      else if(bInvalidateInterpreterCache)
+    }
+    // Local memory that has been written to is decoded again before a packet there is interpreted,
+    // also one that is interpreted for its own sake (in delay slots, near the MPEG hardware's interrupt,
+    // a MediaRead): otherwise it would run the code that was there before.
+    if(!skip_to_execute_block)
+    {
+      if(bInvalidateInterpreterCache)
       {
         numInterpreterCacheFlushes++;
 #ifdef USE_A64_JIT

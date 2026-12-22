@@ -125,6 +125,15 @@ git log --oneline upstream/master..jake74/macos-arm64
   once a frame for each port. Reading the gamepads, their buttons and the
   setting's place are andkrau's choice.
 
+- **Packets interpreted on their own after an overlay** (`FetchDecodeExecute`,
+  `src/mpe.cpp`). The cache of decoded packets is flushed after an overlay is
+  loaded only before a packet that looks for compiled code; one interpreted on
+  its own (official: in a delay slot, or after `interpretNextPacket`) runs from
+  the cache, so it can run the code that was there before. Fixed here on
+  22 December by flushing before any interpreted packet: since this fork's
+  turns by slices it stopped The Chronicles of Riddick, Pulp Fiction and Iron
+  Soldier 3. Pull request only with the maintainer's ok.
+
 - **`MPE3PacketHack`.** Removed in this fork on 22 December (official: an
   option, Enabled in its `nuance.cfg`): with the MPEs' turns by slices of the
   machine clock, Tempest 3000 runs the same with it on, off or `T3K`. The

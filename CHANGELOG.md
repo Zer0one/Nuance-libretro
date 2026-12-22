@@ -524,6 +524,16 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Interpreter: a packet interpreted on its own (in a delay slot, near an
+  interrupt of the MPEG hardware, for a MediaRead, or after compiled code left
+  it to the interpreter) ran the code that had been in local memory before an
+  overlay was loaded over it, as the cache of decoded packets was flushed only
+  before other packets. Since the turns by slices, with the Arm64 compiler and
+  the interpreter alike, The Chronicles of Riddick (DVD) and Pulp Fiction
+  (Video CD) stayed black and silent after the Samsung logo with Samsung
+  DVD-N501, and Iron Soldier 3 with Nuance BIOS stopped showing pictures at
+  field 300; they play as before again. The official core has the same fault,
+  where fewer packets are interpreted on their own.
 - Wait loops: a parked MPE that something woke during a turn of another MPE
   went on one turn late, since the turns by slices, when the change came from a
   step of that turn after its start: the saved state then differed from a run
