@@ -2033,8 +2033,7 @@ inline bool MPE::HasPacketCode(InstructionCacheEntry &entry, const uint32 lookup
 // packet) the turn ends, so that this MPE still yields to the others; a block on its own may be longer than that.
 // The cycles spent waiting for external memory count as packets there.
 // So does it before anything that the top of FetchDecodeExecute would act on (an interrupt, a halt, a pending cache
-// invalidation, a breakpoint), and at code that is not compiled. MPE3 yields after every packet while the packet hack
-// is on: that is the point of it.
+// invalidation, a breakpoint), and at code that is not compiled.
 // All packets of a turn run at its first cycle. One that may change more than its MPE and memory (a64PacketEffects:
 // a bus transfer, a DMA) has a turn to itself, so that the others see it at its own cycle and not up to a turn early:
 // Merlin Racing sends MPE1 a message 25 cycles after MPE1 is ready for it.
@@ -2042,7 +2041,7 @@ inline bool MPE::HasPacketCode(InstructionCacheEntry &entry, const uint32 lookup
 // Returns why the turn ends (A64END_*). A branch whose delay slots are over has been resolved.
 inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 &noBlockLookup)
 {
-  const uint32 budget = (mpeIndex == 3 && nuonEnv.compilerOptions.bMPE3PacketHack) ? 0 : sliceCyclesLeft ? sliceCyclesLeft : a64ChainPackets;
+  const uint32 budget = sliceCyclesLeft ? sliceCyclesLeft : a64ChainPackets;
   for(;;)
   {
     if(packetsRun)

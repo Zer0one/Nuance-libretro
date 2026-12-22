@@ -976,10 +976,6 @@ void NuonEnvironment::Init(bool bootMiniBios, bool preserveExternalRam)
   if(const char * const a64Jit = getenv("NUANCE_ARM64_JIT"))
     compilerOptions.bArm64NativeCode = (atoi(a64Jit) != 0);
 #endif
-  // NUANCE_MPE3_HACK=0, 1 or 2 overrides [MPE3PacketHack]: off, on, or on only
-  // for the range Tempest 3000's level select needs.
-  if(const char * const hack = getenv("NUANCE_MPE3_HACK"))
-    compilerOptions.bMPE3PacketHack = (char)atoi(hack);
   // NUANCE_MAX_FPS=<frames per second> overrides [MaxFrameRate]; 0 removes the limit.
   if(const char * const maxFps = getenv("NUANCE_MAX_FPS"))
   {
@@ -1396,9 +1392,6 @@ bool NuonEnvironment::SaveConfigFile(const char* const fileName)
   fprintf_s(configFile, "%s\n\n", discAccessEmulatedDrive ? "EmulatedDrive" : "Direct");
 
 
-  fprintf_s(configFile, "[MPE3PacketHack]\n");
-  fprintf_s(configFile, "%s\n\n", compilerOptions.bMPE3PacketHack ? (compilerOptions.bMPE3PacketHack == 2 ? "T3K" : "Enabled") : "Disabled");
-
   fprintf_s(configFile, "[AutomaticLoadPopup]\n");
   fprintf_s(configFile, "%s\n\n", bAutomaticLoadPopup ? "Enabled" : "Disabled");
 
@@ -1656,8 +1649,8 @@ bool NuonEnvironment::LoadConfigFile(const std::string& fileName)
         }
         else if(_strnicmp(&line[1],"MPE3PacketHack]",sizeof("MPE3PacketHack]")) == 0)
         {
+          // Removed: it no longer changed anything (the MPEs take turns by slices of the clock). Its value is skipped.
           tokenType = ReadConfigLine(configFile,line);
-          compilerOptions.bMPE3PacketHack = !_stricmp(line,"Enabled") ? 1 : (!_stricmp(line, "T3K") ? 2 : 0);
         }
         else if(_strnicmp(&line[1],"AutomaticLoadPopup]",sizeof("AutomaticLoadPopup]")) == 0)
         {

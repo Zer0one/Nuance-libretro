@@ -504,6 +504,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   refused.
 
 ### Removed
+- `[MPE3PacketHack]`, the official option that compiled MPE3's system-bus code
+  one packet at a time for Tempest 3000's level select, with its
+  `NUANCE_MPE3_HACK` override and its checkbox in the macOS app. With the turns
+  by slices it changed nothing: Tempest 3000 gave the same pictures, sound and
+  state for 3,400 fields with it off, on or `T3K`, in LLE and with Nuance BIOS,
+  and on it cost 7 to 78% of the speed. `nuance.cfg` files that have it still
+  load: the setting is skipped.
 - `src/DiscBios.cpp`, this fork's disc layer for the Nuance BIOS (HAL CD reads,
   DVD-Video navigation, disc launcher and return to the DVD menu). With System
   NUON refusing video discs and NUON enhanced DVDs, only Doom's CD reads still

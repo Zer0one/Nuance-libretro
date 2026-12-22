@@ -125,9 +125,11 @@ git log --oneline upstream/master..jake74/macos-arm64
   once a frame for each port. Reading the gamepads, their buttons and the
   setting's place are andkrau's choice.
 
-- **`MPE3PacketHack`.** This fork's `nuance.cfg` defaults it to Disabled
-  (official: Enabled): with the machine scheduler the Tempest 3000 level
-  select works without it. Candidate for removal upstream (ROADMAP).
+- **`MPE3PacketHack`.** Removed in this fork on 22 December (official: an
+  option, Enabled in its `nuance.cfg`): with the MPEs' turns by slices of the
+  machine clock, Tempest 3000 runs the same with it on, off or `T3K`. The
+  official scheduler does not have the slices, so a removal upstream only goes
+  with them (ROADMAP).
 
 ## Measurements and documents used
 

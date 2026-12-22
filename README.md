@@ -520,9 +520,9 @@ The configuration entries applicable to dynamic compilation are:
   Note that these files can grow in size very quickly.  It is not uncommon for the files to
   grow beyond 500 megabytes or even wrap around the maximum file size of 4 GB, recommended: `Disabled`
 
-- **`[MPE3PacketHack]`** `Enabled`/`Disabled`: a dynamic compiler hack that avoided a hang in T3K's level select in older builds. It slows
-  games down, the Samsung player by about a third, recommended: `Disabled`
-  (one can also choose `T3K` for the minimal subset that made T3Ks level select hang go away)
+- **`[MPE3PacketHack]`**: removed in this fork. It compiled MPE3's system-bus code one packet at a time, which avoided a hang in
+  T3K's level select in older builds. The MPEs now take turns by slices of the machine clock that no compiled block
+  changes, and with it on, off or `T3K` Tempest 3000 runs the same; it only cost speed. The setting is skipped in `nuance.cfg`.
 
 - **`[Arm64NativeCode]`** `Enabled`/`Disabled`/`Auto`: Arm64 builds only. Compiles blocks to native Arm64 code; without it,
   Arm64 builds interpret every packet, whatever `[DynamicCompiler]` says. `Auto` enables it on Apple silicon Macs and
@@ -759,8 +759,7 @@ be safely run with constant propagation turned on while others may not.  Dead co
 elimination is extremely buggy.  Some programs will appear to be working smoothly only
 to freeze unexpectedly later on.  Play around with compiler options to determine the best
 setting for a particular program.  The MPE3PacketHack option resolved a T3K hang during level
-selection in older builds. It is off by default; it may also fix (yet unknown) hangs in other
-apps/games.
+selection in older builds; this fork has removed it (see Dynamic Compilation Options).
 
 ### Pixel shader issues
 

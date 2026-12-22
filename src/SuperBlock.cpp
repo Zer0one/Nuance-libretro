@@ -1494,34 +1494,10 @@ int32 SuperBlock::FetchSuperBlock(uint32 packetAddress, bool &bContainsBranch)
 
   packetsProcessed = 0;
 
-  // MPE3 packet hack (bMPE3PacketHack, see CompilerOptions): MPE3's system-bus
-  // code may(!) contain a tight cross-MPE handshake (e.g. T3K level select: the
-  // dispatch/spin loop around the 0x8003DE40 completion mailbox) that may(!)
-  // rely on per-packet interleaving with the sub-MPEs. The scheduler used to
-  // run one whole native block per MPE per round-robin step
-  // (cycleCounter += numPackets), whereas the interpreter advances one packet
-  // per step - so batching MPE3's handshake packets into a multi-packet native
-  // block lets MPE3 run a whole block ahead atomically, the sub-MPEs never get
-  // to update the mailbox at the expected point, and the handshake livelocks
-  // (JIT-only hang; the interpreter, at one packet/step, is fine). The ALU ops
-  // themselves were tested to be correct - this is most likely an interleaving-granularity issue, not a
-  // codegen bug. Capping MPE3's system-bus blocks to a single packet restores
-  // the per-packet yielding for that loop; the other/sub-MPEs and MPE3 IRAM/overlay (the
-  // heavy DSP work) keep full-length blocks, so the perf cost should be minimal.
-  // Off by default: the scheduler (MachineScheduler.cpp) now starts an MPE's next
-  // turn only once the others have executed as many packets.
-  //
-  // To tailor this to T3K's needs, the checked address range can even be further reduced to the bare
-  // minimum needed to just avoid the level select hang.
-  const uint32 stHack = nuonEnv.compilerOptions.bMPE3PacketHack == 2 ? 0x80011B6CU : SYSTEM_BUS_BASE;
-  const uint32 enHack = nuonEnv.compilerOptions.bMPE3PacketHack == 2 ? 0x80011F59U : (SYSTEM_BUS_BASE + SYSTEM_BUS_SIZE);
-  const int32 maxPackets = (nuonEnv.compilerOptions.bMPE3PacketHack
-                            && pMPE->mpeIndex == 3
-                            && startAddress >= stHack
-                            && startAddress < enHack)
-                           ? 1 : MAX_SUPERBLOCK_PACKETS;
-
-  int32 packetCounter = COMPILE_SINGLE_PACKET ? 1 : maxPackets;
+  // (The official MPE3PacketHack capped MPE3's system-bus blocks to one packet, for Tempest 3000's level
+  // select. The MPEs take turns by slices of the machine clock that no block changes (MachineScheduler.cpp),
+  // so it no longer changed anything and was removed.)
+  int32 packetCounter = COMPILE_SINGLE_PACKET ? 1 : MAX_SUPERBLOCK_PACKETS;
 
   while(packetCounter > 0)
   {

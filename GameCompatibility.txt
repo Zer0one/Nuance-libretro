@@ -19,8 +19,8 @@ Apple silicon Libretro: the Adventure intro plays through to the castle greeting
 
 Tempest 3000
 ------------
-Playable. Apple silicon Libretro: level selection and level one verified with the JIT and MPE3PacketHack disabled.
-Older builds: if the JIT hangs on level selection, enable MPE3PacketHack or enter Options -> Vector Test first.
+Playable. Apple silicon Libretro: level selection and level one verified with the JIT.
+Older builds: if the JIT hangs on level selection, enable MPE3PacketHack (removed in this fork) or enter Options -> Vector Test first.
 
 Ballistic
 ---------
