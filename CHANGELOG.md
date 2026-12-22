@@ -126,6 +126,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   and a page of one value (memory that nothing wrote holds $CD) is one byte.
   The machine runs the same, field by field. The save state format changes
   (slot revision 18): older slots are refused.
+- Run-Ahead and netplay: a state that they load goes on at once, the next frame
+  runs the next field (`RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT`). A state that
+  the player loads still shows its saved picture first.
 - BIOS option: **Samsung DVD-N501 (Full Player Experience)**, the original
   firmware from reset, is now the first value and the default, before **Nuance
   BIOS (Game Only)** and **Nuance BIOS + Samsung Player**. It needs the NIC11

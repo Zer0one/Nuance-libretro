@@ -2803,10 +2803,17 @@ bool retro_unserialize(const void *data, size_t size)
     }
     // A paused frontend can wait arbitrarily long before asking for the next
     // picture. Keep the saved clock and the worker stopped until presentation.
-    StopEmuThread();
+    // Run-Ahead and netplay load a state and go on at once: the next frame is the next field, and
+    // the worker, idle between fields, keeps running
+    int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context))
+        context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    const bool goOn = context != RETRO_SAVESTATE_CONTEXT_NORMAL;
+    if (goOn) lastWorkerFieldUs = 0;
+    else StopEmuThread();
     bRun = true; // also after a firmware that stopped at an unemulated device
     SetFrameClock(true);
-    stateResume = StateResume::PresentSavedPicture;
+    stateResume = goOn ? StateResume::ResumeClock : StateResume::PresentSavedPicture;
     controller = input.controllerReady ? static_cast<ControllerData *>(
         nuonEnv.GetPointerToMemory(3, CONTROLLER_ADDRESS)) : nullptr;
     ResetSpinners(ReconcileLoadedGamepads());

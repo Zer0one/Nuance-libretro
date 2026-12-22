@@ -126,6 +126,8 @@ struct retro_throttle_state { unsigned mode; float rate; };
 #define RETRO_THROTTLE_FAST_FORWARD                   2
 
 #define RETRO_ENVIRONMENT_GET_FASTFORWARDING          (49 | 0x10000)
+#define RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT       (72 | 0x10000)
+#define RETRO_SAVESTATE_CONTEXT_NORMAL                0
 #define RETRO_DEVICE_INDEX_ANALOG_LEFT 0
 #define RETRO_DEVICE_ID_ANALOG_X 0
 #define RETRO_DEVICE_ID_ANALOG_Y 1
