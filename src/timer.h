@@ -32,6 +32,12 @@ struct GuestClockState {
   uint64 elapsedUs;
   uint64 timer2DeadlineUs;
   uint32 timer2PeriodUs;
+  // _TimeOfDay: the host's date and time when the machine started (UTC seconds), the local offset east of UTC
+  // in seconds, the zone in seconds west of UTC as the official core reports it, and daylight saving time
+  int64 timeOfDayStart;
+  int32 timeOfDayUtcOffset;
+  int32 timeOfDayZoneWest;
+  int32 timeOfDayDst;
 };
 GuestClockState CaptureGuestClock(uint64 hostNow);
 void RestoreGuestClock(const GuestClockState &state, uint64 hostNow);

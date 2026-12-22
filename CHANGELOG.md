@@ -119,6 +119,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with All Code (Game + BIOS), 27 at 100%).
 
 ### Changed
+- Nuance BIOS: the time of day that a game reads (`_TimeOfDay`) is the host's
+  local time when the machine starts, then follows the machine clock, in the
+  core and in the macOS app; the save state holds it, so a load, Run-Ahead,
+  Rewind and netplay give the same time. A deviation from the official core,
+  which reads the host's clock at every call. The save state format changes:
+  older slots are refused.
 - Arm64 compiler: MPE2 runs compiled code while the MPEG hardware works, up to
   the block that could reach its next interrupt, in place of being interpreted
   a packet at a time for 367 cycles before each interrupt: the opening film of

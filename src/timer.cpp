@@ -18,6 +18,63 @@ static uint32 deterministicCyclesPerUs = 0; // 0 = host clock
 // Emulated date at boot in deterministic mode (2001-01-01 00:00:00 UTC), so _TimeOfDay is the same on every run
 constexpr time_t DETERMINISTIC_EPOCH = 978307200;
 
+// _TimeOfDay starts from the host's local time when the machine starts and then follows the guest clock,
+// so a run, a load, Run-Ahead and netplay see the same time of day (a deviation from the official core,
+// which reads the host's clock at every call)
+static int64 timeOfDayStart;
+static int32 timeOfDayUtcOffset, timeOfDayZoneWest, timeOfDayDst;
+
+static int64 DaysFromCivil(int64 y, const int64 m, const int64 d)
+{
+  y -= m <= 2;
+  const int64 era = (y >= 0 ? y : y - 399) / 400;
+  const int64 yoe = y - era * 400;
+  const int64 doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const int64 doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+static void CivilFromDays(int64 z, int32 &y, int32 &m, int32 &d)
+{
+  z += 719468;
+  const int64 era = (z >= 0 ? z : z - 146096) / 146097;
+  const int64 doe = z - era * 146097;
+  const int64 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const int64 doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const int64 mp = (5 * doy + 2) / 153;
+  d = int32(doy - (153 * mp + 2) / 5 + 1);
+  m = int32(mp < 10 ? mp + 3 : mp - 9);
+  y = int32(yoe + era * 400 + (m <= 2));
+}
+
+static void StartTimeOfDay()
+{
+  if(deterministicCyclesPerUs)
+  {
+    // UTC, so the result does not depend on the host's time zone either
+    timeOfDayStart = DETERMINISTIC_EPOCH;
+    timeOfDayUtcOffset = timeOfDayZoneWest = timeOfDayDst = 0;
+    return;
+  }
+  const time_t now = time(nullptr);
+  struct tm local;
+  localtime_s(&local,&now);
+  long zone;
+#if defined(__MINGW32__) || defined(__MINGW64__)
+  // MinGW's libmsvcrt doesn't always export _get_timezone; tzset()+_timezone is equivalent and universally available
+  tzset();
+  zone = _timezone;
+#else
+  _get_timezone(&zone);
+#endif
+  timeOfDayStart = (int64)now;
+  // The local time's fields read as UTC, less the time itself: the offset with daylight saving time
+  timeOfDayUtcOffset = int32(DaysFromCivil(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday) * 86400 +
+    local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec - timeOfDayStart);
+  timeOfDayZoneWest = (int32)zone;
+  timeOfDayDst = local.tm_isdst > 0 ? 1 : local.tm_isdst == 0 ? 0 : -1;
+}
+
 //
 
 typedef LONG(CALLBACK* NTSETTIMERRESOLUTION)(IN ULONG DesiredTime,
@@ -110,7 +167,8 @@ void StartGuestClock(uint64 hostNow)
 
 GuestClockState CaptureGuestClock(uint64 hostNow)
 {
-  return {GuestTimeUs(hostNow), systemTimer2DeadlineUs, systemTimer2PeriodUs};
+  return {GuestTimeUs(hostNow), systemTimer2DeadlineUs, systemTimer2PeriodUs,
+          timeOfDayStart, timeOfDayUtcOffset, timeOfDayZoneWest, timeOfDayDst};
 }
 
 void RestoreGuestClock(const GuestClockState &state, uint64 hostNow)
@@ -120,6 +178,10 @@ void RestoreGuestClock(const GuestClockState &state, uint64 hostNow)
   guestClockStarted = true;
   systemTimer2DeadlineUs = state.timer2DeadlineUs;
   systemTimer2PeriodUs = state.timer2PeriodUs;
+  timeOfDayStart = state.timeOfDayStart;
+  timeOfDayUtcOffset = state.timeOfDayUtcOffset;
+  timeOfDayZoneWest = state.timeOfDayZoneWest;
+  timeOfDayDst = state.timeOfDayDst;
 }
 
 bool SetFrameClock(bool enabled)
@@ -141,6 +203,7 @@ void InitializeTimingMethod(void)
 {
   clockBase = hostBase = 0;
   guestClockStarted = false;
+  StartTimeOfDay();
   set_lowest_possible_win_timer_resolution();
 
   const bool available = (QueryPerformanceFrequency((_LARGE_INTEGER *)&tickFrequency) != 0);
@@ -164,65 +227,20 @@ void TimeOfDay(MPE &mpe)
 
     _currenttime *nuonTime = (_currenttime *)nuonEnv.GetPointerToBiosParam(mpe, ptrNuonTime, sizeof(_currenttime));
 
-    //Get time and fill time structure
+    //Get time and fill time structure: the local time at the start plus the guest time since
 
-    static time_t oldTime{0};
-    time_t currTime;
-    static struct tm pcTime;
-    static long offset;
-
-    if(deterministicCyclesPerUs)
-      currTime = DETERMINISTIC_EPOCH + (time_t)(useconds_since_start() / 1000000);
-    else
-      time(&currTime);
-    if(currTime != oldTime && deterministicCyclesPerUs)
-    {
-      // UTC, so the result does not depend on the host's time zone either
-#ifdef _WIN32
-      gmtime_s(&pcTime,&currTime);
-#else
-      gmtime_r(&currTime,&pcTime);
-#endif
-      offset = 0;
-      oldTime = currTime;
-    }
-    else if(currTime != oldTime)
-    {
-      localtime_s(&pcTime,&currTime);
-#if defined(__MINGW32__) || defined(__MINGW64__)
-      // MinGW's libmsvcrt doesn't always export _get_timezone; tzset()+_timezone is equivalent and universally available
-      tzset();
-      offset = _timezone;
-#else
-      _get_timezone(&offset);
-#endif
-
-      oldTime = currTime;
-    }
-
-    nuonTime->sec = pcTime.tm_sec;
-    nuonTime->min = pcTime.tm_min;
-    nuonTime->hour = pcTime.tm_hour;
-    nuonTime->wday = pcTime.tm_wday;
-    nuonTime->mday = pcTime.tm_mday;
-    nuonTime->month = pcTime.tm_mon + 1; //according to the SDK, january = 1
-    nuonTime->year = pcTime.tm_year + 1900; //Nuon year field is the actual year value, not a delta
-    nuonTime->isdst = pcTime.tm_isdst;
-    nuonTime->timezone = offset/60; //Nuon timezone field is in minutes rather than seconds
+    const int64 local = timeOfDayStart + timeOfDayUtcOffset + (int64)(GuestTimeUs(useconds_since_start()) / 1000000);
+    const int64 days = (local >= 0 ? local : local - 86399) / 86400;
+    const int64 secs = local - days * 86400;
+    CivilFromDays(days, nuonTime->year, nuonTime->month, nuonTime->mday); //according to the SDK, january = 1; the year is the actual year value, not a delta
+    nuonTime->sec = int32(secs % 60);
+    nuonTime->min = int32(secs / 60 % 60);
+    nuonTime->hour = int32(secs / 3600);
+    nuonTime->wday = int32(((days % 7) + 11) % 7); // 1970-01-01 was a Thursday
+    nuonTime->timezone = timeOfDayZoneWest/60; //Nuon timezone field is in minutes rather than seconds
 
     //A value of -1 in the Nuon field indicates that the system doesn't keep track of DST.
-    if(pcTime.tm_isdst > 0)
-    {
-      nuonTime->isdst = 1;
-    }
-    else if (pcTime.tm_isdst == 0)
-    {
-      nuonTime->isdst = 0;
-    }
-    else
-    {
-      nuonTime->isdst = -1;
-    }
+    nuonTime->isdst = timeOfDayDst;
 
     SwapVectorBytes((uint32 *)&nuonTime->sec);
     SwapVectorBytes((uint32 *)&nuonTime->mday);
