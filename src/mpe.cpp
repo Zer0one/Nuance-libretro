@@ -1727,6 +1727,12 @@ void MPE::DecompressPacket(const uint8 *iBuffer, InstructionCacheEntry &pICacheE
     pICacheEntry.packetInfo |= PACKETINFO_NEVERCOMPILE;
   }
 
+  // MPE2's cf0 and cf1 are signals of the MPEG hardware, which the interpreter puts back in cc after each
+  // packet (mpegCoprFlags). A packet that writes the whole of cc (pop cc, ld_s into cc) is not compiled into
+  // a block, so that what comes after it tests the hardware's flags and not the ones that it wrote.
+  if(mpeIndex == 2 && (comboMiscOutDep & (DEPENDENCY_FLAG_CP0 | DEPENDENCY_FLAG_CP1)))
+    pICacheEntry.packetInfo |= PACKETINFO_NEVERCOMPILE;
+
   if(comboScalarInDep | comboMiscInDep)
   {
     pICacheEntry.packetInfo |= PACKETINFO_DEPENDENCY_PRESENT;
@@ -2145,6 +2151,8 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
       return A64END_BAIL; // the interpreter begins the next turn with it, or this one if nothing has run
     }
     packetsRun++;
+    if(mpeIndex == 2 && mpegBduInUse) // as the interpreter has it after each packet (DecompressPacket)
+      cc = (cc & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)) | mpegCoprFlags;
     if(A64_COUNTING) A64_NotePcPackets(mpeIndex, pc, 1);
   }
 }

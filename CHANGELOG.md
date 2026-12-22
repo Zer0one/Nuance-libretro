@@ -534,6 +534,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   DVD-N501, and Iron Soldier 3 with Nuance BIOS stopped showing pictures at
   field 300; they play as before again. The official core has the same fault,
   where fewer packets are interpreted on their own.
+- Arm64 compiler: on MPE2, compiled code that came after a packet writing the
+  whole of `cc` (`pop` of `cc`, as at the end of an interrupt handler) tested the
+  coprocessor flags that the packet wrote, not the signals of the MPEG hardware
+  that the interpreter puts back after each packet (Ballistic). Such packets are
+  no longer compiled into blocks on MPE2.
 - Wait loops: a parked MPE that something woke during a turn of another MPE
   went on one turn late, since the turns by slices, when the change came from a
   step of that turn after its start: the saved state then differed from a run
