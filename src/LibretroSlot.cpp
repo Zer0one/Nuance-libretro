@@ -8,7 +8,7 @@
 #include "LibretroTiming.h"
 #include "MpeClock.h"
 #include "video.h"
-#include "miniz.h"
+#include "Crc32.h"
 #include "mpeg_hw.h"
 #include "media.h"
 #include <cmath>
@@ -29,8 +29,8 @@ extern std::string g_ISOPrefix;
 namespace {
 constexpr uint8 magic[8] = {'N','U','O','N','S','L','O','T'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 17; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio; 14: the disc in the header; 15: Firmware Fixes; 16: the spinner on the controller bus; 17: the film's line list
-constexpr size_t headerSize = sizeof(magic) + 7 * sizeof(uint32);
+constexpr uint32 slotRevision = 18; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio; 14: the disc in the header; 15: Firmware Fixes; 16: the spinner on the controller bus; 17: the film's line list; 18: memory by pages, a page of one value as one byte
+constexpr size_t headerSize = sizeof(magic) + 8 * sizeof(uint32);
 // Fixed for the loaded title, including room for outstanding sector deliveries.
 constexpr size_t slotSize = 64u << 20;
 struct Devices {
@@ -212,7 +212,9 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
 {
     if (!data || size < slotSize) return false;
     auto buf = std::span(static_cast<uint8 *>(data),slotSize);
-    const auto cpuSize=ProcessorMemoryStateSize(nuonEnv);
+    // The processors and memory first: their size depends on what the memory holds
+    const size_t cpuSize=SaveProcessorMemory(nuonEnv,buf.data()+headerSize,slotSize-headerSize-DEFAULT_EEPROM_SIZE);
+    if (!cpuSize) return false;
     const size_t metadata=headerSize+cpuSize+DEFAULT_EEPROM_SIZE;
     Devices d;
     d.timing=CaptureEmulationTiming();
@@ -237,16 +239,17 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
 #ifdef NUANCE_DVD_PLAYBACK
     if (content.system == SlotContent::Nuance && DvdPresentation::HasState() && !DvdPresentation::WriteState(fields)) return false;
 #endif
-    if (!fields.good() || !SaveProcessorMemory(nuonEnv,buf.data()+headerSize,cpuSize)) return false;
+    if (!fields.good()) return false;
     memcpy(buf.data()+headerSize+cpuSize,nuonEnv.flashEEPROM.GetBasePointer(),DEFAULT_EEPROM_SIZE);
     uint32 used=uint32(metadata+fields.position());
-    uint32 checksum=uint32(mz_crc32(MZ_CRC32_INIT,buf.data()+headerSize,used-headerSize));
+    uint32 checksum=Crc32(0,buf.data()+headerSize,used-headerSize);
     uint32 id=content.boot;
     memcpy(buf.data(),magic,sizeof(magic));
     StateIO header(buf.subspan(sizeof(magic),headerSize-sizeof(magic)));
     uint32 revision=slotRevision;
     uint32 disc=identity.disc;
-    header.fields(revision,identity.system,id,used,checksum,disc,identity.volume);
+    uint32 cpu=uint32(cpuSize);
+    header.fields(revision,identity.system,id,used,checksum,disc,identity.volume,cpu);
     std::fill(buf.begin()+used,buf.end(),0);
     return true;
 }
@@ -256,12 +259,13 @@ bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const Slo
     if (GameplaySlotSystem(data,size) != content.system) return false;
     auto buf=std::span(static_cast<const uint8 *>(data),size);
     StateIO header(buf.subspan(sizeof(magic),headerSize-sizeof(magic)));
-    uint32 revision=0,system=0,id=0,used=0,checksum=0;
-    header.fields(revision,system,id,used,checksum);
-    const size_t cpuSize=ProcessorMemoryStateSize(nuonEnv);
+    uint32 revision=0,system=0,id=0,used=0,checksum=0,disc=0,volume=0,cpu=0;
+    header.fields(revision,system,id,used,checksum,disc,volume,cpu);
+    const size_t cpuSize=cpu;
     const size_t metadata=headerSize+cpuSize+DEFAULT_EEPROM_SIZE;
     if (id!=content.boot || used<=metadata || used>size || used>slotSize ||
-        mz_crc32(MZ_CRC32_INIT,buf.data()+headerSize,used-headerSize)!=checksum) return false;
+        Crc32(0,buf.data()+headerSize,used-headerSize)!=checksum ||
+        !ProcessorMemoryFits(nuonEnv,buf.data()+headerSize,cpuSize)) return false;
     Devices d;
     StateIO fields(buf.subspan(metadata,used-metadata));
     transfer(fields,d);

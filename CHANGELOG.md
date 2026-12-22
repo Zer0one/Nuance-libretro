@@ -119,6 +119,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with All Code (Game + BIOS), 27 at 100%).
 
 ### Changed
+- Save states take 3 to 5 ms to save and 4 to 6 ms to load on Apple M4, in
+  place of 107 and 110 ms (Tempest 3000 with Samsung DVD-N501), and hold 15 MB
+  in place of 50. The checksum uses the CRC instructions of Arm64, with the same
+  value; elsewhere it reads eight bytes a step. Memory goes by pages of 4 KB,
+  and a page of one value (memory that nothing wrote holds $CD) is one byte.
+  The machine runs the same, field by field. The save state format changes
+  (slot revision 18): older slots are refused.
 - BIOS option: **Samsung DVD-N501 (Full Player Experience)**, the original
   firmware from reset, is now the first value and the default, before **Nuance
   BIOS (Game Only)** and **Nuance BIOS + Samsung Player**. It needs the NIC11

@@ -8,9 +8,30 @@
 extern uint32 mpeFlags[4];
 
 namespace {
+// Memory goes by pages of 4 KB, each behind a byte: 0, the page follows; 1, every byte of the page
+// has the value of the next byte. Memory that nothing wrote holds $CD (init_nuon_mem): most of the
+// four MPEs' local address spaces, 8 MB each, and parts of the main and system bus RAM.
+constexpr size_t PAGE = 4096;
+// The value of every byte of the page, or -1
+int uniformPage(const uint8 *page)
+{
+    uint64 first;
+    std::memcpy(&first, page, 8);
+    if (first != 0x0101010101010101ull * (first & 0xff)) return -1;
+    uint64 diff = 0;
+    for (size_t i = 8; i < PAGE; i += 8) {
+        uint64 v;
+        std::memcpy(&v, page + i, 8);
+        diff |= v ^ first;
+    }
+    return diff ? -1 : int(first & 0xff);
+}
+
+// The size with every page stored: the bound of the others
 struct Measure {
     size_t size = 0;
     void bytes(uint8 *, size_t count) { size += count; }
+    void pages(uint8 *, size_t count) { size += count / PAGE + count; }
 };
 
 struct Write {
@@ -19,6 +40,33 @@ struct Write {
         std::memcpy(next, source, count);
         next += count;
     }
+    void pages(uint8 *source, size_t count) {
+        for (size_t i = 0; i < count; i += PAGE) {
+            const int value = uniformPage(source + i);
+            *next++ = value < 0 ? 0 : 1;
+            if (value < 0) bytes(source + i, PAGE);
+            else *next++ = uint8(value);
+        }
+    }
+};
+
+// Goes through a section without changing the machine: whether it fits its size
+struct Check {
+    const uint8 *next, *end;
+    bool good = true;
+    bool take(size_t count) {
+        good = good && size_t(end - next) >= count;
+        if (good) next += count;
+        return good;
+    }
+    void bytes(uint8 *, size_t count) { take(count); }
+    void pages(uint8 *, size_t count) {
+        for (size_t i = 0; i < count && take(1); i += PAGE) {
+            const uint8 kind = next[-1];
+            good = good && kind <= 1;
+            take(kind ? 1 : PAGE);
+        }
+    }
 };
 
 struct Read {
@@ -26,6 +74,12 @@ struct Read {
     void bytes(uint8 *dest, size_t count) {
         std::memcpy(dest, next, count);
         next += count;
+    }
+    void pages(uint8 *dest, size_t count) {
+        for (size_t i = 0; i < count; i += PAGE) {
+            if (*next++) std::memset(dest + i, *next++, PAGE);
+            else bytes(dest + i, PAGE);
+        }
     }
 };
 
@@ -76,14 +130,14 @@ void transfer(Stream &s, NuonEnvironment &machine)
         RestoreCommTransmitter(transmitter);
         machine.schedule_intsrc = static_cast<LONG>(interrupts);
     }
-    s.bytes(machine.mainBusDRAM, sizeof(machine.mainBusDRAM));
-    s.bytes(machine.systemBusDRAM, sizeof(machine.systemBusDRAM));
+    s.pages(machine.mainBusDRAM, sizeof(machine.mainBusDRAM));
+    s.pages(machine.systemBusDRAM, sizeof(machine.systemBusDRAM));
     for (MPE &m : machine.mpe) {
         uint32 wait = GetInterruptWaitMask(m.mpeIndex);
         word(s, wait);
         if constexpr (std::is_same_v<Stream, Read>)
             RestoreInterruptWaitMask(m.mpeIndex, wait);
-        s.bytes(m.dtrom, sizeof(m.dtrom));
+        s.pages(m.dtrom, sizeof(m.dtrom));
         registers(s, m.reg_union);
         registers(s, m.tempreg_union);
         words(s, m.mpectl, m.excepsrc, m.excepclr, m.excephalten,
@@ -130,18 +184,27 @@ size_t ProcessorMemoryStateSize(NuonEnvironment &machine)
     return stream.size;
 }
 
-bool SaveProcessorMemory(NuonEnvironment &machine, void *data, size_t size)
+size_t SaveProcessorMemory(NuonEnvironment &machine, void *data, size_t capacity)
 {
-    if (!data || size != ProcessorMemoryStateSize(machine))
-        return false;
+    if (!data || capacity < ProcessorMemoryStateSize(machine))
+        return 0;
     Write stream{static_cast<uint8 *>(data)};
     transfer(stream, machine);
-    return true;
+    return size_t(stream.next - static_cast<uint8 *>(data));
+}
+
+bool ProcessorMemoryFits(NuonEnvironment &machine, const void *data, size_t size)
+{
+    if (!data) return false;
+    const auto *begin = static_cast<const uint8 *>(data);
+    Check stream{begin, begin + size};
+    transfer(stream, machine);
+    return stream.good && stream.next == stream.end;
 }
 
 bool LoadProcessorMemory(NuonEnvironment &machine, const void *data, size_t size)
 {
-    if (!data || size != ProcessorMemoryStateSize(machine))
+    if (!ProcessorMemoryFits(machine, data, size))
         return false;
     Read stream{static_cast<const uint8 *>(data)};
     transfer(stream, machine);
