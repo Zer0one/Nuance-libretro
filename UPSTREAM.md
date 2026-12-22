@@ -134,6 +134,16 @@ git log --oneline upstream/master..jake74/macos-arm64
   turns by slices it stopped The Chronicles of Riddick, Pulp Fiction and Iron
   Soldier 3. Pull request only with the maintainer's ok.
 
+- **BIOS and Presentation Engine handlers in the cache of decoded packets**
+  (`FetchDecodeExecute`, `src/mpe.cpp`). A handler at $F0000000 and above runs
+  as C++ but took the cache entry at its own address, which is also the entry
+  of the Presentation Engine's stub in main memory that calls it ($80008CA0
+  for $F0008CA0), so every call decoded the stub again and it never got
+  compiled. Fixed here on 22 December: a handler takes no entry. With Nuance
+  BIOS, The Next Tetris interpreted 7.7% of its packets and now takes 34% less
+  time, Ballistic 24%, Freefall 3050 A.D. 6%; the same machine as before. Pull
+  request only with the maintainer's ok.
+
 - **`MPE3PacketHack`.** Removed in this fork on 22 December (official: an
   option, Enabled in its `nuance.cfg`): with the MPEs' turns by slices of the
   machine clock, Tempest 3000 runs the same with it on, off or `T3K`. The

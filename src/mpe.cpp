@@ -2457,8 +2457,11 @@ bool MPE::FetchDecodeExecute()
 
     const bool executeMappedCode = pcexec < ROM_BIOS_BASE || IsPlayerFlashCode(pcexec);
     bool bCacheEntryValid;
-    InstructionCacheEntry* const pInstructionCacheEntry = !skip_to_execute_block ? instructionCache->FindInstructionCacheEntry(pcexec,bCacheEntryValid) : 0;
-    if(!skip_to_execute_block && bCacheEntryValid && (pcexec == pInstructionCacheEntry->pcexec))
+    // A BIOS or Presentation Engine handler runs as C++ and has no packet to decode, so it takes no cache entry:
+    // the one at its address can be that of the packet that calls it (the Presentation Engine's stub at
+    // $80008CA0 for the handler at $F0008CA0), which each call would otherwise make the interpreter decode again.
+    InstructionCacheEntry* const pInstructionCacheEntry = (!skip_to_execute_block && executeMappedCode) ? instructionCache->FindInstructionCacheEntry(pcexec,bCacheEntryValid) : 0;
+    if(pInstructionCacheEntry && bCacheEntryValid && (pcexec == pInstructionCacheEntry->pcexec))
     {
       if (!only_find_icache_entry)
       {
@@ -2572,23 +2575,14 @@ bool MPE::FetchDecodeExecute()
 #ifdef USE_A64_JIT
     const bool a64FreshDecode = !skip_to_execute_block;
 #endif
-    if(!skip_to_execute_block)
+    if(pInstructionCacheEntry && !skip_to_execute_block)
     {
       bTurnNotRepeatable = true;
       pInstructionCacheEntry->pcexec = pcexec;
       pInstructionCacheEntry->frequencyCount = 1;
-      if(executeMappedCode)
+      DecodeMappedPacket(*pInstructionCacheEntry,DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
+      if(((pcexec >= BIOS_JUMPTABLE_START) && (pcexec <= BIOS_JUMPTABLE_END)) || (pInstructionCacheEntry->packetInfo & PACKETINFO_BREAKPOINT))
       {
-        DecodeMappedPacket(*pInstructionCacheEntry,DECOMPRESS_OPTIONS_SCHEDULE_ECU_LAST);
-        if(((pcexec >= BIOS_JUMPTABLE_START) && (pcexec <= BIOS_JUMPTABLE_END)) || (pInstructionCacheEntry->packetInfo & PACKETINFO_BREAKPOINT))
-        {
-          pInstructionCacheEntry->packetInfo |= PACKETINFO_NEVERCOMPILE;
-        }
-      }
-      else
-      {
-        pInstructionCacheEntry->nuanceCount = 0;
-        pInstructionCacheEntry->pcroute = 0;
         pInstructionCacheEntry->packetInfo |= PACKETINFO_NEVERCOMPILE;
       }
 #ifdef USE_A64_JIT

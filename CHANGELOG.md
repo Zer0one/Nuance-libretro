@@ -535,6 +535,14 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Nuance BIOS (Game Only) and Nuance BIOS + Samsung Player: a call of a BIOS
+  or Presentation Engine handler took the decoded-packet cache entry of the
+  stub in main memory that makes it ($80008CA0 for $F0008CA0), so each call
+  decoded the stub again and interpreted it (a defect of the official core).
+  Handlers now take no entry, with both CPU engines. Over the first 3,000
+  fields on Apple M4 with the Arm64 compiler, The Next Tetris takes 34% less
+  time, Ballistic 24% and Freefall 3050 A.D. 6%; the same pictures, sound and
+  state as before.
 - Interpreter: a packet interpreted on its own (in a delay slot, near an
   interrupt of the MPEG hardware, for a MediaRead, or after compiled code left
   it to the interpreter) ran the code that had been in local memory before an
