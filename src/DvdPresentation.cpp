@@ -124,6 +124,7 @@ public:
             return false;
         firstSector = first;
         sectorLimit = limit;
+        path = g_ISOPath;
         file = DiscSource::open(g_ISOPath.c_str());
         if (!file)
             return false;
@@ -178,6 +179,7 @@ public:
     uint32_t pausedFields = 0, pauseStarted = 0;
     bool paused = false;
     int64_t firstSector = 0, sectorLimit = 0;
+    std::string path;
     uint64_t picturesShown = 0, picturesDecoded = 0, firstNeededPicture = 0;
 
     bool Advance(uint32_t field)
@@ -398,6 +400,11 @@ private:
 };
 
 std::unique_ptr<Playback> playback;
+// The playback that the last load replaced. Run-Ahead loads the state of the
+// field before the one just run, which is where that playback stands: when its
+// steps begin the slot's, it goes on from there instead of a replay from the
+// start of the cell, which grows with the time the cell has played.
+std::unique_ptr<Playback> replaced;
 
 }
 
@@ -508,10 +515,27 @@ Prepared PrepareState(StateIO &io)
         io.fields(step.field, step.audioFrames);
         if (step.audioFrames > 2048) return {};
     }
-    if (!io.good() || first < 0 || limit > INT64_MAX / SectorSize ||
-        !player->Open(first, limit)) return {};
-    player->startField = start;
-    for (const auto &step : player->steps) {
+    if (!io.good() || first < 0 || limit > INT64_MAX / SectorSize) return {};
+    size_t done = 0;
+    if (auto &r = replaced; r && r->path == g_ISOPath && r->firstSector == first && r->sectorLimit == limit &&
+        r->startField == start && r->steps.size() <= player->steps.size() &&
+        std::equal(r->steps.begin(), r->steps.end(), player->steps.begin(), [](const auto &a, const auto &b) {
+            return a.field == b.field && a.audioFrames == b.audioFrames;
+        })) {
+        done = r->steps.size();
+        r->steps = std::move(player->steps);
+        r->paused = player->paused;
+        r->pauseStarted = player->pauseStarted;
+        r->pausedFields = player->pausedFields;
+        r->firstNeededPicture = player->firstNeededPicture;
+        player = std::move(r);
+    } else if (!player->Open(first, limit)) {
+        return {};
+    } else {
+        player->startField = start;
+    }
+    for (size_t i = done; i < player->steps.size(); ++i) {
+        const auto &step = player->steps[i];
         if (!player->Advance(step.field) ||
             player->ReadAudio(nullptr, step.audioFrames) != step.audioFrames) return {};
     }
@@ -523,8 +547,15 @@ Prepared PrepareState(StateIO &io)
 void InstallState(Prepared state)
 {
     window = state->display;
+    replaced.reset();
+    if (playback && playback->steps.size() <= Playback::maxSteps)
+        replaced = std::move(playback);
     playback = std::move(state->player);
 }
-void Stop() { playback.reset(); }
+void Stop()
+{
+    playback.reset();
+    replaced.reset();
+}
 
 }

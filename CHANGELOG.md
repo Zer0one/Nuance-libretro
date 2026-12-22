@@ -535,6 +535,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Nuance BIOS: loading a state while a game plays a film cell (The Next
+  Tetris's backgrounds) decoded the cell again from its start, 355 ms after
+  25 s of film on Apple M4. With Run-Ahead the film that the load replaces
+  goes on from where it is: 3 ms, as in the other games.
 - Nuance BIOS (Game Only) and Nuance BIOS + Samsung Player: a call of a BIOS
   or Presentation Engine handler took the decoded-packet cache entry of the
   stub in main memory that makes it ($80008CA0 for $F0008CA0), so each call
