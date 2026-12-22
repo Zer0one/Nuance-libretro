@@ -270,7 +270,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   a presentation engine's clips) and the Nuance BIOS `MediaRead`. Native
   (default) is the medium's own speed, DVD 1x and CD data 2x; 2x, 4x and 8x
   multiply it; Immediate delivers data as soon as the program takes it,
-  without seek time. CD audio always plays at 1x.
+  without seek time. CD audio always plays at 1x. With Samsung DVD-N501 (Full
+  Player Experience) DVD films play at full speed up to 4x; at 8x and Immediate
+  they stutter, because the player's own firmware loses sectors that come
+  without a pause (ROADMAP).
 - `MediaRead` delivers its blocks by emulated time, one every 79861 cycles of
   54 MHz (1.48 ms) at DVD 1x, in place of 1000 turns of the calling MPE: the
   pace no longer depends on the host or the CPU engine, and the drive keeps
