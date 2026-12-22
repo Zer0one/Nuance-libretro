@@ -25,6 +25,7 @@ extern NuonBiosHandler BiosJumpTable[];
 uint32 waitLoopActive = 0;
 uint64 perf_skippedPackets[4] = {};
 uint32 waitLoopRunning = 4;
+uint64 waitLoopTurnCycle = 0;
 uint64 waitLoopLimit = UINT64_MAX, waitLoopDevicesDue = 0;
 
 namespace {
@@ -532,10 +533,13 @@ Position FirstTurn(const Loop &l, uint64 cycle)
 
 // Something that the loop depends on changes now: in the turn of MPE
 // `waitLoopRunning`, or in the devices' part of a round. Turns go from MPE3 to MPE0.
+// A turn is run whole in its place in the round, at the cycle where it began, so the
+// change is seen from there, whichever of its steps makes it.
 void Unpark(Loop &l, uint32 index)
 {
     MPE &m = nuonEnv.mpe[index];
-    const Position p = FirstTurn(l, scheduler->schedulerCycle + (waitLoopRunning < index));
+    const uint64 now = waitLoopRunning < 4 ? waitLoopTurnCycle : scheduler->schedulerCycle;
+    const Position p = FirstTurn(l, now + (waitLoopRunning < index));
     const uint64 turns = p.iterations * l.turns + p.turn, cycle = p.time / MPE_TIME_PARTS;
     const Turn &t = l.turn[p.turn];
     const uint64 packets = p.iterations * l.packets + t.packetsBefore;

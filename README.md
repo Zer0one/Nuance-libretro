@@ -134,9 +134,8 @@ Options that matter here:
   until something the loop reads changes, and it goes on from the packet and
   the machine cycle it would have reached. In the libretro core
   `NUANCE_PERF=1` logs how many packets were counted this way.
-  `NUANCE_WAIT_LOOPS=0` in the environment executes every turn. Pictures and
-  sound are the same either way; since the turns by slices the saved state can
-  differ (Iron Soldier 3 with Nuance BIOS, from field 286; ROADMAP.md).
+  `NUANCE_WAIT_LOOPS=0` in the environment executes every turn; the machine's
+  state is the same either way.
 
 On other Arm64 hosts the compiler is built in but untested and off unless
 asked for.

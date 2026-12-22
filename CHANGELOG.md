@@ -524,6 +524,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Wait loops: a parked MPE that something woke during a turn of another MPE
+  went on one turn late, since the turns by slices, when the change came from a
+  step of that turn after its start: the saved state then differed from a run
+  that executes every turn (Iron Soldier 3 with Nuance BIOS from field 286; one
+  field in Doom, Tempest 3000, Riddick, Freefall 3050 A.D. and the GameStop CD).
+  Pictures and sound were the same.
 - Interpreter: a 4-bit pixel at x = 0 of a bilinear address took the nibble of
   the pixel addressed before it (Space Invaders XL with Nuance BIOS). The
   official core has the same fault.

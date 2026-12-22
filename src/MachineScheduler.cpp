@@ -319,6 +319,7 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
                         if constexpr (waitLoops) WaitLoopTurnStarts(i);
                         for (;;) {
                             const uint64 turnStart = schedulerCycle;
+                            if constexpr (waitLoops) waitLoopTurnCycle = turnStart;
                             // A turn goes on to the first jump at or past the end of its slice (MPE_SLICE_CYCLES):
                             // a packet after which the MPE does not go on with the next one in memory (a branch
                             // that is taken, at the end of its delay slots, a call, a return). Compiled code can

@@ -57,6 +57,7 @@ void WaitLoopEnter(MpeSchedulerState &scheduler);
 void WaitLoopLeave();
 
 extern uint32 waitLoopRunning;   // whose turn it is; 4: the devices
+extern uint64 waitLoopTurnCycle; // where that turn began: its steps move the scheduler's cycle on
 extern uint64 waitLoopLimit;     // the first cycle at which a parked MPE's turn must be executed
 extern uint64 waitLoopDevicesDue; // the first one at which a round does more than turns
 void WaitLoopCheckLimits();
