@@ -126,6 +126,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   and a page of one value (memory that nothing wrote holds $CD) is one byte.
   The machine runs the same, field by field. The save state format changes
   (slot revision 18): older slots are refused.
+- Save states: the core reports slots of 24 MB in place of 64, so Rewind works
+  with a buffer above 24 MB and goes through less memory every frame (Tempest
+  3000 with Samsung DVD-N501 and Rewind: 80 to 86% of full speed in place of
+  67%). The machine fills 7 to 16 MB of a slot with the discs tested. One that
+  does not fit is not saved, with a notice.
 - Run-Ahead and netplay: a state that they load goes on at once, the next frame
   runs the next field (`RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT`). A state that
   the player loads still shows its saved picture first.

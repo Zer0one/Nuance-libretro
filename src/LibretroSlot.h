@@ -33,5 +33,7 @@ size_t GameplaySlotSize();
 std::optional<uint32_t> GameplaySlotSystem(const void *data, size_t size);
 // The disc a slot of this build's format was saved with
 std::optional<SlotDisc> GameplaySlotDisc(const void *data, size_t size);
-bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotContent &content);
+// NoRoom: the machine does not fit in GameplaySlotSize(); nothing is saved
+enum class SlotWrite { Written, NoRoom, Failed };
+SlotWrite WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotContent &content);
 bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const SlotContent &content, const std::string &bootPrefix);

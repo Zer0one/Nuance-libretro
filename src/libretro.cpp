@@ -82,6 +82,7 @@ static bool emuThreadWanted = false;
 static bool fastForward = false;
 enum class StateResume { Running, PresentSavedPicture, ResumeClock };
 static StateResume stateResume = StateResume::Running;
+static bool slotNoRoomNoticed = false; // a slot did not fit, the player was told
 // Frames since Run-Ahead or netplay last loaded a state. Meanwhile the frontend runs more fields than
 // host time allows and paces them itself: the machine runs as in an unlimited fast forward.
 static unsigned framesSinceFrontendLoad = ~0u;
@@ -2067,6 +2068,7 @@ static bool LoadContent(std::string path, bool restarting)
 
 bool retro_load_game(const struct retro_game_info *game)
 {
+    slotNoRoomNoticed = false;
     ConvertSavedBiosOption();
     if (!OpenContent(game && game->path ? game->path : "")) return false;
     if (!LoadContent(DiscPath(initialDisc), false)) return false;
@@ -2773,11 +2775,19 @@ bool retro_serialize(void *data, size_t size)
     }
     input.controllerReady = controller != nullptr;
     input.scoresReady = t3kScores::ready;
+    SlotWrite written = SlotWrite::Failed;
     try {
-        return WriteGameplaySlot(data, size, input, slotContent);
+        written = WriteGameplaySlot(data, size, input, slotContent);
     } catch (const std::bad_alloc &) {
-        return false;
     }
+    // Once per content: Rewind saves every frame
+    if (written == SlotWrite::NoRoom && !slotNoRoomNoticed) {
+        slotNoRoomNoticed = true;
+        const std::string text = "Save State: the machine does not fit in the " + std::to_string(GameplaySlotSize() >> 20) +
+                                 " MB of a slot, nothing saved";
+        Notice(RETRO_LOG_ERROR, text.c_str(), 5000);
+    }
+    return written == SlotWrite::Written;
 }
 
 bool retro_unserialize(const void *data, size_t size)

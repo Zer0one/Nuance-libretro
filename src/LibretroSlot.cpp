@@ -31,8 +31,11 @@ constexpr uint8 magic[8] = {'N','U','O','N','S','L','O','T'};
 // Raised when the fields change. Slots of another revision are refused.
 constexpr uint32 slotRevision = 18; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio; 14: the disc in the header; 15: Firmware Fixes; 16: the spinner on the controller bus; 17: the film's line list; 18: memory by pages, a page of one value as one byte
 constexpr size_t headerSize = sizeof(magic) + 8 * sizeof(uint32);
-// Fixed for the loaded title, including room for outstanding sector deliveries.
-constexpr size_t slotSize = 64u << 20;
+// Fixed for the session (RetroArch's Rewind asks once and goes through every byte each frame):
+// the 16 MB of main and system bus RAM, and room for the MPEs' local memory and the devices,
+// outstanding sector deliveries included. Slots seen: 7 to 16 MB. A machine that does not fit is
+// not saved (SlotWrite::NoRoom).
+constexpr size_t slotSize = 24u << 20;
 struct Devices {
     EmulationTimingState timing{};
     LibretroVideoState video{};
@@ -208,18 +211,18 @@ std::optional<SlotDisc> GameplaySlotDisc(const void *data, size_t size)
     return SlotDisc{disc != 0, volume};
 }
 
-bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotContent &content)
+SlotWrite WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotContent &content)
 {
-    if (!data || size < slotSize) return false;
+    if (!data || size < slotSize) return SlotWrite::Failed;
     auto buf = std::span(static_cast<uint8 *>(data),slotSize);
     // The processors and memory first: their size depends on what the memory holds
     const size_t cpuSize=SaveProcessorMemory(nuonEnv,buf.data()+headerSize,slotSize-headerSize-DEFAULT_EEPROM_SIZE);
-    if (!cpuSize) return false;
+    if (!cpuSize) return SlotWrite::NoRoom;
     const size_t metadata=headerSize+cpuSize+DEFAULT_EEPROM_SIZE;
     Devices d;
     d.timing=CaptureEmulationTiming();
     CaptureVideoState(d.video);
-    if (!nuonEnv.CaptureAudioState(d.audio) || !CaptureMediaState(d.media)) return false;
+    if (!nuonEnv.CaptureAudioState(d.audio) || !CaptureMediaState(d.media)) return SlotWrite::Failed;
     d.flash=nuonEnv.flashEEPROM.CaptureProtocol();
     d.allocator=nuonEnv.nuonMemoryManager;
     d.input=input;
@@ -233,13 +236,13 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
     fields.fields(nuonEnv.debugCtrl, nuonEnv.romCtrl);
     bool hasFiles = HasOpenGuestFiles();
     fields.scalar(hasFiles);
-    if (hasFiles && !WriteGuestFiles(fields)) return false;
+    if (hasFiles && !WriteGuestFiles(fields)) return fields.full() ? SlotWrite::NoRoom : SlotWrite::Failed;
     if (content.system == SlotContent::Nuance) driveRecord(fields, drive);
     else playerFields(fields);
 #ifdef NUANCE_DVD_PLAYBACK
-    if (content.system == SlotContent::Nuance && DvdPresentation::HasState() && !DvdPresentation::WriteState(fields)) return false;
+    if (content.system == SlotContent::Nuance && DvdPresentation::HasState() && !DvdPresentation::WriteState(fields)) return fields.full() ? SlotWrite::NoRoom : SlotWrite::Failed;
 #endif
-    if (!fields.good()) return false;
+    if (!fields.good()) return fields.full() ? SlotWrite::NoRoom : SlotWrite::Failed;
     memcpy(buf.data()+headerSize+cpuSize,nuonEnv.flashEEPROM.GetBasePointer(),DEFAULT_EEPROM_SIZE);
     uint32 used=uint32(metadata+fields.position());
     uint32 checksum=Crc32(0,buf.data()+headerSize,used-headerSize);
@@ -251,7 +254,7 @@ bool WriteGameplaySlot(void *data, size_t size, SlotInput &input, const SlotCont
     uint32 cpu=uint32(cpuSize);
     header.fields(revision,identity.system,id,used,checksum,disc,identity.volume,cpu);
     std::fill(buf.begin()+used,buf.end(),0);
-    return true;
+    return SlotWrite::Written;
 }
 
 bool ReadGameplaySlot(const void *data, size_t size, SlotInput &input, const SlotContent &content, const std::string &bootPrefix)

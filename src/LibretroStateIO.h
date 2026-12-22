@@ -17,11 +17,14 @@ public:
     explicit StateIO(std::span<uint8_t> out) : data(out), dest(out.data()) {}
     bool reading() const { return dest == nullptr; }
     bool good() const { return valid; }
+    // Writing: the fields did not fit in the room
+    bool full() const { return noRoom; }
     size_t position() const { return pos; }
     size_t remaining() const { return data.size() - pos; }
     void reject() { valid = false; }
 
     void bytes(void *p, size_t n) {
+        if (valid && n > remaining()) noRoom = !reading();
         if (!valid || n > remaining()) { reject(); return; }
         if (n) {
             if (reading()) std::memcpy(p, data.data()+pos, n);
@@ -64,6 +67,7 @@ public:
         if (!reading() && items.size() > max) { reject(); return false; }
         uint32_t n = static_cast<uint32_t>(items.size());
         scalar(n);
+        if (valid && n <= max && n > remaining()/minBytes) noRoom = !reading();
         if (!valid || n > max || n > remaining()/minBytes) { reject(); return false; }
         if (reading()) items.resize(n);
         return true;
@@ -77,4 +81,5 @@ private:
     uint8_t *dest = nullptr;
     size_t pos = 0;
     bool valid = true;
+    bool noRoom = false;
 };

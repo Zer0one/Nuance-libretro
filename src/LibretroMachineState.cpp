@@ -27,22 +27,23 @@ int uniformPage(const uint8 *page)
     return diff ? -1 : int(first & 0xff);
 }
 
-// The size with every page stored: the bound of the others
-struct Measure {
-    size_t size = 0;
-    void bytes(uint8 *, size_t count) { size += count; }
-    void pages(uint8 *, size_t count) { size += count / PAGE + count; }
-};
-
+// Stops at the end of its room: then good is false and the section is not complete
 struct Write {
-    uint8 *next;
+    uint8 *next, *end;
+    bool good = true;
+    bool room(size_t count) {
+        good = good && size_t(end - next) >= count;
+        return good;
+    }
     void bytes(uint8 *source, size_t count) {
+        if (!room(count)) return;
         std::memcpy(next, source, count);
         next += count;
     }
     void pages(uint8 *source, size_t count) {
-        for (size_t i = 0; i < count; i += PAGE) {
+        for (size_t i = 0; i < count && good; i += PAGE) {
             const int value = uniformPage(source + i);
+            if (!room(value < 0 ? 1 + PAGE : 2)) return;
             *next++ = value < 0 ? 0 : 1;
             if (value < 0) bytes(source + i, PAGE);
             else *next++ = uint8(value);
@@ -177,20 +178,12 @@ void discardDecodedCode(MPE &m)
 }
 } // namespace
 
-size_t ProcessorMemoryStateSize(NuonEnvironment &machine)
-{
-    Measure stream;
-    transfer(stream, machine);
-    return stream.size;
-}
-
 size_t SaveProcessorMemory(NuonEnvironment &machine, void *data, size_t capacity)
 {
-    if (!data || capacity < ProcessorMemoryStateSize(machine))
-        return 0;
-    Write stream{static_cast<uint8 *>(data)};
+    if (!data) return 0;
+    Write stream{static_cast<uint8 *>(data), static_cast<uint8 *>(data) + capacity};
     transfer(stream, machine);
-    return size_t(stream.next - static_cast<uint8 *>(data));
+    return stream.good ? size_t(stream.next - static_cast<uint8 *>(data)) : 0;
 }
 
 bool ProcessorMemoryFits(NuonEnvironment &machine, const void *data, size_t size)
