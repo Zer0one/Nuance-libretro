@@ -648,7 +648,7 @@ void SetDMACRegister(const uint32 command)
     else
     {
       const uint32 address = ((dmacHighlightBase << 7) & ~0xFFU) | (((data >> 14) & 0xFU) << 4) | ((vdgRegs2[VDG2_SP_ADDRESS] >> 9) & 0xFU);
-      SpHighlight hl;
+      SpHighlight hl{}; // the entries after hl.entries are saved too (PE_TransferState)
       hl.vstart = vdgRegs2[VDG2_HL_VSTART];
       hl.vend = vdgRegs2[VDG2_HL_VEND];
       hl.entries = (std::min)(vdgRegs2[VDG2_HL_ENTRIES] & 0xFU, 8U);

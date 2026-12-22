@@ -539,6 +539,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   coprocessor flags that the packet wrote, not the signals of the MPEG hardware
   that the interpreter puts back after each packet (Ballistic). Such packets are
   no longer compiled into blocks on MPE2.
+- Save states with the Samsung player: the slot held uninitialised bytes after
+  the entries of a subpicture highlight, so the same machine could give
+  different slots (The Chronicles of Riddick, from its menu).
 - Wait loops: a parked MPE that something woke during a turn of another MPE
   went on one turn late, since the turns by slices, when the change came from a
   step of that turn after its start: the saved state then differed from a run
