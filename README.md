@@ -104,6 +104,20 @@ of the real one. Timers, video fields, audio and disc reads follow the same
 machine clock; when the host cannot keep up, a game keeps real time and its
 processors run slower, while the DVD player slows down as a whole.
 
+The four processors (MPEs) take turns by slices of 64 cycles of the machine
+clock: a turn that begins in a slice goes on to the first jump at or past its
+end, and one that sends a message on the comm bus, raises an interrupt or
+answers the disc drive ends at once. Arm64 compiled code stops at the same jump
+as the interpreter, so both CPU engines give the same machine, whatever has been
+compiled: the same pictures, sound and save state, field by field and after a
+state is loaded, in the 18 cases tested (games, a NUON film, a DVD, a Video CD
+and an audio CD, with the three BIOS values). A state saved with one engine goes
+on the same with the other. Two things still follow the host: the speed of the
+processors when the host cannot keep up (above), and the time of day that
+Nuance BIOS (Game Only) gives a game, which is the host's clock, as in the
+official core. The x86 compiler of the Windows and Linux builds ends its turns
+the same way; it builds, but has not been run with this change.
+
 Options that matter here:
 
 - `[Arm64NativeCode]`: `Enabled`, `Disabled` or `Auto`. `NUANCE_ARM64_JIT=0`
@@ -120,8 +134,9 @@ Options that matter here:
   until something the loop reads changes, and it goes on from the packet and
   the machine cycle it would have reached. In the libretro core
   `NUANCE_PERF=1` logs how many packets were counted this way.
-  `NUANCE_WAIT_LOOPS=0` in the environment executes every turn; the machine's
-  state is the same either way.
+  `NUANCE_WAIT_LOOPS=0` in the environment executes every turn. Pictures and
+  sound are the same either way; since the turns by slices the saved state can
+  differ (Iron Soldier 3 with Nuance BIOS, from field 286; ROADMAP.md).
 
 On other Arm64 hosts the compiler is built in but untested and off unless
 asked for.
@@ -164,7 +179,7 @@ The Input options select a D-pad, a native NUON analog stick, or a spinner drive
 
 **Quick Menu → Core Options → Input → Connected Controllers** sets how many controllers are plugged into the player: **1**, the default, or **2**. Select 2 for games with two players, such as Battle Mode in Space Invaders XL. It applies at once, with every **BIOS** value. RetroArch puts a controller in both ports whether you have one gamepad or two, and with Samsung DVD-N501 a second controller slows games down. With 2, Quick Menu → Controls → Port 2 Controls → Device Type → None still unplugs the second one. The official core has one controller only.
 
-Use **Quick Menu → Save State / Load State** to save and resume the machine, with every **BIOS** value. With the two that have the Samsung player a slot holds the player too: its board, flash and EEPROM, the drive and its tray, the front panel, the remote, the MPEG hardware and the picture on screen, in a game, a film, a menu, a Video CD or an audio CD. A slot belongs to its BIOS value and its disc: with another BIOS value it is refused with a notice such as "Save State from Nuance BIOS (Game Only) not supported with BIOS: Samsung DVD-N501 (Full Player Experience)", and with another program RetroArch reports that it could not load it. With several discs (an `.m3u`, or discs added with Load New Disc) the slot's disc goes back into the drive; a disc that is not in the list is refused. Renaming a file does not change its identity. The player goes on with the DVD region and the TV system the slot was saved with, until Restart. The player's settings come back with the slot and go to the settings file when the player next stores them. With **DVD Video Decoder** set to **FFmpeg (Faster)** the film's picture stays still after loading until the next picture that FFmpeg can decode on its own, about a quarter of a second on the test disc. Slots of earlier builds (before slot revision 19, 22 December 2026) are refused. Saving takes 3 to 5 ms and loading 4 to 6 ms on Apple M4. The core reports slots of 24 MB, the same for the whole session; the machine fills 7 to 16 MB of them with the discs tested. A machine that does not fit is not saved, with the notice "Save State: the machine does not fit in the 24 MB of a slot, nothing saved". For **Rewind**, raise **Settings → Frame Throttle → Rewind → Rewind Buffer Size** above 24 MB (RetroArch's 20 MB does not hold one slot; each second of Rewind needs about 60 slots of changes). With Rewind on, Tempest 3000 (Samsung DVD-N501) and Space Invaders XL (Nuance BIOS) run at 65 to 86% of full speed on Apple M4. On Tempest 3000, a slot saved with the CHD has been reopened from its equivalent ISO in a fresh RetroArch session. The first frame after loading shows the captured picture; with Run-Ahead and netplay the next field runs at once, and the machine runs at the pace that RetroArch gives it. Run-Ahead runs two fields a frame or more: on Apple M4 a field of Tempest 3000 (Samsung DVD-N501) or Space Invaders XL (Nuance BIOS) takes 14 to 15 ms, so with Run-Ahead 1 these games run at about 55% of full speed with one instance and 55 to 80% with the second instance.
+Use **Quick Menu → Save State / Load State** to save and resume the machine, with every **BIOS** value. With the two that have the Samsung player a slot holds the player too: its board, flash and EEPROM, the drive and its tray, the front panel, the remote, the MPEG hardware and the picture on screen, in a game, a film, a menu, a Video CD or an audio CD. A slot belongs to its BIOS value and its disc: with another BIOS value it is refused with a notice such as "Save State from Nuance BIOS (Game Only) not supported with BIOS: Samsung DVD-N501 (Full Player Experience)", and with another program RetroArch reports that it could not load it. With several discs (an `.m3u`, or discs added with Load New Disc) the slot's disc goes back into the drive; a disc that is not in the list is refused. Renaming a file does not change its identity. The player goes on with the DVD region and the TV system the slot was saved with, until Restart. The player's settings come back with the slot and go to the settings file when the player next stores them. With **DVD Video Decoder** set to **FFmpeg (Faster)** the film's picture stays still after loading until the next picture that FFmpeg can decode on its own, about a quarter of a second on the test disc. Slots of earlier builds (before slot revision 20, 22 December 2026) are refused. Saving takes 3 to 5 ms and loading 4 to 6 ms on Apple M4. The core reports slots of 24 MB, the same for the whole session; the machine fills 7 to 16 MB of them with the discs tested. A machine that does not fit is not saved, with the notice "Save State: the machine does not fit in the 24 MB of a slot, nothing saved". For **Rewind**, raise **Settings → Frame Throttle → Rewind → Rewind Buffer Size** above 24 MB (RetroArch's 20 MB does not hold one slot; each second of Rewind needs about 60 slots of changes). With Rewind on, Tempest 3000 (Samsung DVD-N501) and Space Invaders XL (Nuance BIOS) run at 65 to 86% of full speed on Apple M4. On Tempest 3000, a slot saved with the CHD has been reopened from its equivalent ISO in a fresh RetroArch session. The first frame after loading shows the captured picture; with Run-Ahead and netplay the next field runs at once, and the machine runs at the pace that RetroArch gives it. Run-Ahead runs two fields a frame or more: on Apple M4 a field of Tempest 3000 (Samsung DVD-N501) or Space Invaders XL (Nuance BIOS) takes 14 to 15 ms, so with Run-Ahead 1 these games run at about 55% of full speed with one instance and 55 to 80% with the second instance.
 
 A program's CD in the disc drive (Doom reads it through the HAL) resumes at the saved packet and machine cycle. Open BIOS files keep their NUON descriptor, access mode and byte position. Loading reopens regular files relative to the mounted program and checks their contents. Missing, changed or unreadable files prevent restoration. Loading a slot never recreates or truncates a backing file. When restoring MPEG playback, the decoder replays the saved cell up to the captured position. Later positions in long cells can take longer to load.
 

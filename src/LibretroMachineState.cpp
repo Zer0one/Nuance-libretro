@@ -140,9 +140,16 @@ void transfer(Stream &s, NuonEnvironment &machine)
             RestoreInterruptWaitMask(m.mpeIndex, wait);
         s.pages(m.dtrom, sizeof(m.dtrom));
         registers(s, m.reg_union);
-        registers(s, m.tempreg_union);
+        // tempreg_union is the copy of the registers that a packet reads while it changes them: set
+        // at the start of each packet that needs it, and of no use between packets. The engines keep
+        // it differently, so it is not part of the machine.
+        if constexpr (std::is_same_v<Stream, Read>)
+            std::memcpy(m.tempreg_union, m.reg_union, sizeof(m.tempreg_union));
+        // pcfetchnext is the target of a branch that is still to be taken, and of no use when none is
+        // (ecuSkipCounter 0): what is left there differs from engine to engine.
+        uint32 branchTarget = m.ecuSkipCounter ? m.pcfetchnext : 0;
         words(s, m.mpectl, m.excepsrc, m.excepclr, m.excephalten,
-              m.pcfetch, m.pcroute, m.pcexec, m.pcfetchnext,
+              m.pcfetch, m.pcroute, m.pcexec, branchTarget,
               m.intvec1, m.intvec2, m.intsrc, m.intclr, m.intctl, m.inten1,
               m.inten1set, m.inten1clr, m.inten2sel, m.xybase, m.uvbase,
               m.linpixctl, m.clutbase, m.sp, m.dabreak, m.odmactl, m.odmacptr,
@@ -152,6 +159,8 @@ void transfer(Stream &s, NuonEnvironment &machine)
         words(s, m.configa, m.configb, m.dcachectl, m.icachectl, m.vdmactla,
               m.vdmactlb, m.vdmaptra, m.vdmaptrb, m.ecuSkipCounter,
               m.interpretNextPacket, m.cycleCounter);
+        if constexpr (std::is_same_v<Stream, Read>)
+            m.pcfetchnext = branchTarget;
         if (m.HasCaches()) {
             if constexpr (std::is_same_v<Stream, Read>) m.CachesFromRegisters();
             for (MpeCache *cache : {&m.dataCache, &m.codeCache}) {

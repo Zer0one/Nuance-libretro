@@ -1295,6 +1295,8 @@ void GoToEntry(a64::Assembler &a, MPE &mpe, const Label &no, const bool bBranchT
   a.ldr(kT2.x(), Var(&mpe.cycleCounter));
   a.add(kT2.x(), kT2.x(), kT1.x());
   a.str(kT2.x(), Var(&mpe.cycleCounter));
+  a.ldr(kT1, a64::ptr(kAddr, offsetof(NativeCodeCacheEntry, nextVirtualAddress)));
+  a.str(kT1, Var(&mpe.nextInLine)); // the turn may end at a jump past its slice (MachineScheduler.cpp)
   a.str(kLinkPc, a64::ptr(kCcBase, (int32_t)((intptr_t)&mpe.pcexec - (intptr_t)&mpe.cc)));
   if(bBranchTaken)
     a.str(a64::wzr, Var(&mpe.ecuSkipCounter));

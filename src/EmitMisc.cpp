@@ -13,6 +13,14 @@ void Emit_NOP(EmitterVariables * const vars, const Nuance &nuance)
 
 void Emit_ExitBlock(const EmitterVariables * const vars)
 {
+  // The address after the packet that leaves: the MPE goes on there unless that packet jumps.
+  // The turn may end at a jump past its slice (MachineScheduler.cpp). A packet left to the
+  // interpreter is seen to by MPE::RunCompiledCode and MPE::FetchDecodeExecute.
+#ifdef USE_A64_JIT
+  vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->a64ExitInLine ? vars->a64ExitInLine : vars->pInstructionEntry->packet->pcroute, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->nextInLine));
+#else
+  vars->mpe->nativeCodeCache.X86Emit_MOVIM(vars->pInstructionEntry->packet->pcroute, x86MemPtr::x86MemPtr_dword, (uintptr_t)&(vars->mpe->nextInLine));
+#endif
 #ifdef USE_A64_JIT
   if(vars->a64ExitNotRun)
   {

@@ -119,6 +119,20 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with All Code (Game + BIOS), 27 at 100%).
 
 ### Changed
+- The four MPEs take turns by slices of 64 cycles of the machine clock, with
+  every CPU engine: a turn goes on to the first jump at or past the end of its
+  slice. The Arm64 compiler now gives the same machine as the interpreter,
+  whatever it has compiled, field by field and after a state is loaded, so
+  Run-Ahead, Rewind and netplay go on as the run they come from (in Tempest 3000
+  the sound differed in 21 to 29 fields of 60 after a load). Checked on 18 cases
+  with the three BIOS values: the same pictures, sound and state for 1,800 to
+  4,000 fields. Timing against the DVD-N501 recordings is unchanged (Space
+  Invaders XL, Doom, Tempest 3000). Speed on Apple M4 against the previous
+  build, Arm64 compiler: within 8% in eight cases of ten, the Riddick film 42%
+  faster, the opening film of Freefall 3050 A.D. 61% slower (MPE2 is interpreted
+  near each MPEG hardware interrupt). The x86 compiler follows the same turns; it
+  builds, and has not been run. The save state format changes (slot revision
+  20): older slots are refused.
 - Save states take 3 to 5 ms to save and 4 to 6 ms to load on Apple M4, in
   place of 107 and 110 ms (Tempest 3000 with Samsung DVD-N501), and hold 15 MB
   in place of 50. The checksum uses the CRC instructions of Arm64, with the same
@@ -506,6 +520,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 - Interpreter: a 4-bit pixel at x = 0 of a bilinear address took the nibble of
   the pixel addressed before it (Space Invaders XL with Nuance BIOS). The
   official core has the same fault.
+- Arm64 compiler: a MediaRead was delivered, and the MPEG hardware's interrupt
+  raised, at the end of a compiled block, later than with the interpreter
+  (Merlin Racing and Iron Soldier 3 with Nuance BIOS); and after a block that
+  ended at a jump with its delay slots, the saved state held the wrong address
+  for the next packet in memory.
 - Save states with Nuance BIOS: loading a slot rewrote the game's controller
   slot when the game had changed it, so the machine after a load differed from
   the one saved (Freefall 3050 A.D. during its opening film). A slot now holds

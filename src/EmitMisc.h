@@ -57,6 +57,9 @@ struct EmitterVariables
   // pending for as many packets as are still to run, plus the one the dispatcher takes off
   // at the end of this turn. Emit_ExitBlock does the multiplication: 1 becomes 3 or 2.
   uint32 a64ExitSlotBump = 0;
+  // Set where a block leaves at the end of a branch's delay slots: the address after the last packet
+  // run (past a no-op slot that the block leaves out). 0: after the packet that leaves.
+  uint32 a64ExitInLine = 0;
   // Set by SuperBlock::EmitCodeBlock where a block that leaves may go straight on to the next one:
   // for a block that can do so (a64Linkable), the target of the instruction's branch, if it has one.
   bool a64Linkable = false;

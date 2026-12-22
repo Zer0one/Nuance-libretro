@@ -60,7 +60,7 @@ extern uint32 waitLoopRunning;   // whose turn it is; 4: the devices
 extern uint64 waitLoopLimit;     // the first cycle at which a parked MPE's turn must be executed
 extern uint64 waitLoopDevicesDue; // the first one at which a round does more than turns
 void WaitLoopCheckLimits();
-void WaitLoopLook(MPE &mpe);
+void WaitLoopLook(MPE &mpe, uint32 packets, uint32 cycles);
 uint64 WaitLoopNextTurn(uint64 nextCycle, uint64 dueCycle);
 void WaitLoopCompare();
 
@@ -72,10 +72,10 @@ inline void WaitLoopRound(const uint64 schedulerCycle)
 }
 // Before the turn of this MPE.
 inline void WaitLoopTurnStarts(const uint32 mpeIndex) { waitLoopRunning = mpeIndex; }
-// After it, with its packets counted and its next turn set.
-inline void WaitLoopTurnEnded(MPE &mpe)
+// After it, with its packets counted and its next turn set: the turn's packets and cycles.
+inline void WaitLoopTurnEnded(MPE &mpe, const uint32 packets, const uint32 cycles)
 {
-    if (waitLoopActive) WaitLoopLook(mpe);
+    if (waitLoopActive) WaitLoopLook(mpe, packets, cycles);
 }
 // The turns of a round are over. nextCycle is the next turn of the MPEs that
 // run; returns the cycle of the next round. A parked MPE's turns make a round

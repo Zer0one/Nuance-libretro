@@ -1446,8 +1446,10 @@ void SuperBlock::A64EmitChainPacketEnd(NativeCodeCache &codeCache, const uint32 
       fetchedCodeEnd = savedEnd; // what comes after has not been this way
       fetchedBlock = savedBlock;
       vars->a64ExitNotRun = action.exitNotRun[e];
+      vars->a64ExitInLine = action.exitCodeEnd[e];
       Emit_ExitBlock(vars);
       vars->a64ExitNotRun = 0;
+      vars->a64ExitInLine = 0;
       codeCache.SetLabelPointer(0);
       codeCache.patchMgr.ApplyPatches();
     }

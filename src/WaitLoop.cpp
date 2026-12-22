@@ -45,11 +45,11 @@ constexpr uint32 MAX_PAUSE = 32;      // clock checks without a search, after se
 constexpr uint32 NO_PC = ~0u;
 constexpr uint32 CODE_BYTES = 128;    // decoding a packet looks at no more than this
 
-// Everything that a turn changes in the MPE itself, except local memory
+// Everything that a turn changes in the MPE itself, except local memory and the copy of the registers
+// that a packet reads (tempreg_union), set at its start
 struct MpeState {
     uint32 registers[48];
     uint32 sp, pcexec, ecuSkipCounter, interpretNextPacket;
-    uint32 scratch[48];         // these are set before each use
     uint32 pcroute, pcfetchnext;
 };
 
@@ -84,9 +84,11 @@ struct Loop {
     uint32 limit = 1;               // Search: turns from this reference state to the next
     uint64 packetsAtReference = 0;
     MpeState reference;
+    uint32 referenceSlicePlace = 0; // where in its slice the turn after the reference state begins
     uint32 failures = 0, pause = 0; // searches without use since the last useful one; Pause: clock checks left
 
     uint32 recorded = 0, attempts = 0;
+    uint32 recordSlicePlace = 0;
     const uint32 *reads[MAX_READS];
     uint32 values[MAX_READS];
     uint32 readCount = 0;
@@ -107,10 +109,16 @@ uint64 wokenNext = UINT64_MAX;      // next turn of the MPEs woken after their p
 
 template<class T> void copy(T &to, const T &from) { std::memcpy(&to, &from, sizeof(T)); }
 
+// Where in its slice of the clock the next turn of an MPE begins, in parts of a cycle. A turn ends at the
+// first jump past the end of its slice (MachineScheduler.cpp), so turns repeat only from the same place.
+uint32 SlicePlace(const uint32 index)
+{
+    return uint32((scheduler->nextMpeCycle[index] * MPE_TIME_PARTS + scheduler->mpeFraction[index]) % (MPE_SLICE_CYCLES * MPE_TIME_PARTS));
+}
+
 void Capture(MpeState &s, const MPE &m)
 {
     copy(s.registers, m.reg_union);
-    copy(s.scratch, m.tempreg_union);
     s.sp = m.sp;
     s.pcexec = m.pcexec;
     s.ecuSkipCounter = m.ecuSkipCounter;
@@ -122,7 +130,6 @@ void Capture(MpeState &s, const MPE &m)
 void Restore(MPE &m, const MpeState &s)
 {
     copy(m.reg_union, s.registers);
-    copy(m.tempreg_union, s.scratch);
     m.sp = s.sp;
     m.pcexec = s.pcexec;
     m.ecuSkipCounter = s.ecuSkipCounter;
@@ -393,6 +400,7 @@ void LookAt(Loop &l, uint32 index, uint32 pc, uint32 turns)
 void SetReference(Loop &l, const MPE &m)
 {
     Capture(l.reference, m);
+    l.referenceSlicePlace = SlicePlace(m.mpeIndex);
     l.packetsAtReference = perf_packets[m.mpeIndex];
     LookAt(l, m.mpeIndex, m.pcexec, l.limit);
 }
@@ -426,6 +434,7 @@ void Record(Loop &l, MPE &m)
 {
     l.phase = Phase::Record;
     l.recorded = 0;
+    l.recordSlicePlace = SlicePlace(m.mpeIndex);
     CaptureTurn(l, m);
     LookAt(l, m.mpeIndex, NO_PC, 1);
     m.bTurnNotRepeatable = false;
@@ -470,6 +479,13 @@ void Park(Loop &l, MPE &m)
     }
     l.packets = packets;
     l.period = time;
+    // Found from the same place in a slice, so the period is whole slices, unless the clock rate of the
+    // code changed on the way (MPE Clock Scope)
+    if (l.period % (MPE_SLICE_CYCLES * MPE_TIME_PARTS)) {
+        waitLoopActive &= ~(1u << m.mpeIndex);
+        Pause(l, m);
+        return;
+    }
     const uint64 startCycle = scheduler->nextMpeCycle[m.mpeIndex];
     l.start = startCycle * MPE_TIME_PARTS + scheduler->mpeFraction[m.mpeIndex];
     l.turnLimit = UINT64_MAX;
@@ -548,14 +564,14 @@ void Unpark(Loop &l, uint32 index)
         Pause(l, m);
 }
 
-void LookAtTurn(Loop &l, MPE &m)
+void LookAtTurn(Loop &l, MPE &m, const uint32 packets, const uint32 cycles)
 {
     switch (l.phase) {
         case Phase::Search:
             // Brent's cycle detection: the reference state moves on after 1, 2, 4 ... turns.
             if (m.pcexec == l.pc) {
                 --l.turnsLeft;
-                if (SameProgramState(m, l.reference)) {
+                if (SameProgramState(m, l.reference) && SlicePlace(m.mpeIndex) == l.referenceSlicePlace) {
                     l.turns = l.limit - l.turnsLeft;
                     l.packets = uint32(perf_packets[m.mpeIndex] - l.packetsAtReference);
                     Found(l, m);
@@ -571,8 +587,8 @@ void LookAtTurn(Loop &l, MPE &m)
             }
             break;
         case Phase::Record: {
-            l.turn[l.recorded].packets = uint32(m.cycleCounter);
-            l.turn[l.recorded++].cycles = m.TurnLength();
+            l.turn[l.recorded].packets = packets;
+            l.turn[l.recorded++].cycles = cycles;
             if (l.recorded < l.turns) {
                 CaptureTurn(l, m);
                 l.turnsLeft = 1;
@@ -581,7 +597,7 @@ void LookAtTurn(Loop &l, MPE &m)
             Turn &first = l.turn[0];
             MpeState now;
             Capture(now, m);
-            bool same = now.pcexec == first.state.pcexec && SameProgramState(m, first.state);
+            bool same = now.pcexec == first.state.pcexec && SameProgramState(m, first.state) && SlicePlace(m.mpeIndex) == l.recordSlicePlace;
             for (uint32 i = 0; same && i < l.writeCount; ++i) same = *l.writes[i] == first.written[i];
             if (!same) {
                 waitLoopActive &= ~(1u << m.mpeIndex);
@@ -664,10 +680,10 @@ void WaitLoopCompare()
     }
 }
 
-void WaitLoopLook(MPE &m)
+void WaitLoopLook(MPE &m, const uint32 packets, const uint32 cycles)
 {
     Loop &l = loops[m.mpeIndex];
-    if ((waitLoopActive & LOOKED_AT << m.mpeIndex) && (m.pcexec == l.pc || --l.turnsLeft == 0)) LookAtTurn(l, m);
+    if ((waitLoopActive & LOOKED_AT << m.mpeIndex) && (m.pcexec == l.pc || --l.turnsLeft == 0)) LookAtTurn(l, m, packets, cycles);
     if (waitLoopActive & WAIT_LOOP_WATCHED) WaitLoopCompare();
 }
 

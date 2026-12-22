@@ -23,6 +23,11 @@ static_assert(MpeCycleParts(100) == 120 && MpeCycleParts(125) == 96 && MpeCycleP
 // Of the field that runs: the scheduler takes the option at the start of each.
 extern uint32 mpeCycleParts;
 
+// The turns of the MPEs follow slices of the machine clock: a turn that begins in a slice goes on to the
+// first jump at or past the slice's end, whichever engine runs it (MachineScheduler.cpp), so that what
+// the MPEs do does not depend on which of their code is compiled.
+constexpr uint32 MPE_SLICE_CYCLES = 64;
+
 // Samsung DVD-N501: MPE Clock Scope, the core option, [MpeClockScope] in nuance.cfg for the app. With
 // the Samsung DVD-N501 firmware (LLE), Game Code Only (the default) keeps the firmware's resident code at
 // the real clock, as the player's hardware: the kernel, BIOS and HAL in the top megabyte of system RAM.

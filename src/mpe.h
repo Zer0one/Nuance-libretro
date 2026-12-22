@@ -371,6 +371,7 @@ public:
   // The registers without a case of their own are those from mpectl to vdmaptrb, by their index
   bool HasControlRegister(const uint32 address) const { return (address >> 4) <= (uint32)(&vdmaptrb - &mpectl); }
   uint32 pcfetchnext;
+  uint32 nextInLine = 0;  // the address after the last packet run, in memory: pcexec differs after a jump (MachineScheduler.cpp)
   //uint32 prevPcexec;
   uint32 breakpointAddress;
   uint32 ecuSkipCounter;
@@ -419,6 +420,7 @@ public:
 
   // What external memory costs (MemoryWaits.h). Within reach of the same register as a64Banks
   uint32 waitCycles = 0;           // of the present turn, beyond its packets
+  uint32 sliceCyclesLeft = 0;      // of the slice when the turn began (MachineScheduler.cpp); 0: a64ChainPackets
 
   // A branch in the ",nop" form has no delay slots: when it is taken the MPE is idle for the two cycles that
   // they would take (VM Labs, NUON Multi-Media Architecture, rev. 26, p. 24; measured on a DVD-N501 by nuon-probe).

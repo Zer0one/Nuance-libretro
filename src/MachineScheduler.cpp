@@ -317,39 +317,67 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
                         continue;
                     if (nextMpeCycle[i] <= schedulerCycle) {
                         if constexpr (waitLoops) WaitLoopTurnStarts(i);
-                        for (uint64 alone = 0;;) {
-                            const uint32 turnPc = mpe.pcexec; // the turn's time follows its first packet's code
+                        for (;;) {
+                            const uint64 turnStart = schedulerCycle;
+                            // A turn goes on to the first jump at or past the end of its slice (MPE_SLICE_CYCLES):
+                            // a packet after which the MPE does not go on with the next one in memory (a branch
+                            // that is taken, at the end of its delay slots, a call, a return). Compiled code can
+                            // stop only there, at the end of a block, so every engine stops there. The turn runs
+                            // in steps, a packet for the interpreter, compiled code for the JIT, and each step
+                            // begins at its own cycle. A step that gives the round something to do (a message on
+                            // the bus, an interrupt for an MPE, the disc drive's answer) ends the turn, so that
+                            // it is done at once: the Samsung firmware waits only so long for the board's
+                            // answers. The devices' own deadlines do not end a turn, so that its length depends
+                            // on the MPE alone and an MPE in a wait loop is parked alike (WaitLoop.h).
+                            const uint64 sliceEnd = (schedulerCycle / MPE_SLICE_CYCLES + 1) * MPE_SLICE_CYCLES;
+                            uint32 turnPackets = 0, turnCycles = 0;
 #ifdef USE_A64_JIT
-                            const auto turn = mpe.RunCompiledTurn();
-                            if (turn == MPE::CompiledTurn::None) mpe.FetchDecodeExecute();
+                            bool compiled = false;
+#endif
+                            uint64 next;
+                            for (;;) {
+                                const uint32 turnPc = mpe.pcexec; // the step's time follows its first packet's code
+                                const uint32 stepParts = MpeCyclePartsAt(turnPc);
+                                const uint64 now = schedulerCycle * MPE_TIME_PARTS + mpeFraction[i], end = sliceEnd * MPE_TIME_PARTS;
+                                // Past the end, compiled code runs a block at a time, to the jump that ends the turn
+                                mpe.sliceCyclesLeft = now < end ? uint32((end - now + stepParts - 1) / stepParts) : 1;
+                                const uint32 commBefore = nuonEnv.pendingCommRequests;
+                                const LONG interruptsBefore = nuonEnv.schedule_intsrc;
+                                const unsigned cdiBefore = nuonEnv.busConfig.pendingCdiReceiver;
+#ifdef USE_A64_JIT
+                                const auto step = mpe.RunCompiledTurn();
+                                if (step == MPE::CompiledTurn::None) mpe.FetchDecodeExecute();
+                                else compiled = true;
 #else
-                            mpe.FetchDecodeExecute();
+                                mpe.FetchDecodeExecute();
 #endif
-                            const uint32 packets = mpe.cycleCounter;
-                            perf_packets[i] += packets;
-                            const uint64 parts = mpeFraction[i] + uint64(mpe.TurnLength()) * MpeCyclePartsAt(turnPc);
-                            mpeFraction[i] = uint32(parts % MPE_TIME_PARTS);
-                            const uint64 next = nextMpeCycle[i] = schedulerCycle + parts / MPE_TIME_PARTS;
-#ifdef USE_A64_JIT
-                            const uint32 waitLoopsBefore = waitLoopActive;
-#endif
-                            if constexpr (waitLoops) WaitLoopTurnEnded(mpe);
-                            // A faster MPE that still has time in this cycle uses it now, before the
-                            // others' turns: a parked one is taken to have done so too (WaitLoop.cpp).
-                            if (next == schedulerCycle) {
-                                if (nextMpeCycle[i] != next || !(mpe.mpectl & MPECTRL_MPEGO) || (i == 3 && nuonEnv.MPE3wait_fieldCounter) ||
+                                const uint32 packets = uint32(mpe.cycleCounter), length = mpe.TurnLength();
+                                perf_packets[i] += packets;
+                                turnPackets += packets;
+                                turnCycles += length;
+                                const uint64 parts = mpeFraction[i] + uint64(length) * stepParts;
+                                mpeFraction[i] = uint32(parts % MPE_TIME_PARTS);
+                                next = nextMpeCycle[i] = schedulerCycle + parts / MPE_TIME_PARTS;
+                                if ((next >= sliceEnd && mpe.pcexec != mpe.nextInLine) || nuonEnv.pendingCommRequests != commBefore || nuonEnv.schedule_intsrc != interruptsBefore ||
+                                    nuonEnv.busConfig.pendingCdiReceiver != cdiBefore || !(mpe.mpectl & MPECTRL_MPEGO) || (i == 3 && nuonEnv.MPE3wait_fieldCounter) ||
                                     (nuonEnv.debugCtrl & NuonEnvironment::SystemReset))
                                     break;
-                                alone = 0;
-                                continue;
+                                schedulerCycle = next;
                             }
+                            mpe.sliceCyclesLeft = 0;
+                            // The round goes on at the start of the last turn run, as without the steps: an MPE that
+                            // this one has started runs in the round of the turn that started it.
+                            schedulerCycle = turnStart;
+                            // The turn as a whole, as the state keeps it: the same for every engine
+                            mpe.cycleCounter = turnPackets;
+                            mpe.waitCycles = 0;
+                            if constexpr (waitLoops) WaitLoopTurnEnded(mpe, turnPackets, turnCycles);
 #ifdef USE_A64_JIT
-                            if (turn == MPE::CompiledTurn::None) break;
-                            if (!alone || turn == MPE::CompiledTurn::Effects || waitLoopActive != waitLoopsBefore) {
-                                if (nextMpeCycle[i] != next) break; // parked
-                                alone = std::min({TurnsAloneUntil(i), nextCycle, waitLoopLimit, paced ? pace.limit : UINT64_MAX});
-                            }
-                            if (next >= alone) break;
+                            // The next turns of a compiled MPE that come before anything else (TurnsAloneUntil)
+                            // run here, without a round each: the round would give them to this MPE all the same
+                            if (!compiled || (nuonEnv.debugCtrl & NuonEnvironment::SystemReset)) break;
+                            if (nextMpeCycle[i] != next) break; // parked
+                            if (next >= std::min({TurnsAloneUntil(i), nextCycle, waitLoopLimit, paced ? pace.limit : UINT64_MAX})) break;
                             schedulerCycle = next;
 #else
                             break;
