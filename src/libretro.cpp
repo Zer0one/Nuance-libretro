@@ -82,6 +82,10 @@ static bool emuThreadWanted = false;
 static bool fastForward = false;
 enum class StateResume { Running, PresentSavedPicture, ResumeClock };
 static StateResume stateResume = StateResume::Running;
+// Frames since Run-Ahead or netplay last loaded a state. Meanwhile the frontend runs more fields than
+// host time allows and paces them itself: the machine runs as in an unlimited fast forward.
+static unsigned framesSinceFrontendLoad = ~0u;
+constexpr unsigned FRONTEND_LOAD_FRAMES = 8;
 
 static void CancelStateResume()
 {
@@ -2359,9 +2363,12 @@ void retro_run(void)
     environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &optionsChanged);
     if (optionsChanged) NoticeSamsungOnlyOptions();
     optionsPending |= optionsChanged;
-    bool requestedFastForward = false;
-    if (!environ_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &requestedFastForward))
-        requestedFastForward = false;
+    bool frontendFastForward = false;
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_FASTFORWARDING, &frontendFastForward))
+        frontendFastForward = false;
+    const bool frontendLoads = framesSinceFrontendLoad < FRONTEND_LOAD_FRAMES;
+    if (framesSinceFrontendLoad < FRONTEND_LOAD_FRAMES) ++framesSinceFrontendLoad;
+    const bool requestedFastForward = frontendFastForward || frontendLoads;
     const bool presentSavedPicture = stateResume == StateResume::PresentSavedPicture;
     if (stateResume == StateResume::ResumeClock) {
         SetFrameClock(requestedFastForward || emuThreadWanted);
@@ -2372,7 +2379,9 @@ void retro_run(void)
         if (!presentSavedPicture) SetFrameClock(requestedFastForward || emuThreadWanted);
         fastForward = requestedFastForward;
     }
-    if (fastForward) {
+    if (fastForward && !frontendFastForward) {
+        fastClockRate = 0.0;
+    } else if (fastForward) {
         retro_throttle_state throttle{};
         fastClockRate = environ_cb(RETRO_ENVIRONMENT_GET_THROTTLE_STATE, &throttle) &&
             throttle.mode == RETRO_THROTTLE_FAST_FORWARD && throttle.rate >= 0
@@ -2810,6 +2819,7 @@ bool retro_unserialize(const void *data, size_t size)
         context = RETRO_SAVESTATE_CONTEXT_NORMAL;
     const bool goOn = context != RETRO_SAVESTATE_CONTEXT_NORMAL;
     if (goOn) lastWorkerFieldUs = 0;
+    if (goOn) framesSinceFrontendLoad = 0;
     else StopEmuThread();
     bRun = true; // also after a firmware that stopped at an unemulated device
     SetFrameClock(true);

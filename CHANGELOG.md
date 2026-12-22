@@ -498,6 +498,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Run-Ahead: with Samsung DVD-N501 the screen stayed black. The machine follows
+  host time, and Run-Ahead loads a state and runs two fields every frame, so the
+  player never caught up. For eight frames after a load by Run-Ahead or netplay
+  the machine now runs at the pace that RetroArch gives it, as in fast forward.
 - Bedazzled with Samsung DVD-N501 and Nuance BIOS + Samsung Player: the chapter
   previews of Scene Selection showed the upper part of the film's picture only,
   enlarged. A small film window now shows the whole frame. The save state format
