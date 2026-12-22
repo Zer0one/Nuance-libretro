@@ -83,13 +83,13 @@ void SetGamepadButtons(unsigned port, uint16 buttons)
     controller[NuonGamepadSlot(port)].buttons = SwapBytes(buttons);
 }
 
-unsigned ReconcileLoadedGamepads()
+unsigned ReconcileLoadedGamepads(const bool (&savedConnected)[NUON_GAMEPAD_PORTS])
 {
   unsigned changed = 0;
   for (unsigned port = 0; controller && port < NUON_GAMEPAD_PORTS; ++port)
   {
-    const uint32 config = SwapBytes(controller[NuonGamepadSlot(port)].config);
-    if (((config & ~(uint32)CONTROLLER_CHANGED_BIT) != 0) == nuonGamepadConnected[port]) continue;
+    // the ports of the save, not the program's memory, which a program may rewrite
+    if (savedConnected[port] == nuonGamepadConnected[port]) continue;
     AnnounceGamepad(port);
     changed |= 1u << port;
   }

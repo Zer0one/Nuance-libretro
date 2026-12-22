@@ -503,6 +503,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Save states with Nuance BIOS: loading a slot rewrote the game's controller
+  slot when the game had changed it, so the machine after a load differed from
+  the one saved (Freefall 3050 A.D. during its opening film). A slot now holds
+  the ports that had a controller (slot revision 19, older slots are refused),
+  and only a change of those since the save is announced to the game.
 - Run-Ahead: with Samsung DVD-N501 the screen stayed black. The machine follows
   host time, and Run-Ahead loads a state and runs two fields every frame, so the
   player never caught up. For eight frames after a load by Run-Ahead or netplay

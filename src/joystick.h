@@ -182,7 +182,7 @@ unsigned SetConnectedControllers(unsigned count);
 // firmware runs the board, else to the BIOS's controller slot. A stick is centred on the bus, a spinner stays.
 void SetGamepadButtons(unsigned port, uint16 buttons);
 // After a saved state is loaded: it holds the controllers of the moment it was saved.
-unsigned ReconcileLoadedGamepads();
+unsigned ReconcileLoadedGamepads(const bool (&savedConnected)[NUON_GAMEPAD_PORTS]);
 
 class MPE;
 

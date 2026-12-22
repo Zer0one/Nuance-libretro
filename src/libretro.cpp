@@ -2774,6 +2774,7 @@ bool retro_serialize(void *data, size_t size)
                             perfVidSyncTotal - p.turnGameFrame, p.spinnerIdleFrames};
     }
     input.controllerReady = controller != nullptr;
+    std::copy(std::begin(nuonGamepadConnected), std::end(nuonGamepadConnected), input.gamepadConnected);
     input.scoresReady = t3kScores::ready;
     SlotWrite written = SlotWrite::Failed;
     try {
@@ -2836,7 +2837,7 @@ bool retro_unserialize(const void *data, size_t size)
     stateResume = goOn ? StateResume::ResumeClock : StateResume::PresentSavedPicture;
     controller = input.controllerReady ? static_cast<ControllerData *>(
         nuonEnv.GetPointerToMemory(3, CONTROLLER_ADDRESS)) : nullptr;
-    ResetSpinners(ReconcileLoadedGamepads());
+    ResetSpinners(ReconcileLoadedGamepads(input.gamepadConnected));
     t3kScores::ready = input.scoresReady;
     t3kScores::framesUntilSave = t3kScores::kSaveInterval;
     return true;
