@@ -116,7 +116,9 @@ on the same with the other. Two things still follow the host: the speed of the
 processors when the host cannot keep up (above), and the time of day that
 Nuance BIOS (Game Only) gives a game, which is the host's clock, as in the
 official core. The x86 compiler of the Windows and Linux builds ends its turns
-the same way; it builds, but has not been run with this change.
+the same way; it builds, but has not been run with this change. On MPE2 Arm64
+compiled code also runs while the MPEG hardware works, up to the block that
+could reach the hardware's next interrupt.
 
 Options that matter here:
 

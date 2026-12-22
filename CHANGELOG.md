@@ -119,6 +119,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with All Code (Game + BIOS), 27 at 100%).
 
 ### Changed
+- Arm64 compiler: MPE2 runs compiled code while the MPEG hardware works, up to
+  the block that could reach its next interrupt, in place of being interpreted
+  a packet at a time for 367 cycles before each interrupt: the opening film of
+  Freefall 3050 A.D. takes 6.7 ms a field on Apple M4 in place of 9.8. The same
+  machine as the interpreter in the 18 cases.
 - The four MPEs take turns by slices of 64 cycles of the machine clock, with
   every CPU engine: a turn goes on to the first jump at or past the end of its
   slice. The Arm64 compiler now gives the same machine as the interpreter,
@@ -127,12 +132,12 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   the sound differed in 21 to 29 fields of 60 after a load). Checked on 18 cases
   with the three BIOS values: the same pictures, sound and state for 1,800 to
   4,000 fields. Timing against the DVD-N501 recordings is unchanged (Space
-  Invaders XL, Doom, Tempest 3000). Speed on Apple M4 against the previous
-  build, Arm64 compiler: within 8% in eight cases of ten, the Riddick film 42%
-  faster, the opening film of Freefall 3050 A.D. 61% slower (MPE2 is interpreted
-  near each MPEG hardware interrupt). The x86 compiler follows the same turns; it
-  builds, and has not been run. The save state format changes (slot revision
-  20): older slots are refused.
+  Invaders XL, Doom, Tempest 3000). Speed on Apple M4 against the build before
+  the slices, Arm64 compiler, over the first 3,000 fields: within 6% in seven
+  cases of ten, the Riddick DVD 9% slower, the opening film of Freefall 3050
+  A.D. 12% slower, Iron Soldier 3 with Nuance BIOS 21% slower. The x86 compiler
+  follows the same turns; it builds, and has not been run. The save state format
+  changes (slot revision 20): older slots are refused.
 - Save states take 3 to 5 ms to save and 4 to 6 ms to load on Apple M4, in
   place of 107 and 110 ms (Tempest 3000 with Samsung DVD-N501), and hold 15 MB
   in place of 50. The checksum uses the CRC instructions of Arm64, with the same

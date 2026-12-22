@@ -68,7 +68,8 @@ static inline bool MediaDeliveryDue(const uint32 mpeIndex)
 // interpreter raises its interrupt after the packet that reaches them. Compiled code runs only where
 // no block can: a block takes at most three cycles a packet, as compiled code on MPE2 waits for
 // nothing but the dead cycles of a jump (MPE2 has no caches, and DMA waits are BIOS calls).
-static constexpr int64 MPEG_NEAR_CYCLES = (MAX_SUPERBLOCK_PACKETS + 2) * (1 + MPE::DEAD_CYCLES) + 1;
+static constexpr int64 MpegReach(const uint32 packets) { return (int64)(packets + 2) * (1 + MPE::DEAD_CYCLES) + 1; }
+static constexpr int64 MPEG_NEAR_CYCLES = MpegReach(MAX_SUPERBLOCK_PACKETS); // of the longest block
 
 // The cycles of MPE2 that the turn has left before the MPEG hardware's next interrupt
 static inline int64 MpegCyclesLeft(const MPE &mpe)
@@ -2071,8 +2072,7 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
     // A mask cleared a packet ago: the top of FetchDecodeExecute lets one more run before it looks
     if((intctl & INTCTL_HOLD) || (!ecuSkipCounter && InterruptDue()))
       return A64END_INTERRUPT;
-    if(MpegCyclesLeft(*this) <= MPEG_NEAR_CYCLES) // the interpreter goes on, a packet at a time
-      return A64END_EFFECTS;
+    const int64 mpegLeft = MpegCyclesLeft(*this); // within reach, the interpreter goes on, a packet at a time
 
     // (pcexec itself is only touched once the code there is known to run, so that
     // stopping here leaves exactly the state that the next turn is to find.)
@@ -2104,15 +2104,17 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
         noBlockLookup = lookup;
         return A64END_NO_BLOCK;
       }
+      if(mpegLeft <= MpegReach(pBlock->numPackets))
+        return A64END_EFFECTS;
       pcexec = pc;
       cycleCounter += pBlock->numPackets;
       packetsRun += pBlock->numPackets;
       // The block goes on to the next ones by itself where it can (NativeCodeCache::A64_LinkTo), within the
       // budget, unless something is there that has to be looked at before each of them: a breakpoint, or in the
       // IRAM a part that has been written to. MPE3 has such a part for as long as it runs code in main memory.
-      const int64 mpegLeft = MpegCyclesLeft(*this) - MPEG_NEAR_CYCLES; // linked blocks stay that far from the MPEG hardware's interrupt
-      const int32 left = (breakpointAddress || A64_COUNTING || (bInIram && invalidateRegionStart <= invalidateRegionEnd) || mpegLeft <= 0) ? 0 :
-                         (int32)std::min<int64>((int64)budget - packetsRun - waitCycles, mpegLeft);
+      const int64 linkMpegLeft = (mpegLeft - MpegReach(pBlock->numPackets) - MPEG_NEAR_CYCLES) / (1 + MPE::DEAD_CYCLES);
+      const int32 left = (breakpointAddress || A64_COUNTING || (bInIram && invalidateRegionStart <= invalidateRegionEnd) || linkMpegLeft <= 0) ? 0 :
+                         (int32)std::min<int64>((int64)budget - packetsRun - waitCycles, linkMpegLeft);
       const uint32 waitedBefore = waitCycles;
       a64LinkLeft = left;
       nextInLine = pBlock->nextVirtualAddress; // a block that it goes on to sets its own
@@ -2137,6 +2139,8 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
        !(ecuSkipCounter || (entry.packetInfo & PACKETINFO_NEVERCOMPILE)))
       return A64END_NO_BLOCK;
     if(packetsRun && entry.a64PacketEffects)
+      return A64END_EFFECTS;
+    if(mpegLeft <= MpegReach(1))
       return A64END_EFFECTS;
     const uint32 lastInLine = nextInLine, lastRoute = pcroute;
     pcexec = pcroute = nextInLine = entry.pcroute;
