@@ -245,6 +245,14 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
     Freefall 26%, Interactive Sampler 17%, Space Invaders XL 14%, Merlin Racing
     12%, Iron Soldier 3 9%, Tempest 3000 6%, Ballistic and Jjangguneun the same.
   - Save states hold the caches (slot revision 5): earlier slots are refused.
+- Arm64 JIT: a conditional branch with a branch that is always taken (`rts`,
+  `bra`) in a delay slot is compiled into the block: the pixel loops of
+  Jjangguneun Monmallyeo 3 and the Interactive Sampler no longer go through the
+  C++ loop at every packet. The machine's state is the same, field by field.
+  Slowest stretch: Jjanggu from 91% to 134% of real time with Nuance BIOS and
+  from 85% to 125% with Samsung DVD-N501, the Sampler from 94% to 100%, Space
+  Invaders XL with Samsung DVD-N501 from 148% to 175%. `NUANCE_A64_SLOT_ALWAYS=0`
+  turns it off.
 - Arm64 JIT: a block goes straight on to the next one instead of returning to
   the C++ loop in between, with every check that ends a turn kept. The machine's
   state is the same, field by field. On top of the shorter code below, over the

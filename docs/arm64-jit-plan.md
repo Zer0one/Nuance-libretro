@@ -761,6 +761,18 @@ With them in blocks turns end elsewhere; 900 fields took 7% less time in Space
 Invaders XL, but 14% more in Iron Soldier 3, 5% more in the Riddick film and
 about 2% more in Merlin Racing and Tempest 3000.
 
+Done on 23 December, with blocks going on to one another: `A64ClassifySlotPacket`
+takes such a branch as it takes a delayed conditional one (switch
+`NUANCE_A64_SLOT_ALWAYS`, default 1). In a slot a branch is evaluated only
+while no earlier branch was taken, so an always-taken branch there is, for the
+chain, a conditional branch whose condition is always true. Turns end where they
+ended before: pictures and sound are the same as with the previous core in every
+field of 18 cases of 1500 fields, and as with the interpreter. Jjanggu went from
+91% to 134% of real time with Nuance BIOS and from 85% to 125% in LLE, the
+Sampler from 94% to 100%, Space Invaders XL in LLE from 148% to 175%; no disc
+was slower. The 18 December code is gone; its turns ended elsewhere, so Iron
+Soldier 3 most likely did other work, not slower work.
+
 When comparing states between cores: a field also ends after 300 ms of host
 time (`src/MachineScheduler.cpp`), so a busy host can make two runs of the same
 core differ.

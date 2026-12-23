@@ -1214,6 +1214,8 @@ static void InitGuestWithSelectedEngine(bool bootMiniBios)
         a64CompileSlotBranches = (unsigned)atoi(v);
     if (const char* const v = getenv("NUANCE_A64_NESTED_BRANCHES"))
         a64CompileNested = (unsigned)atoi(v);
+    if (const char* const v = getenv("NUANCE_A64_SLOT_ALWAYS"))
+        a64CompileSlotAlways = (unsigned)atoi(v);
     if (const char* const v = getenv("NUANCE_A64_SLOT_MEMORY"))
         a64CompileSlotMemory = (unsigned)atoi(v);
     if (const char* const v = getenv("NUANCE_A64_LINK_BLOCKS"))

@@ -1532,7 +1532,12 @@ void A64_DiffTest(const unsigned trials, const unsigned seed)
               for(int attempt = 0; attempt < 64 && !placedLength; attempt++)
               {
                 const uint32 got = PlacePacket(rng, mpe, mem, where, true, info);
-                if(got && ((kinds[q] == 1) ? ((info & PACKETINFO_BRANCH_NOP) != 0) : ((info & kBranchMask) == PACKETINFO_BRANCH_CONDITIONAL)))
+                // A delayed branch in a slot: a conditional one, or one that is always taken (rts, bra),
+                // which FetchSuperBlock takes with a64CompileSlotAlways. NUANCE_A64_DIFFTEST_SLOTALWAYS=0
+                // keeps to conditional ones, as the runs were made before.
+                static const bool bGenAlways = !(getenv("NUANCE_A64_DIFFTEST_SLOTALWAYS") && atoi(getenv("NUANCE_A64_DIFFTEST_SLOTALWAYS")) == 0);
+                const uint32 branchKind = info & kBranchMask;
+                if(got && ((kinds[q] == 1) ? ((info & PACKETINFO_BRANCH_NOP) != 0) : (branchKind == PACKETINFO_BRANCH_CONDITIONAL || (bGenAlways && branchKind == PACKETINFO_BRANCH_ALWAYS))))
                   placedLength = got;
               }
             }

@@ -1311,8 +1311,11 @@ void SuperBlock::UpdateDependencyInfo()
 #ifdef USE_A64_JIT
 // What a packet in a delay slot (or after one) is, for the branches-in-slots
 // shapes of FetchSuperBlock: 0 a packet with nothing in it that keeps a block
-// from being compiled, 1 a ",nop" branch (only that), 2 a delayed conditional
-// branch (only that), -1 anything else.
+// from being compiled, 1 a ",nop" branch (only that), 2 a delayed branch (only that:
+// a conditional one, or with a64CompileSlotAlways one that is always taken, such as
+// the "rts" that a pixel loop's "bra c0ne" has in its first slot), -1 anything else.
+// A branch in a slot is evaluated only while no earlier branch has been taken, and
+// one that is always taken is then taken: for the chain it is a conditional one.
 static bool A64PacketCanBail(const InstructionCacheEntry &packet)
 {
   if(packet.packetInfo & (PACKETINFO_MEMORY_INDIRECT | PACKETINFO_MEMORY_IO))
@@ -1383,7 +1386,8 @@ static int A64ClassifySlotPacket(const InstructionCacheEntry &packet)
     return -1;
   if(info & PACKETINFO_BRANCH_NOP)
     return 1;
-  if((info & (PACKETINFO_BRANCH_CONDITIONAL | PACKETINFO_BRANCH_ALWAYS | PACKETINFO_BRANCH_NOP)) == PACKETINFO_BRANCH_CONDITIONAL)
+  const uint32 kind = info & (PACKETINFO_BRANCH_CONDITIONAL | PACKETINFO_BRANCH_ALWAYS | PACKETINFO_BRANCH_NOP);
+  if(kind == PACKETINFO_BRANCH_CONDITIONAL || (a64CompileSlotAlways && kind == PACKETINFO_BRANCH_ALWAYS))
     return 2;
   return -1;
 }
