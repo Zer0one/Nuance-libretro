@@ -184,7 +184,7 @@ The title shows the nominal NUON field rate. **Output** counts completed fields 
 
 The Input options select a D-pad, a native NUON analog stick, or a spinner driven by the left stick or mouse. In spinner mode with Nuance BIOS (Game Only) and Nuance BIOS + Samsung Player, movement temporarily advertises a quadrature spinner to the game, and D-pad input takes priority immediately. With Samsung DVD-N501 (Full Player Experience) the controller has the spinner all the time, as on a real player, whose firmware asks what a controller is only when it is plugged in: Tempest 3000 is played with the spinner and the D-pad, but the starting level and the initials for the high scores are chosen with the stick or the mouse only. For the D-pad there, select the D-Pad profile. Of the ten games at hand only Tempest 3000 reads a spinner. Sensitivity, inertia and direction apply to spinner mode. Changing the profile updates the emulated controller, which a game may report as a controller change.
 
-**Quick Menu → Core Options → Input → Connected Controllers** sets how many controllers are plugged into the player: **1**, the default, or **2**. Select 2 for games with two players, such as Battle Mode in Space Invaders XL. It applies at once, with every **BIOS** value. RetroArch puts a controller in both ports whether you have one gamepad or two, and with Samsung DVD-N501 a second controller slows games down. With 2, Quick Menu → Controls → Port 2 Controls → Device Type → None still unplugs the second one. The official core has one controller only.
+**Quick Menu → Core Options → Input → Number of controllers connected** sets how many controllers are plugged into the player: **1**, the default, to **4**, the official core's option with its name and values. Select 2 for games with two players, such as Battle Mode in Space Invaders XL. Players 2 to 4 use RetroArch's ports 2 to 4: player 2 is on the player's second port, players 3 and 4 on a multi-controller adapter in the first (see Multiple controllers). It applies at once. RetroArch puts a controller in every port whether you have one gamepad or more. Quick Menu → Controls → Port N Controls → Device Type → None still unplugs that controller, player 1's too; in the official core player 1 is always connected. Samsung DVD-N501 (Full Player Experience) takes 2 at most, one on each port of the player, as its firmware talks to the controllers itself and an adapter is not modelled: 3 or 4 is refused there with a notice, such as "Number of controllers connected: 4 not supported with BIOS: Samsung DVD-N501 (Full Player Experience)", and players 1 and 2 play. A second controller slows games down with that value. Every controller has the Controller Profile Type, the spinner too; in the official core players 2 to 4 have a plain pad, with the stick only in NUON Analog Stick. A save state keeps the controllers that were connected when it was saved.
 
 **Quick Menu → Core Options → Input → Samsung DVD-N501: Infrared Remote (Restart)** applies to the two values of **BIOS** with the Samsung player. The Samsung firmware lists the player's infrared remote as a controller, in the first slot of the controller array that games read, from power on and at every controller scan. A game that counts controllers counts it too: Merlin Racing (Arcade) offers a second player with one gamepad. **Connected (Default)** keeps the firmware as it is; **Not Connected** leaves that slot empty, as with the Nuance BIOS, by skipping the firmware's two stores in the copy of its flash (`src/hal_n501.cpp`). The remote's keys (L3, R3, the keyboard) still work the player either way. With Nuance BIOS + Samsung Player games run on the Nuance BIOS and never see the remote. A save state keeps the firmware it was saved with until Restart.
 
@@ -603,7 +603,10 @@ Exit codes: 0 ran all frames, 2 load failed, 3 all MPEs halted, 4 breakpoint (`-
 1500 end                     # stop here
 ```
 
-Buttons: `UP DOWN LEFT RIGHT A B START NUON L R C_UP C_DOWN C_LEFT C_RIGHT`.
+Buttons: `UP DOWN LEFT RIGHT A B START NUON L R C_UP C_DOWN C_LEFT C_RIGHT`. They are player 1's unless
+the first word after the command is `p2`, `p3` or `p4` (`700 press p2 START`). Every player
+the script uses is connected from the start; `--players N` connects N controllers whether or not the
+script uses them (see Multiple controllers).
 
 ## printf Debugging (kprintf) Support
 
@@ -869,7 +872,7 @@ of the full fleet:
 
 The LLE column is with one controller connected, as in the recording. The
 player's firmware exchanges about 23 messages a field with each controller, on the
-MPE that runs the game: with two (**Connected Controllers**), a step takes 11 to
+MPE that runs the game: with two (**Number of controllers connected**), a step takes 11 to
 14% longer in LLE.
 
 Not modelled, for want of a measurement: the
@@ -1137,6 +1140,56 @@ button on the "Set up USB game controllers" control panel widget. Note the
 buttons in the config file are indexed from zero, while the numbering in the
 control panel widget starts at 1.
 
+### Multiple controllers
+
+Up to four controllers are supported. A NUON console has two controller ports, and
+a multi-controller adapter adds more pads to a port. Games see each controller as a
+slot in the BIOS's controller array (`_Controller[]`; slot 0 is the IR remote):
+
+| Player | Slot | On real hardware |
+|--------|------|------------------|
+| 1 | 1 | first port |
+| 2 | 5 | second port |
+| 3 | 2 | second pad of an adapter in the first port |
+| 4 | 3 | third pad of an adapter in the first port |
+
+Player 1 is always connected. Connecting or disconnecting another controller sets its
+slot's `changed` bit, and the game then calls `_DeviceDetect` to read the new state.
+
+- **Windows**: in Configure Input, choose a player, then that player's joystick and
+  buttons. Players 2 to 4 count as connected only if they have a joystick or a key
+  set. Several players can share the keyboard, each with their own keys, and one
+  key can be set for several buttons. The default buttons for players 2 to 4 suit an
+  Xbox-style pad:
+
+  | NUON | Pad |
+  |------|-----|
+  | D-pad | D-pad |
+  | A, B | B, A |
+  | C-Up, C-Left | Y, X |
+  | C-Right, C-Down | right stick right, down |
+  | L, R | shoulder buttons |
+  | Start, NUON | Start, Back |
+
+- **Linux**: keyboard only. In the Input Mapping panel, choose a player and bind their
+  keys. Players 2 to 4 count as connected only if they have a key set; "Reset to
+  defaults" clears their keys.
+- **libretro**: the `Number of controllers connected` core option (1 to 4, default 1).
+  Players 2 to 4 use the frontend's ports 2 to 4, with the same button layout as port 1.
+  A port set to no device is not connected.
+  In this fork Device Type None also unplugs player 1, every controller has the
+  Controller Profile Type, and Samsung DVD-N501 (Full Player Experience) takes
+  players 1 and 2 only (see Input options).
+- **macOS app**: as Linux, without the panel: players 2 to 4 count as connected only
+  if their `[Controller<n>Mappings]` in nuance.cfg have a key. With Samsung DVD-N501
+  (`[System]` N501) players 1 and 2 go to the player's two ports, and Z changes
+  nothing, as the keyboard is already the remote.
+- **nuance-cli**: `--players N`, or `p2` to `p4` in a script.
+
+nuance.cfg holds a `[Controller<n>Mappings]` and a `[Controller<n>GUID]` section
+for each player `<n>` from 1 to 4, in the format above. A zero GUID is no
+joystick (player 1 then takes the first one found).
+
 ### Spinner
 
 Controller 1 can also report a spinner (a quadrature dial, as on an arcade cabinet), driven
@@ -1171,6 +1224,7 @@ At the moment the emulator is hardwired to assume an Aries 2 generation chip.
 ## History
 
 **version 0.6.8:**
+- Add up to four controllers: player 2 on the second port, players 3 and 4 on an adapter on the first (see Multiple controllers). Windows: a joystick and bindings per player in Configure Input; Linux: per-player keys in the Input Mapping panel; libretro: a core option for the number of controllers, and ports 2 to 4; nuance-cli: `--players N` and `p2`-`p4` in scripts
 - Various libretro related enhancements/fixes (audio buffering, black screen fix, arm build support (which results in Android, macOS, tvOS builds))
 - Add macOS (Apple silicon) support as a libretro core, see Installation (macOS)
 - Add an Arm64 dynamic compiler, used by Arm64 builds when `[Arm64NativeCode]` in nuance.cfg allows it (`Auto`: on for Apple silicon and Android); Tempest 3000 now runs at the original hardware's speed on an M4 Pro

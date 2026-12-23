@@ -372,7 +372,7 @@ struct SpinnerState {
     void Apply(unsigned port, ControllerData &pad);
     void ApplyToBus(unsigned port, AriesControllerBus::Input &input);
 };
-static std::array<SpinnerState, NUON_GAMEPAD_PORTS> spinners;
+static std::array<SpinnerState, MAX_PLAYERS> spinners;
 
 static float LeftStick(unsigned port, unsigned axis)
 {
@@ -672,15 +672,15 @@ static const char* CoreOption(const char* key, const char* fallback)
     return fallback;
 }
 
-static void ResetSpinners(unsigned ports)
+static void ResetSpinners(unsigned players)
 {
-    for (unsigned port = 0; port < spinners.size(); ++port)
-        if (ports & (1u << port)) spinners[port] = {};
+    for (unsigned player = 0; player < spinners.size(); ++player)
+        if (players & (1u << player)) spinners[player] = {};
 }
 
 static void ApplyInputOptions()
 {
-    ResetSpinners(SetConnectedControllers(strcmp(CoreOption("nuance_connected_controllers", "1"), "2") ? 1 : 2));
+    ResetSpinners(SetConnectedControllers((unsigned)std::clamp(atoi(CoreOption("nuance_players", "1")), 1, (int)MAX_PLAYERS)));
     extern bool nuonControllerAnnounceAtBoot;
     nuonControllerAnnounceAtBoot = strcmp(CoreOption("nuance_skip_controller_message", "disabled"), "enabled") != 0;
     const char* value = CoreOption("nuance_controller", "d-pad only");
@@ -696,9 +696,9 @@ static void ApplyInputOptions()
         nuonControllerProperties = properties;
         nuonControllerSpinner = wanted == CONTROL_STICK;
         spinners = {};
-        for (unsigned port = 0; controller && port < NUON_GAMEPAD_PORTS; ++port) {
-            if (nuonGamepadConnected[port]) {
-                ControllerData &pad = controller[NuonGamepadSlot(port)];
+        for (unsigned player = 0; controller && player < MAX_PLAYERS; ++player) {
+            if (PlayerConnected(player)) {
+                ControllerData &pad = controller[PlayerSlot(player)];
                 pad.d1.xAxis = pad.d2.yAxis = pad.d5.spinner1 = 0;
                 pad.config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT | properties);
             }
@@ -803,10 +803,10 @@ static void PollRemoteKeys(uint16 padButtons)
     for (const auto &k : keys)
         if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, k.id)) held[count++] = k.vkey;
     // R3 is the player's POWER (AriesBoard.h), as the keyboard's O
-    if (nuonGamepadConnected[0] && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3))
+    if (PlayerConnected(0) && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3))
         held[count++] = 'O';
     // L3 is its DISC MENU, as the keyboard's M
-    if (nuonGamepadConnected[0] && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3))
+    if (PlayerConnected(0) && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3))
         held[count++] = 'M';
     for (unsigned digit = 0; digit < 10; ++digit)
         if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_0 + digit) ||
@@ -815,7 +815,7 @@ static void PollRemoteKeys(uint16 padButtons)
     PollPlayerRemoteKeys(held, count, padButtons);
 }
 
-static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &buttons, bool optionsChanged)
+static void ApplyFrontendInput(const std::array<uint16, MAX_PLAYERS> &buttons, bool optionsChanged)
 {
     if (optionsChanged) {
         ApplyInputOptions();
@@ -824,12 +824,13 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
     }
     if (PlayerFirmwareRunning())
         PollRemoteKeys(buttons[0]);
-    for (unsigned port = 0; port < buttons.size(); ++port)
-        SetGamepadButtons(port, buttons[port]);
+    for (unsigned player = 0; player < buttons.size(); ++player)
+        SetGamepadButtons(player, buttons[player]);
     if (nuonEnv.executePlayerFlash) {
-        for (unsigned port = 0; port < buttons.size(); ++port) {
+        // Players 1 and 2: one pad on each port of the controller bus
+        for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port) {
             auto &input = AriesControllerInput(port);
-            if (nuonGamepadConnected[port] && controlMode == CONTROL_NUON_ANALOG) {
+            if (PlayerConnected(port) && controlMode == CONTROL_NUON_ANALOG) {
                 auto axis = [&](unsigned id) -> uint8 {
                     const int value = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, id);
                     return uint8((value + 32768) >> 8);
@@ -837,15 +838,15 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
                 input.x = axis(RETRO_DEVICE_ID_ANALOG_X);
                 input.y = axis(RETRO_DEVICE_ID_ANALOG_Y);
             }
-            if (nuonGamepadConnected[port] && controlMode == CONTROL_STICK)
+            if (PlayerConnected(port) && controlMode == CONTROL_STICK)
                 spinners[port].ApplyToBus(port, input);
         }
         return;
     }
-    for (unsigned port = 0; controller && port < buttons.size(); ++port) {
-        if (nuonGamepadConnected[port]) {
-            ControllerData &pad = controller[NuonGamepadSlot(port)];
-            spinners[port].Apply(port, pad);
+    for (unsigned player = 0; controller && player < buttons.size(); ++player) {
+        if (PlayerConnected(player)) {
+            ControllerData &pad = controller[PlayerSlot(player)];
+            spinners[player].Apply(player, pad);
         }
     }
 }
@@ -859,6 +860,7 @@ static void ApplyFrontendInput(const std::array<uint16, NUON_GAMEPAD_PORTS> &but
 #define BIOS_SAMSUNG_PLAYER "Nuance BIOS + Samsung Player"
 #define BIOS_SAMSUNG_N501 "Samsung DVD-N501 (Full Player Experience)"
 #define DISC_ACCESS_MODE "Nuance BIOS: Disc Access Mode"
+#define PLAYERS_OPTION "Number of controllers connected"
 // The default value of the option: the original firmware. Without its dump the content is refused
 #define BIOS_DEFAULT "n501"
 
@@ -953,9 +955,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
           "Use the D-pad, emulate a spinner with the left stick or mouse, or use the native NUON analog axes. With Samsung DVD-N501 (Full Player Experience) the spinner is always connected: Tempest 3000 then takes only the spinner, not the D-pad, for the starting level and the initials.", nullptr, "input",
           {{ "d-pad only", "D-Pad" }, { "analog stick", "Spinner (Stick or Mouse)" },
            { "NUON analog stick (not for Tempest 3000)", "NUON Analog Stick" }}, "d-pad only" },
-        { "nuance_connected_controllers", "Connected Controllers", nullptr,
-          "Set how many controllers are plugged into the player. Select 2 for games with two players. With Samsung DVD-N501 a second controller slows games down, as its firmware talks to each one. Applies at once. Controls > Port > Device Type > None still unplugs a controller.",
-          nullptr, "input", {{ "1", "1" }, { "2", "2" }}, "1" },
+        { "nuance_players", PLAYERS_OPTION, nullptr,
+          "Set how many controllers are plugged into the player. Players 2 to 4 use ports 2 to 4; the third and fourth controllers are on a multi-controller adapter in the first port. Samsung DVD-N501 (Full Player Experience) takes up to 2, one on each port, and its firmware slows games down with the second. Applies at once. Controls > Port > Device Type > None still unplugs a controller.",
+          nullptr, "input", {{ "1", "1" }, { "2", "2" }, { "3", "3" }, { "4", "4" }}, "1" },
         { "nuance_skip_controller_message", "Skip Controller Change Message", nullptr,
           "Report connected controllers as already present at boot. Takes effect at the next boot.",
           nullptr, "input", {{ "disabled", "Disabled" }, { "enabled", "Enabled" }}, "disabled" },
@@ -1004,7 +1006,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_renderer", "Renderer (Reload Content); auto|opengl|software" },
         { "nuance_scanlines", "CRT Filter; config file|enabled|disabled" },
         { "nuance_controller", "Controller Profile Type; d-pad only|analog stick|NUON analog stick (not for Tempest 3000)" },
-        { "nuance_connected_controllers", "Connected Controllers; 1|2" },
+        { "nuance_players", PLAYERS_OPTION "; 1|2|3|4" },
         { "nuance_skip_controller_message", "Skip Controller Change Message; disabled|enabled" },
         { "nuance_spinner_sensitivity", "Spinner Sensitivity; 100%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|200%|300%|400%" },
         { "nuance_spinner_inertia", "Spinner Inertia; 100%|0%|10%|20%|30%|40%|50%|60%|70%|80%|90%|110%|120%|130%|150%|175%|200%" },
@@ -1042,10 +1044,10 @@ static void SetInputDescriptors(retro_environment_t cb, bool player)
         { RETRO_DEVICE_ID_JOYPAD_L2, "C-Down", "C-Down (Prev Chapter)" },
         { RETRO_DEVICE_ID_JOYPAD_R2, "C-Right", "C-Right (Search Fwd)" },
     };
-    static std::array<retro_input_descriptor, NUON_GAMEPAD_PORTS * std::size(buttons) + 3> desc;
+    static std::array<retro_input_descriptor, MAX_PLAYERS * std::size(buttons) + 3> desc;
     desc = {};
     size_t count = 0;
-    for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port)
+    for (unsigned port = 0; port < MAX_PLAYERS; ++port)
         for (const auto &button : buttons)
             desc[count++] = { port, RETRO_DEVICE_JOYPAD, 0, button.id, player && port == 0 ? button.player : button.pad };
     if (player) {
@@ -1066,7 +1068,8 @@ void retro_set_environment(retro_environment_t cb)
     RegisterCoreOptions(cb);
 
     static const retro_controller_description gamepad[] = {{"NUON Gamepad", RETRO_DEVICE_JOYPAD}};
-    static const retro_controller_info ports[] = {{gamepad, 1}, {gamepad, 1}, {nullptr, 0}};
+    static const retro_controller_info ports[] = {{gamepad, 1}, {gamepad, 1}, {gamepad, 1}, {gamepad, 1}, {nullptr, 0}};
+    static_assert(std::size(ports) == MAX_PLAYERS + 1, "a port for each player");
     cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void *)ports);
 
     SetInputDescriptors(cb, true);
@@ -1168,7 +1171,7 @@ void retro_deinit(void)
 
 void retro_set_controller_port_device(unsigned port, unsigned device)
 {
-    if (port >= NUON_GAMEPAD_PORTS)
+    if (port >= MAX_PLAYERS)
         return;
     ResetSpinners(SetGamepadPort(port, device == RETRO_DEVICE_JOYPAD || device == RETRO_DEVICE_ANALOG));
 }
@@ -1418,6 +1421,7 @@ static const struct { const char *key, *label; } samsungOnlyOptions[] = {
 };
 // The opposite: not used by the original firmware, whose BIOS reads through the drive
 static std::string discAccessModeValue;
+static std::string playersValue;
 static std::string samsungOnlyValues[sizeof(samsungOnlyOptions) / sizeof(samsungOnlyOptions[0])];
 static bool samsungSystemAtLoad;
 
@@ -1426,6 +1430,16 @@ static void CaptureSamsungOnlyOptions()
     for (size_t i = 0; i < std::size(samsungOnlyOptions); ++i)
         samsungOnlyValues[i] = CoreOption(samsungOnlyOptions[i].key, "");
     discAccessModeValue = CoreOption("nuance_disc_access_mode", "");
+    playersValue = CoreOption("nuance_players", "");
+}
+
+// The Samsung firmware talks to one controller on each port of the controller bus
+static void NoticePlayersOnBus()
+{
+    const int players = atoi(CoreOption("nuance_players", "1"));
+    if (!nuonEnv.executePlayerFlash || players <= (int)NUON_GAMEPAD_PORTS) return;
+    const std::string function = std::string(PLAYERS_OPTION ": ") + std::to_string(players);
+    NoticeNotSupported(function.c_str(), BIOS_SAMSUNG_N501);
 }
 
 static void NoticeSamsungOnlyOptions()
@@ -1442,6 +1456,11 @@ static void NoticeSamsungOnlyOptions()
     if (discAccessModeValue != access) {
         discAccessModeValue = access;
         if (nuonEnv.executePlayerFlash) NoticeNotSupported(DISC_ACCESS_MODE, BIOS_SAMSUNG_N501);
+    }
+    const char *players = CoreOption("nuance_players", "");
+    if (playersValue != players) {
+        playersValue = players;
+        NoticePlayersOnBus();
     }
 }
 
@@ -1859,6 +1878,7 @@ static bool LoadContent(std::string path, bool restarting)
         n501Flash.swap(flash);
         LoadSamsungSettings();
         ResetSamsungPlayer();
+        NoticePlayersOnBus();
         slotContentIdentified = IdentifySlotContent({});
         game_loaded = true;
         reportedTargetHz = VideoTargetHz();
@@ -2325,10 +2345,10 @@ void retro_run(void)
 
     // Input
     input_poll_cb();
-    std::array<uint16, NUON_GAMEPAD_PORTS> buttons{};
-    for (unsigned port = 0; port < buttons.size(); ++port)
-        if (nuonGamepadConnected[port])
-            buttons[port] = GetInputButtons(port);
+    std::array<uint16, MAX_PLAYERS> buttons{};
+    for (unsigned player = 0; player < buttons.size(); ++player)
+        if (PlayerConnected(player))
+            buttons[player] = GetInputButtons(player);
     static bool optionsPending = false; // the picture of a loaded state comes first
     bool optionsChanged = false;
     environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &optionsChanged);
@@ -2743,7 +2763,8 @@ bool retro_serialize(void *data, size_t size)
                             perfVidSyncTotal - p.turnGameFrame, p.spinnerIdleFrames};
     }
     input.controllerReady = controller != nullptr;
-    std::copy(std::begin(nuonGamepadConnected), std::end(nuonGamepadConnected), input.gamepadConnected);
+    for (unsigned player = 0; player < MAX_PLAYERS; ++player)
+        input.gamepadConnected[player] = PlayerConnected(player);
     input.scoresReady = t3kScores::ready;
     SlotWrite written = SlotWrite::Failed;
     try {

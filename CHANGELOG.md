@@ -26,9 +26,18 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   Type, with the left stick or the mouse. The controller has it all the time, as
   on a real player, so Tempest 3000 takes the starting level and the initials from
   the spinner only. The save state format changes: older slots are refused.
-- Connected Controllers, in Input: 1, the default, or 2, for every BIOS value.
-  RetroArch puts a controller in both ports, and with Samsung DVD-N501 the
-  second one slows games by 11 to 14%. **Games with two players now need 2.**
+- Number of controllers connected, in Input (from the official project's merge
+  of 26e2a46, which replaces this fork's Connected Controllers): 1, the default,
+  to 4, applied at once. Players 2 to 4 are on RetroArch's ports 2 to 4, in the
+  player's second port and on an adapter in the first. Samsung DVD-N501 (Full
+  Player Experience) takes 2 at most and refuses 3 or 4 with a notice; there the
+  second one slows games by 11 to 14%. **Games with two players need 2; an
+  options file with the former Connected Controllers starts with 1.** Device Type
+  None still unplugs a controller, player 1's too, and every controller has the
+  Controller Profile Type. The save state format changes: older slots are refused.
+- macOS app (merge of 26e2a46): keys per player, `[Controller<n>Mappings]` in
+  nuance.cfg; players 2 to 4 are connected when they have a key. With Samsung
+  DVD-N501 players 1 and 2 go to the player's ports, and Z changes nothing.
 - Samsung DVD-N501: Firmware Fixes (Restart), `[FirmwareFixes]` in the macOS
   app: Enabled, the default, corrects in memory the faults of the player's own
   firmware that were seen to do harm, Aggressive also those of the same kind in

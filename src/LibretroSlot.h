@@ -12,9 +12,9 @@ struct SlotSpinner {
     int idle;
 };
 struct SlotInput {
-    SlotSpinner spinner[NUON_GAMEPAD_PORTS];
+    SlotSpinner spinner[MAX_PLAYERS];
     bool controllerReady, scoresReady;
-    bool gamepadConnected[NUON_GAMEPAD_PORTS]; // the ports with a NUON controller when saved
+    bool gamepadConnected[MAX_PLAYERS]; // the players with a NUON controller when saved
 };
 
 // What a slot belongs to: another one refuses it. The boot file of the two BIOS values with the

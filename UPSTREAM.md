@@ -17,9 +17,9 @@ ported and credited in the commit message. Record every integration here.
 | --- | --- |
 | Repository | [andkrau/NuanceResurrection](https://github.com/andkrau/NuanceResurrection) |
 | Branch | `master` |
-| Integrated revision | `9defa27` (2026-12-15, "Merge pull request #165 from jim-edwards/backward-dma") |
-| How | Full merges: `1947764` up to `95e0e6c` (33 conflicts resolved), then the merge of `2382c4f` (18 commits; conflicts in `src/dma.cpp`, `src/video.cpp`, `src/joystick.cpp`, resolved as below), then the merge of `9defa27` (2 commits, no conflicts) |
-| Not yet integrated | Nothing, checked 2026-12-21 |
+| Integrated revision | `26e2a46` (2026-12-23, "Merge pull request #166 from Insomniac8/multi-controller") |
+| How | Full merges: `1947764` up to `95e0e6c` (33 conflicts resolved), then the merge of `2382c4f` (18 commits; conflicts in `src/dma.cpp`, `src/video.cpp`, `src/joystick.cpp`, resolved as below), then the merge of `9defa27` (2 commits, no conflicts), then the merge of `26e2a46` (2 commits; conflicts in `src/joystick.cpp`, `src/libretro.cpp`, `src/NuanceMain_linux.cpp`, resolved as below) |
+| Not yet integrated | Nothing, checked 2026-12-23 |
 | License | `License.txt` (non-commercial redistribution) |
 | Push | Disabled |
 
@@ -38,6 +38,29 @@ Merge of `9defa27`: official version of `src/dma.cpp` (`DMABiLinear`) and
 transfer starts at the given x and y and counts down (`6547ef9`, measured with
 nuon-probe on a DVD-N501). This fork's DMA times (`src/DmaTiming.cpp`) count
 the pixels, not the direction, so they do not change.
+
+Merge of `26e2a46` (up to four controllers, `5204bb7`): the official slot
+model is taken as it is: players 1 to 4 in slots 1, 5, 2 and 3 (`PlayerSlot`),
+`slotConnected`, `ControllerSetConnected`, `ControllerIsConnected`, and
+`ControllerInitialize` announcing every connected slot. This fork's players
+sit on top of it in `src/joystick.cpp` (`SetGamepadPort`,
+`SetConnectedControllers`, `SetGamepadButtons`, `ReconcileLoadedGamepads`, now
+for four players): the frontend's Device Type None takes any player away,
+player 1's too, and `DeviceDetect` keeps this fork's order (unchanged, then
+removed, then connected). Every slot has the profile's properties
+(`nuonControllerProperties`); `[Spinner]` adds the spinner to slot 1, as
+before. The libretro core keeps its own input code (option categories, the
+spinner, the Samsung firmware's controller bus) with the official option's key,
+name and values (`nuance_players`, "Number of controllers connected", 1 to 4),
+which replaces Connected Controllers, and four ports; Samsung DVD-N501 (Full
+Player Experience) takes players 1 and 2 (the bus has one pad on each port) and
+refuses 3 or 4 with a notice. The save state keeps four players (slot
+revision 22). `src/NuanceMain_linux.cpp` takes the official callback with the
+stick, and in the macOS app with Samsung DVD-N501 sends players 1 and 2 to the
+bus, Z's slot 0 to player 1's port. The apps' line that unplugged the second
+port is dropped: the official input managers connect players 2 to 4 by their
+bindings. Windows, Linux and nuance-cli take the official code; they were not
+built here.
 
 Deliberate differences from the official behaviour, in this fork's frontends
 (the official files keep theirs):

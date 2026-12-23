@@ -165,29 +165,48 @@ struct ControllerData
 //restore pushed alignment
 #pragma pack(pop)
 
+// The ports of the controller bus that the Samsung firmware talks to, one pad on each
 constexpr unsigned NUON_GAMEPAD_PORTS = 2;
-// The BIOS reserves four slots per physical port for a multitap.
-constexpr unsigned NuonGamepadSlot(unsigned port) { return 1 + 4 * port; }
-extern bool nuonGamepadConnected[NUON_GAMEPAD_PORTS];
 extern uint32 nuonControllerProperties;
 // The pads on the controller bus have a spinner. The Nuance BIOS's have it in their properties.
 extern bool nuonControllerSpinner;
-
-// nuonGamepadConnected follows these two: the ports where the frontend has a controller, up to the first
-// `count` ones (the Connected Controllers option). A running game is told of a change. Each returns the
-// ports that changed, one bit for each.
-unsigned SetGamepadPort(unsigned port, bool plugged);
-unsigned SetConnectedControllers(unsigned count);
-// The buttons held on a port (CTRLR_BUTTON bits), once a frame: to the controller bus when the Samsung
-// firmware runs the board, else to the BIOS's controller slot. A stick is centred on the bus, a spinner stays.
-void SetGamepadButtons(unsigned port, uint16 buttons);
-// After a saved state is loaded: it holds the controllers of the moment it was saved.
-unsigned ReconcileLoadedGamepads(const bool (&savedConnected)[NUON_GAMEPAD_PORTS]);
 
 class MPE;
 
 void ControllerInitialize(MPE &mpe);
 void DeviceDetect(MPE &mpe);
+
+// Players and the controller slots (_Controller[] entries) they appear in.
+// Slot 0 is the IR remote. A NUON player has two ports: slot 1 is the first,
+// slot 5 the second, and a multi-controller adapter puts its others in slots
+// 2-4 (first port) and 6-8 (second port). Player 1 is the first port, player 2
+// the second, and players 3 and 4 the adapter's next two on the first port.
+constexpr uint32 NUM_CONTROLLER_SLOTS = 9;
+constexpr unsigned int MAX_PLAYERS = 4;
+constexpr uint32 kPlayerSlot[MAX_PLAYERS] = { 1, 5, 2, 3 };
+inline uint32 PlayerSlot(unsigned int player) { return kPlayerSlot[player < MAX_PLAYERS ? player : 0]; }
+
+// Connects or disconnects the controller in a slot. As on real hardware, this
+// sets the slot's changed bit, and the game then calls _DeviceDetect to read
+// the new state. Does nothing if the slot is already in that state, or for
+// slots 0 (the remote) and 1 (always connected). Can be called before the BIOS
+// has set up the controllers.
+void ControllerSetConnected(uint32 slot, bool connected);
+bool ControllerIsConnected(uint32 slot);
+bool PlayerConnected(unsigned player);
+
+// The libretro core's players: connected are those whose controller the frontend has plugged in, up
+// to the first `count` ones (the Number of controllers connected option). Unlike
+// ControllerSetConnected, these take player 1 away too. A running game is told of a change. Each
+// returns the players that changed, one bit for each.
+unsigned SetGamepadPort(unsigned player, bool plugged);
+unsigned SetConnectedControllers(unsigned count);
+// The buttons a player holds (CTRLR_BUTTON bits), once a frame: to the controller bus when the Samsung
+// firmware runs the board (players 1 and 2, its two ports), else to the player's controller slot. A
+// stick is centred on the bus, a spinner stays.
+void SetGamepadButtons(unsigned player, uint16 buttons);
+// After a saved state is loaded: it holds the controllers of the moment it was saved.
+unsigned ReconcileLoadedGamepads(const bool (&savedConnected)[MAX_PLAYERS]);
 
 // Quadrature spinner on controller 1 (enabled by the [Spinner] cfg option)
 void SpinnerAddCounts(int32 counts); // host mouse X counts, any thread

@@ -29,7 +29,7 @@ extern std::string g_ISOPrefix;
 namespace {
 constexpr uint8 magic[8] = {'N','U','O','N','S','L','O','T'};
 // Raised when the fields change. Slots of another revision are refused.
-constexpr uint32 slotRevision = 21; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio; 14: the disc in the header; 15: Firmware Fixes; 16: the spinner on the controller bus; 17: the film's line list; 18: memory by pages, a page of one value as one byte; 19: the connected controllers; 20: the turns of the MPEs by slices of the clock; 21: the Nuance BIOS time of day
+constexpr uint32 slotRevision = 22; // 10: one format for the three BIOS values, with the Samsung player's board; 11: NUON Disc Region; 12: its three levels; 13: sample interrupt audio; 14: the disc in the header; 15: Firmware Fixes; 16: the spinner on the controller bus; 17: the film's line list; 18: memory by pages, a page of one value as one byte; 19: the connected controllers; 20: the turns of the MPEs by slices of the clock; 21: the Nuance BIOS time of day; 22: four players
 constexpr size_t headerSize = sizeof(magic) + 8 * sizeof(uint32);
 // Fixed for the session (RetroArch's Rewind asks once and goes through every byte each frame):
 // the 16 MB of main and system bus RAM, and room for the MPEs' local memory and the devices,

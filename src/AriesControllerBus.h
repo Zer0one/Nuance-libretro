@@ -167,8 +167,8 @@ struct AriesControllerBus {
             !bus.controller2Command || !(bus.controllerClock & 0xfff) || next != Never)
             return false;
         Port a = ports[0], b = ports[1];
-        if (!Decode(a, nuonGamepadConnected[0], first, inputs[0]) ||
-            !Decode(b, nuonGamepadConnected[1], bus.controller2Tx, inputs[1])) return false;
+        if (!Decode(a, PlayerConnected(0), first, inputs[0]) ||
+            !Decode(b, PlayerConnected(1), bus.controller2Tx, inputs[1])) return false;
         ports[0] = a;
         ports[1] = b;
         // The master shifts a start, command/data flag and 32 payload bits, and then as many for the

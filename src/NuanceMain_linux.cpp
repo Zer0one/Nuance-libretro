@@ -125,19 +125,28 @@ bool OnDisplayResize(uint16 width, uint16 height)
   return false;
 }
 
-static void ApplyControllerState(const unsigned int controllerIdx, const uint16 buttons)
+static void ApplyControllerState(const unsigned int slot, const uint16 buttons, const int8 analogX, const int8 analogY)
 {
 #ifdef NUANCE_MAC_STANDALONE
-  // The board's controller bus takes the pad of each port, not the BIOS's controller slots.
+  // The board's controller bus takes the pad of each port, not the BIOS's controller slots: players 1
+  // and 2. Z's remote slot (0) is player 1's pad there, as the remote is the keyboard.
   if (nuonEnv.executePlayerFlash) {
     for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port)
-      if (controllerIdx == NuonGamepadSlot(port))
-        AriesControllerInput(port).buttons = buttons;
+      if (slot == PlayerSlot(port) || (port == 0 && slot == 0)) {
+        AriesControllerBus::Input &input = AriesControllerInput(port);
+        input.buttons = buttons;
+        input.x = uint8(0x80 + analogX); // the bus counts down from the top
+        input.y = uint8(0x80 - analogY);
+      }
     return;
   }
 #endif
-  if (controller)
-    controller[controllerIdx].buttons = SwapBytes(buttons);
+  if (controller && (slot < NUM_CONTROLLER_SLOTS))
+  {
+    controller[slot].buttons = SwapBytes(buttons);
+    controller[slot].d1.xAxis = analogX;
+    controller[slot].d2.yAxis = analogY;
+  }
 }
 
 static void Run()
@@ -233,7 +242,7 @@ static void PollPlayerRemote()
 {
   int keys[32];
   const uint16 pad = nuonEnv.executePlayerFlash ? AriesControllerInput(0).buttons
-    : controller ? SwapBytes(controller[NuonGamepadSlot(0)].buttons) : 0;
+    : controller ? SwapBytes(controller[PlayerSlot(0)].buttons) : 0;
   PollPlayerRemoteKeys(keys, MacHeldKeys(keys, 32), pad);
 }
 
@@ -441,9 +450,6 @@ int main(int argc, char* argv[])
 
   GenerateMirrorLookupTable();
   GenerateSaturateColorTables();
-
-  // The standalone feeds only the first controller port.
-  SetGamepadPort(1, false);
 
   nuonEnv.Init();
 
