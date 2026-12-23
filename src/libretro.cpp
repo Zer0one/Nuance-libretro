@@ -1462,63 +1462,31 @@ static bool ReadSamsungFlash(std::vector<uint8> &image)
 // Disc Control: the content's discs, one or those of an .m3u, and those the frontend adds. An index past
 // the last one is the empty tray. The disc in the drive changes when the player closes its tray.
 static std::string contentPath; // the .m3u, or the disc itself: it names the save files
-static std::vector<std::string> contentDiscs;
+static SamsungDiscList discList;
 static unsigned initialDisc;
 static std::string initialDiscPath;
-
-static bool IsPlaylist(const std::string &path)
-{
-    return path.size() > 4 && !strcasecmp(path.c_str() + path.size() - 4, ".m3u");
-}
-
-static std::vector<std::string> ReadPlaylist(const std::string &path)
-{
-    std::vector<std::string> discs;
-    FILE *file = fopen(path.c_str(), "rb");
-    if (!file) return discs;
-    std::string text;
-    char buffer[4096];
-    for (size_t n; (n = fread(buffer, 1, sizeof(buffer), file)) != 0;) text.append(buffer, n);
-    fclose(file);
-    if (!text.compare(0, 3, "\xef\xbb\xbf")) text.erase(0, 3);
-    const size_t slash = path.find_last_of("/\\");
-    const std::string folder = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
-    for (size_t at = 0; at < text.size();) {
-        const size_t end = std::min(text.find_first_of("\r\n", at), text.size());
-        std::string line = text.substr(at, end - at);
-        at = end + 1;
-        while (!line.empty() && isspace((unsigned char)line.back())) line.pop_back();
-        if (line.empty() || line[0] == '#') continue;
-        const bool absolute = line[0] == '/' || line[0] == '\\' || (line.size() > 1 && line[1] == ':');
-        discs.push_back(absolute ? line : folder + line);
-    }
-    return discs;
-}
 
 // The disc to start with: the first one, or the one the frontend remembers
 static bool OpenContent(const std::string &path)
 {
     contentPath = path;
-    contentDiscs.clear();
-    if (IsPlaylist(path)) contentDiscs = ReadPlaylist(path);
-    else if (!path.empty()) contentDiscs.push_back(path);
-    if (contentDiscs.empty() && !path.empty()) {
+    if (!discList.Open(path)) {
         const std::string text = "No disc in " + path.substr(path.find_last_of("/\\") + 1);
         Notice(RETRO_LOG_ERROR, text.c_str(), 5000);
         return false;
     }
-    if (initialDisc >= contentDiscs.size() || contentDiscs[initialDisc] != initialDiscPath) initialDisc = 0;
+    if (initialDisc >= discList.discs.size() || discList.discs[initialDisc] != initialDiscPath) initialDisc = 0;
     return true;
 }
 
 static unsigned DiscIndex()
 {
-    return std::min(SamsungDiscNumber(), unsigned(contentDiscs.size()));
+    return discList.Index();
 }
 
 static std::string DiscPath(unsigned index)
 {
-    return index < contentDiscs.size() ? contentDiscs[index] : std::string();
+    return discList.Path(index);
 }
 
 static void SetLoadedDisc(unsigned index)
@@ -1536,31 +1504,29 @@ static void NoticeNotADisc(const std::string &path)
 
 static bool SelectDisc(unsigned index)
 {
-    index = std::min(index, unsigned(contentDiscs.size()));
-    const std::string path = DiscPath(index);
-    if (SamsungSelectDisc(path, path.empty() ? ~0u : index)) return true;
-    if (SamsungTrayReportedOpen()) NoticeNotADisc(path);
+    if (discList.Select(index)) return true;
+    if (SamsungTrayReportedOpen()) NoticeNotADisc(DiscPath(std::min(index, discList.Count())));
     return false;
 }
 
 static bool ReplaceDisc(unsigned index, const retro_game_info *game)
 {
-    if (index >= contentDiscs.size() || !SamsungTrayReportedOpen()) return false;
+    if (index >= discList.discs.size() || !SamsungTrayReportedOpen()) return false;
     const unsigned current = DiscIndex();
     if (game && game->path) {
         uint32 volume;
         if (!SamsungDiscIdentity(game->path, volume)) {
             NoticeNotADisc(game->path);
             // The place add_image_index made for it
-            if (contentDiscs[index].empty()) contentDiscs.erase(contentDiscs.begin() + index);
+            if (discList.discs[index].empty()) discList.discs.erase(discList.discs.begin() + index);
             return false;
         }
-        contentDiscs[index] = game->path;
+        discList.discs[index] = game->path;
         return index != current || SelectDisc(index);
     }
-    contentDiscs.erase(contentDiscs.begin() + index);
+    discList.discs.erase(discList.discs.begin() + index);
     if (current < index) return true;
-    return SelectDisc(current == index ? unsigned(contentDiscs.size()) : current - 1);
+    return SelectDisc(current == index ? unsigned(discList.discs.size()) : current - 1);
 }
 
 static bool CopyDiscText(const std::string &text, char *out, size_t size)
@@ -1575,20 +1541,16 @@ static retro_disk_control_ext_callback playerDiskControl = {
     SamsungTrayReportedOpen,
     DiscIndex,
     SelectDisc,
-    [] { return unsigned(contentDiscs.size()); },
+    [] { return discList.Count(); },
     ReplaceDisc,
-    [] { contentDiscs.emplace_back(); return true; },
+    [] { discList.discs.emplace_back(); return true; },
     [](unsigned index, const char *path) {
         initialDisc = index;
         initialDiscPath = path ? path : "";
         return true;
     },
     [](unsigned index, char *path, size_t size) { return CopyDiscText(DiscPath(index), path, size); },
-    [](unsigned index, char *label, size_t size) {
-        std::string name = DiscPath(index);
-        name.erase(0, name.find_last_of("/\\") + 1);
-        return CopyDiscText(name.substr(0, name.find_last_of('.')), label, size);
-    }
+    [](unsigned index, char *label, size_t size) { return CopyDiscText(discList.Label(index), label, size); }
 };
 
 // Only the player has a tray: without it the frontend gets an interface that does nothing
@@ -2755,10 +2717,10 @@ static void IdentifyPlayerDisc()
 static bool MountSlotDisc(const SlotDisc &wanted)
 {
     if (!wanted.disc) return SamsungMountDisc({}, ~0u);
-    for (unsigned i = 0; i < contentDiscs.size(); ++i) {
+    for (unsigned i = 0; i < discList.discs.size(); ++i) {
         uint32 volume = 0;
-        if (SamsungDiscIdentity(contentDiscs[i], volume) && volume == wanted.volume)
-            return SamsungMountDisc(contentDiscs[i], i);
+        if (SamsungDiscIdentity(discList.discs[i], volume) && volume == wanted.volume)
+            return SamsungMountDisc(discList.discs[i], i);
     }
     return false;
 }

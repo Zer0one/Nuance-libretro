@@ -308,7 +308,15 @@ in the log. The former
 settings file is `<[PlayerROM] file name>.nv` in the app's data folder. The keyboard
 works the player's remote with the core's keys, O for POWER. Quitting the app or
 opening other content switches the player off first, so its settings are stored. The app keeps the front
-display's state but does not show it yet; J opens and closes the player's tray.
+display's state but does not show it yet. J opens and closes the player's tray,
+and the **Disc** menu changes discs as RetroArch's Disc Control does in the core:
+**Eject Disc** / **Insert Disc**, **Current Disc** (the discs of the content and
+**No Disc**, chosen with the tray open) and **Load New Disc…**, which adds a disc
+and puts it on the tray, opening and closing it if it was closed. **Open Game**
+and a path on the command line take an `.m3u`, read as by the core: the first
+disc starts, the others are in Current Disc; with Nuance BIOS (Game Only) the
+first disc plays and the menu is off. A dropped file opens new content. POWER
+off and on starts again with the disc on the tray.
 
 ## Roadmap
 

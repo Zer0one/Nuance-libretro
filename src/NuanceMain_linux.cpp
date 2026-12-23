@@ -253,7 +253,60 @@ static void SwitchPlayerOff()
 }
 #endif
 
+#ifdef NUANCE_MAC_STANDALONE
+// The content's discs for the Disc menu (AriesBoard.h), as in the core
+static SamsungDiscList contentDiscs;
+
+static bool StartDisc(const char* file);
+
 bool Load(const char* file)
+{
+  if (!file) return false;
+  SamsungDiscList discs;
+  if (!discs.Open(file)) {
+    fprintf(stderr, "No disc in %s\n", file);
+    return false;
+  }
+  if (!StartDisc(discs.Path(0).c_str()))
+    return false;
+  contentDiscs = std::move(discs);
+  const std::string path = contentDiscs.Path(0);
+  SamsungSetDiscNumber(path, path.empty() ? ~0u : 0);
+  return true;
+}
+
+// POWER in standby or a restart: the disc on the tray goes in, as in the core
+static void RestartPlayer()
+{
+  const unsigned disc = contentDiscs.Index();
+  const std::string path = contentDiscs.Path(disc);
+  if (StartDisc(path.c_str()))
+    SamsungSetDiscNumber(path, path.empty() ? ~0u : disc);
+}
+
+bool MacTrayAvailable() { return bRun && PlayerFirmwareRunning() && !PlayerSwitchedOff(); }
+bool MacTrayOpen() { return MacTrayAvailable() && SamsungTrayReportedOpen(); }
+bool MacSetTrayOpen(bool open) { return MacTrayAvailable() && SamsungTraySetEjectState(open); }
+unsigned MacDiscCount() { return contentDiscs.Count(); }
+unsigned MacDiscIndex() { return contentDiscs.Index(); }
+std::string MacDiscLabel(unsigned index) { return contentDiscs.Label(index); }
+bool MacSelectDisc(unsigned index) { return MacTrayOpen() && contentDiscs.Select(index); }
+
+bool MacLoadNewDisc(const char* path)
+{
+  const bool wasOpen = MacTrayOpen();
+  if (!wasOpen && !MacSetTrayOpen(true))
+    return false;
+  const bool added = contentDiscs.Add(path) && contentDiscs.Select(contentDiscs.Count() - 1);
+  if (!wasOpen)
+    MacSetTrayOpen(false);
+  return added;
+}
+
+static bool StartDisc(const char* file)
+#else
+bool Load(const char* file)
+#endif
 {
   if (!file) return false;
 #ifdef NUANCE_MAC_STANDALONE
@@ -455,10 +508,8 @@ int main(int argc, char* argv[])
       if (nuonEnv.trigger_render_video && PlayerFirmwareRunning())
         PollPlayerRemote();
       // POWER in standby: the player starts again, as at power on
-      if (TakePlayerPowerOn()) {
-        const std::string path = g_LastLoadedPath;
-        Load(path.c_str());
-      }
+      if (TakePlayerPowerOn())
+        RestartPlayer();
 #else
       if (RunMachineField({}) == MachineFieldEnd::SystemReset)
         bRun = false;

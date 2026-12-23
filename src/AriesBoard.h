@@ -114,6 +114,26 @@ private:
 // SamsungMediumIdentity of a disc that is not mounted
 bool SamsungDiscIdentity(const std::string &path, uint32 &id);
 
+// The host's discs for the tray, the same in the core and the app: the content's disc or the discs of an
+// .m3u (one per line, absolute or relative to the .m3u's folder, # comments), then those the host adds.
+// The index past the last disc is the empty tray.
+struct SamsungDiscList {
+    std::vector<std::string> discs;
+    // False for an .m3u without a disc
+    bool Open(const std::string &content);
+    unsigned Count() const { return unsigned(discs.size()); }
+    // The disc on the tray or, with the tray closed, in the drive
+    unsigned Index() const;
+    std::string Path(unsigned index) const;
+    // The file name without its extension, empty for the empty tray
+    std::string Label(unsigned index) const;
+    // Puts the disc on the open tray (SamsungSelectDisc); an index past the last one is the empty tray
+    bool Select(unsigned index);
+    // Appends a disc for the player; false for a file that is not one
+    bool Add(const std::string &path);
+};
+bool IsDiscPlaylist(const std::string &path);
+
 // Once per frame while the player firmware runs, in Fast or Full: the remote's
 // keys held (bit n = key number n, as hal_n501.h numbers them) and, in Full,
 // the tray command.

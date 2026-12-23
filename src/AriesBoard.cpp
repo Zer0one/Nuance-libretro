@@ -21,12 +21,18 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <optional>
 #include <utility>
+#ifdef _WIN32
+#define strcasecmp _stricmp
+#else
+#include <strings.h>
+#endif
 
 extern NuonEnvironment nuonEnv;
 extern bool bRun;
@@ -346,6 +352,75 @@ bool SamsungDiscIdentity(const std::string &path, uint32 &id)
     const auto disc = OpenDisc(path, 0);
     id = 0;
     return disc && DiscIdentity(*disc, id);
+}
+
+bool IsDiscPlaylist(const std::string &path)
+{
+    return path.size() > 4 && !strcasecmp(path.c_str() + path.size() - 4, ".m3u");
+}
+
+static std::vector<std::string> ReadDiscPlaylist(const std::string &path)
+{
+    std::vector<std::string> discs;
+    FILE *file = fopen(path.c_str(), "rb");
+    if (!file) return discs;
+    std::string text;
+    char buffer[4096];
+    for (size_t n; (n = fread(buffer, 1, sizeof(buffer), file)) != 0;) text.append(buffer, n);
+    fclose(file);
+    if (!text.compare(0, 3, "\xef\xbb\xbf")) text.erase(0, 3);
+    const size_t slash = path.find_last_of("/\\");
+    const std::string folder = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find_first_of("\r\n", at), text.size());
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && isspace((unsigned char)line.back())) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const bool absolute = line[0] == '/' || line[0] == '\\' || (line.size() > 1 && line[1] == ':');
+        discs.push_back(absolute ? line : folder + line);
+    }
+    return discs;
+}
+
+bool SamsungDiscList::Open(const std::string &content)
+{
+    discs.clear();
+    if (IsDiscPlaylist(content)) discs = ReadDiscPlaylist(content);
+    else if (!content.empty()) discs.push_back(content);
+    return !discs.empty() || content.empty();
+}
+
+unsigned SamsungDiscList::Index() const
+{
+    return std::min(SamsungDiscNumber(), Count());
+}
+
+std::string SamsungDiscList::Path(unsigned index) const
+{
+    return index < discs.size() ? discs[index] : std::string();
+}
+
+std::string SamsungDiscList::Label(unsigned index) const
+{
+    std::string name = Path(index);
+    name.erase(0, name.find_last_of("/\\") + 1);
+    return name.substr(0, name.find_last_of('.'));
+}
+
+bool SamsungDiscList::Select(unsigned index)
+{
+    index = std::min(index, Count());
+    const std::string path = Path(index);
+    return SamsungSelectDisc(path, path.empty() ? ~0u : index);
+}
+
+bool SamsungDiscList::Add(const std::string &path)
+{
+    uint32 volume;
+    if (!SamsungDiscIdentity(path, volume)) return false;
+    discs.push_back(path);
+    return true;
 }
 
 // The front panel MCU sends the remote's keys to the firmware as codes, which

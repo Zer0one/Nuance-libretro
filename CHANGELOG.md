@@ -7,6 +7,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- macOS app: the Disc menu for the Samsung DVD-N501's tray, after File, with the
+  names of RetroArch's Disc Control: Eject Disc and Insert Disc, Current Disc
+  (the content's discs and No Disc, with the tray open) and Load New Disc, which
+  opens and closes the tray again if it was closed. Open Game takes an `.m3u`, as
+  the core does, and POWER off and on starts again with the disc on the tray. The
+  disc list and the `.m3u` reading are shared with the core (`SamsungDiscList`,
+  `src/AriesBoard.h`).
 - Samsung DVD-N501 (Full Player Experience): the spinner of Controller Profile
   Type, with the left stick or the mouse. The controller has it all the time, as
   on a real player, so Tempest 3000 takes the starting level and the initials from
