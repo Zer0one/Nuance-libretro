@@ -139,7 +139,8 @@ Options that matter here:
   packets, with no store and no call in the loop).
 - An MPE that waits in a loop is parked: its turns are counted, not executed,
   until something the loop reads changes, and it goes on from the packet and
-  the machine cycle it would have reached. In the libretro core
+  the machine cycle it would have reached. The loop may store to `intctl` if
+  the store leaves it as it was. In the libretro core
   `NUANCE_PERF=1` logs how many packets were counted this way.
   `NUANCE_WAIT_LOOPS=0` in the environment executes every turn; the machine's
   state is the same either way.

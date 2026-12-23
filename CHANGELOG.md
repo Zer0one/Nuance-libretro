@@ -245,6 +245,11 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
     Freefall 26%, Interactive Sampler 17%, Space Invaders XL 14%, Merlin Racing
     12%, Iron Soldier 3 9%, Tempest 3000 6%, Ballistic and Jjangguneun the same.
   - Save states hold the caches (slot revision 5): earlier slots are refused.
+- An MPE that waits in a loop is also parked when the loop stores to `intctl`
+  without changing it, and when an iteration has up to 2048 packets, 1024
+  before. The machine's state is the same, field by field. Iron Soldier 3 with
+  Samsung DVD-N501 from 198% to 231% of real time, Merlin Racing with Nuance
+  BIOS from 137% to 149%.
 - Arm64 JIT: a conditional branch with a branch that is always taken (`rts`,
   `bra`) in a delay slot is compiled into the block: the pixel loops of
   Jjangguneun Monmallyeo 3 and the Interactive Sampler no longer go through the

@@ -38,7 +38,7 @@ const bool skipping = [] {
 constexpr uint32 NO_MPE = 4;          // no MPE's turn: the devices
 constexpr uint32 WOKEN = 1 << 4, LOOKED_AT = 1 << 8; // in waitLoopActive
 constexpr uint32 MAX_TURNS = 64;      // of one iteration
-constexpr uint32 MAX_PACKETS = 1024;  // of one iteration
+constexpr uint32 MAX_PACKETS = 2048;  // of one iteration
 constexpr uint32 MAX_READS = 16;      // words an iteration may read outside local memory
 constexpr uint32 MAX_WRITES = 32;     // words an iteration may write
 constexpr uint32 MIN_TURNS = 8;       // a shorter wait is not worth parking
@@ -240,6 +240,16 @@ bool ReadControl(Loop &l, MPE &m, uint32 offset)
     return reg <= 0x13 || (reg >= 0x1E && reg <= 0x51) || reg == 0x61;
 }
 
+// A store to a control register that holds only state: intctl. The loop may store to it when the
+// store leaves it as it was, as with RAM (the interrupts that it enables are seen before each packet).
+bool StoreControl(Loop &l, MPE &m, uint32 offset)
+{
+    if (offset >> 4 != 0xF) return false;
+    if (!NoteRead(l, &m.intctl)) return false;
+    ram[ramCount++] = {&m.intctl, m.intctl};
+    return true;
+}
+
 // The memory access of a packet, before the packet.
 bool NoteMemory(Loop &l, MPE &m, uint32 handler, const Nuance &n)
 {
@@ -287,7 +297,11 @@ bool NoteMemory(Loop &l, MPE &m, uint32 handler, const Nuance &n)
         case Handler_StoreVectorAbsolute: return Write(l, m, fixed, 16);
         case Handler_StoreScalarLinear:
             a = address(FIELD_MEM_TO);
+            if (control(a)) return StoreControl(l, m, (a & ~3u) - MPE_CTRL_BASE);
             return storable(a) && Write(l, m, at(a & ~3u), 4);
+        case Handler_StoreScalarControlRegisterAbsolute:
+        case Handler_StoreScalarControlRegisterImmediate:
+            return StoreControl(l, m, uint32(n.fields[FIELD_MEM_TO]) - MPE_CTRL_BASE);
         case Handler_StoreShortVectorLinear: return Write(l, m, at(address(FIELD_MEM_TO) & ~7u), 8);
         case Handler_StoreVectorLinear:
             a = address(FIELD_MEM_TO);
