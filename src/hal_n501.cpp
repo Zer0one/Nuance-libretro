@@ -1090,8 +1090,37 @@ static bool N501PatchDiscKeys(uint8* const flash, const uint32 size)
   return true;
 }
 
+// $8078AA20 (flash $BAC0), the firmware's controller scan: after the eight slots of its Controller
+// array ($807B844C) it marks slot 0 present (status bit) and gives it the infrared remote's
+// properties, $100003, at power on and at every scan, with or without a key from the remote. Games
+// that count controllers count it (Merlin Racing offers a second player with one pad). Infrared
+// Remote: Not Connected leaves slot 0 as the scan found it, empty as with the Nuance BIOS: the two
+// stores become nops. The remote's keys still reach the player through the front panel.
+constexpr FirmwareFix remoteFixes[] = {
+  { 0xBAF6, "cceac8ea", "8100c8ea" },         // st_s r10,(r7): the status bit
+  { 0xBB08, "ccea97fcb410", "810097fcb410" }, // st_s r10,(r7): the properties
+};
+
+static bool N501PatchRemote(uint8* const flash, const uint32 size)
+{
+  uint32 done = 0;
+  while(done < std::size(remoteFixes) && ApplyFix(flash, size, remoteFixes[done]))
+    done++;
+  if(done == std::size(remoteFixes))
+    return true;
+  while(done)
+  {
+    const FirmwareFix& fix = remoteFixes[--done];
+    HexBytes(fix.before, flash + fix.offset);
+  }
+  fprintf(stderr, "N501: the firmware's controller scan differs; the infrared remote stays connected\n");
+  return false;
+}
+
 bool N501PatchFirmware(uint8* const flash, const uint32 size)
 {
+  if(!n501Settings.remote)
+    N501PatchRemote(flash, size);
   if(n501Settings.fixes)
   {
     N501PatchStart(flash, size);

@@ -7,6 +7,14 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
 ## Unreleased
 
 ### Added
+- Samsung DVD-N501: Infrared Remote (Restart), in Input, `[N501Remote]` in the
+  macOS app: Connected, the default, keeps the firmware as it is, which lists the
+  player's infrared remote as a controller in the first slot of the controller
+  array that games read; Not Connected leaves that slot empty, as with the Nuance
+  BIOS. Merlin Racing (Arcade) offers a second player with one gamepad only when
+  the remote is connected. The firmware's two stores that add the remote are
+  skipped in the copy of the flash, as Firmware Fixes does; the remote's keys still
+  reach the player.
 - macOS app: the Disc menu for the Samsung DVD-N501's tray, after File, with the
   names of RetroArch's Disc Control: Eject Disc and Insert Disc, Current Disc
   (the content's discs and No Disc, with the tray open) and Load New Disc, which

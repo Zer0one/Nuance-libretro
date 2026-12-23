@@ -959,6 +959,9 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_skip_controller_message", "Skip Controller Change Message", nullptr,
           "Report connected controllers as already present at boot. Takes effect at the next boot.",
           nullptr, "input", {{ "disabled", "Disabled" }, { "enabled", "Enabled" }}, "disabled" },
+        { "nuance_n501_remote", "Samsung DVD-N501: Infrared Remote (Restart)", nullptr,
+          "The Samsung firmware counts the player's infrared remote as a controller, in the first entry of the list that games read, so a game that counts controllers sees one more: Merlin Racing offers a second player with one gamepad. Not Connected leaves that entry empty, as with the Nuance BIOS. The remote's keys still work the player. Takes effect at Restart.",
+          nullptr, "input", {{ "connected", "Connected (Default)" }, { "not_connected", "Not Connected" }}, "connected" },
         { "nuance_spinner_sensitivity", "Spinner Sensitivity", nullptr,
           "Adjust spinner movement from the analog stick and mouse.", nullptr, "input",
           {{ "100%" }, { "10%" }, { "20%" }, { "30%" }, { "40%" }, { "50%" }, { "60%" }, { "70%" },
@@ -987,6 +990,7 @@ static void RegisterCoreOptions(retro_environment_t cb)
         { "nuance_n501_dvd_region", "Samsung DVD-N501: DVD Region (Restart); firmware|all|1|2|3|4|5|6|7|8" },
         { "nuance_n501_disc_region", "Samsung DVD-N501: NUON Disc Region (Restart); auto|firmware|allow_foreign" },
         { "nuance_n501_firmware_fixes", "Samsung DVD-N501: Firmware Fixes (Restart); enabled|aggressive|disabled" },
+        { "nuance_n501_remote", "Samsung DVD-N501: Infrared Remote (Restart); connected|not_connected" },
 #ifdef NUANCE_DVD_PLAYBACK
         { "nuance_n501_video_decoder", "Samsung DVD-N501: DVD Video Decoder; hardware|ffmpeg" },
 #endif
@@ -1351,6 +1355,7 @@ static N501PlayerSettings SelectedPlayerSettings()
         settings.discAccept = !strcmp(discRegion, "firmware") ? 0 : !strcmp(discRegion, "allow_foreign") ? 2 : 1;
         const char* fixes = CoreOption("nuance_n501_firmware_fixes", "enabled");
         settings.fixes = !strcmp(fixes, "disabled") ? 0 : !strcmp(fixes, "aggressive") ? 2 : 1;
+        settings.remote = strcmp(CoreOption("nuance_n501_remote", "connected"), "not_connected") != 0;
     }
     return settings;
 }
@@ -1406,7 +1411,7 @@ static void NoticeNotSupported(const char *function, const char *bios)
 static const struct { const char *key, *label; } samsungOnlyOptions[] = {
     { "nuance_n501_video_system", "DVD Video System" },
     { "nuance_n501_dvd_region", "DVD Region" }, { "nuance_n501_disc_region", "NUON Disc Region" },
-    { "nuance_n501_firmware_fixes", "Firmware Fixes" },
+    { "nuance_n501_firmware_fixes", "Firmware Fixes" }, { "nuance_n501_remote", "Infrared Remote" },
     { "nuance_n501_video_decoder", "DVD Video Decoder" },
     { "nuance_n501_display", "Front Display" }, { "nuance_n501_display_position", "Display Position" },
     { "nuance_n501_display_opacity", "Display Background Opacity" },

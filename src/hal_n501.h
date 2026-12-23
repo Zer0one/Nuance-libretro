@@ -39,9 +39,10 @@ struct N501PlayerSettings
   bool pal = false;
   uint8 discAccept = 1;
   uint8 fixes = 1;
+  bool remote = true; // the infrared remote in slot 0 of the firmware's Controller array
   bool operator==(const N501PlayerSettings& o) const
   {
-    return regionMask == o.regionMask && pal == o.pal && discAccept == o.discAccept && fixes == o.fixes;
+    return regionMask == o.regionMask && pal == o.pal && discAccept == o.discAccept && fixes == o.fixes && remote == o.remote;
   }
   bool operator!=(const N501PlayerSettings& o) const { return !(*this == o); }
 };

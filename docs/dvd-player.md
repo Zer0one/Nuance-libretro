@@ -421,6 +421,17 @@ spinner it takes the starting level and the initials from it and not from the D-
 claw. Of the ten games at hand it is the only one that reads the spinner, and none reads the mouse,
 the trackball or the second stick (reads of the controller's data traced in menus and play).
 
+The firmware's Controller array is at $807B844C (XAA v1.2), nine slots of 16 bytes as in the Nuance
+BIOS (where it is at $807FFF70); the port 1 pad is slot 1 and the port 2 pad slot 5. Its controller
+scan ($8078AA20, flash $BAC0) runs at power on and again later (three more times in the first 20 s of Merlin Racing);
+after the slots it marks slot 0 present and gives it the infrared remote's properties, $100003
+(remote, buttons, D-pad), whether or not a key came from the remote. The remote's keys do not go
+through that slot: they reach the firmware through the front panel. Merlin Racing counts the present
+slots, so in Arcade it offers a second player ("Press Start") with one pad; with the Nuance BIOS
+slot 0 is empty and the box needs a second pad. **Samsung DVD-N501: Infrared Remote (Restart)** →
+**Not Connected** (`[N501Remote] NotConnected` in the app) turns the scan's two stores to slot 0
+(flash $BAF6 and $BB08) into nops in the copy of the flash, so the slot stays empty.
+
 ### IR remote
 
 The HAL decodes the remote's signal into a key number from 0 to 79. `IRSETMODE`/`IRGETMODE` keep
