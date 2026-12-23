@@ -1,0 +1,16 @@
+name: Windows app (Visual Studio project)
+
+# Builds Nuance.sln with MSBuild. Manual dispatch only: no push or pull request starts it.
+on:
+  workflow_dispatch:
+
+jobs:
+  msbuild:
+    name: windows-x64 (MSVC)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive }
+      - uses: microsoft/setup-msbuild@v2
+      # The project names the VS 2019 toolset; the runner has VS 2022's
+      - run: msbuild Nuance.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143

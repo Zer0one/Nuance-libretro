@@ -126,6 +126,10 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with All Code (Game + BIOS), 27 at 100%).
 
 ### Changed
+- The Visual Studio project builds the fork's sources: `Nuance.vcxproj` and its
+  filters list the scheduler, wait loop, engine log and save state files and the
+  shared headers, and every configuration uses C++20, as CMake does. A workflow
+  that builds `Nuance.sln`, by manual dispatch only.
 - Nuance BIOS: the time of day that a game reads (`_TimeOfDay`) is the host's
   local time when the machine starts, then follows the machine clock, in the
   core and in the macOS app; the save state holds it, so a load, Run-Ahead,

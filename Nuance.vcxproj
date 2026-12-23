@@ -90,6 +90,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
       <Optimization>Disabled</Optimization>
       <InlineFunctionExpansion>Default</InlineFunctionExpansion>
       <FavorSizeOrSpeed>Neither</FavorSizeOrSpeed>
@@ -120,7 +121,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
-      <LanguageStandard>stdcpp17</LanguageStandard>
+      <LanguageStandard>stdcpp20</LanguageStandard>
       <Optimization>Disabled</Optimization>
       <InlineFunctionExpansion>Default</InlineFunctionExpansion>
       <FavorSizeOrSpeed>Neither</FavorSizeOrSpeed>
@@ -151,6 +152,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <ClCompile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
       <Optimization>MaxSpeed</Optimization>
       <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
       <IntrinsicFunctions>true</IntrinsicFunctions>
@@ -192,7 +194,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <LanguageStandard>stdcpp17</LanguageStandard>
+      <LanguageStandard>stdcpp20</LanguageStandard>
       <Optimization>MaxSpeed</Optimization>
       <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
       <IntrinsicFunctions>true</IntrinsicFunctions>
@@ -332,6 +334,11 @@
     <ClCompile Include="src\mpeg_hw.cpp" />
     <ClCompile Include="src\DmaTiming.cpp" />
     <ClCompile Include="src\MemoryWaits.cpp" />
+    <ClCompile Include="src\EngineLog.cpp" />
+    <ClCompile Include="src\LibretroMachineState.cpp" />
+    <ClCompile Include="src\LibretroSlot.cpp" />
+    <ClCompile Include="src\MachineScheduler.cpp" />
+    <ClCompile Include="src\WaitLoop.cpp" />
     <ClCompile Include="src\mpe_alloc.cpp">
     </ClCompile>
     <ClCompile Include="src\mpe_rom.cpp" />
@@ -440,6 +447,42 @@
     <ClInclude Include="src\MemoryManager.h" />
     <ClInclude Include="src\DmaTiming.h" />
     <ClInclude Include="src\MemoryWaits.h" />
+    <ClInclude Include="src\AriesAudioDma.h" />
+    <ClInclude Include="src\AriesBoard.h" />
+    <ClInclude Include="src\AriesControllerBus.h" />
+    <ClInclude Include="src\AriesDisplayDma.h" />
+    <ClInclude Include="src\AriesRasterTimer.h" />
+    <ClInclude Include="src\AriesTimer0.h" />
+    <ClInclude Include="src\CdMedium.h" />
+    <ClInclude Include="src\CdSector.h" />
+    <ClInclude Include="src\Crc32.h" />
+    <ClInclude Include="src\DiscDrive.h" />
+    <ClInclude Include="src\DiscSource.h" />
+    <ClInclude Include="src\DiscSpeed.h" />
+    <ClInclude Include="src\DvdPhysicalFrame.h" />
+    <ClInclude Include="src\EngineLog.h" />
+    <ClInclude Include="src\LibretroAudioState.h" />
+    <ClInclude Include="src\LibretroMachineState.h" />
+    <ClInclude Include="src\LibretroMediaState.h" />
+    <ClInclude Include="src\LibretroSaveFile.h" />
+    <ClInclude Include="src\LibretroSlot.h" />
+    <ClInclude Include="src\LibretroStateIO.h" />
+    <ClInclude Include="src\LibretroTiming.h" />
+    <ClInclude Include="src\MachineEvent.h" />
+    <ClInclude Include="src\MachineScheduler.h" />
+    <ClInclude Include="src\MpeClock.h" />
+    <ClInclude Include="src\NativeCodeCache.h" />
+    <ClInclude Include="src\PlayerDisc.h" />
+    <ClInclude Include="src\SamsungFrontDisplay.h" />
+    <ClInclude Include="src\SamsungFrontPanel.h" />
+    <ClInclude Include="src\SamsungSally.h" />
+    <ClInclude Include="src\SamsungSerialEeprom.h" />
+    <ClInclude Include="src\SamsungSpb.h" />
+    <ClInclude Include="src\WaitLoop.h" />
+    <ClInclude Include="src\asmjit_emit.h" />
+    <ClInclude Include="src\embedded_shaders.h" />
+    <ClInclude Include="src\gl_headers.h" />
+    <ClInclude Include="src\liveaudio.h" />
     <ClInclude Include="src\mpe.h" />
     <ClInclude Include="src\mpeg_hw.h" />
     <ClInclude Include="src\mpe_alloc.h" />
