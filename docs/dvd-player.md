@@ -134,6 +134,7 @@ flash with LLE (`N501PatchFirmware` in `src/hal_n501.cpp`), in the loaded presen
 | `$805E1344`, command 34 (read), 3 arguments | The same | No | Aggressive |
 | `$8076EB92`, list of free serial messages | A timer interrupt at `$8076EBBE` can take the same message | Doom stopped at the logo; the front panel model now ignores the second, malformed message | No |
 | `$80790C7C`, wait for an MPE | Reads its answer from `$20100C80` too | No | No |
+| `$8065D23E`, VLM-2's effect bank, code run by MPE2 at `$2030066E` (not a race) | An object smaller than a pixel is drawn in tiles of 0 pixels, and the loop over them never ends | VLM-2 stood still for 5 s on effect 139 of a test audio CD, then the player's watchdog restarted its renderer with another effect | No: the code has no room for the test next to its cap of 32 pixels |
 
 The other 24 disc commands write the number last, or have no arguments.
 
