@@ -310,6 +310,15 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
         const bool ahead = paced && schedulerCycle >= pace.limit;
         if (!ahead) {
             uint64 nextCycle = UINT64_MAX;
+            // An MPE that does not run in the next round (stopped by a halt or by another MPE, MPE3 waiting for
+            // the field) gives it no cycle: otherwise a round would be at the cycle where its next turn would have
+            // been, with no turn in it, only where no turn of another MPE comes before. That depends on the rounds
+            // of the MPEs that wait, and a parked one has none (WaitLoop.h): the devices were looked at later
+            // without parking, and the turns of the system timers drifted apart (Tempest 3000, Nuance BIOS).
+            const auto runsNext = [&](const int i) {
+                return (nuonEnv.mpe[i].mpectl & MPECTRL_MPEGO) && !(i == 3 && nuonEnv.MPE3wait_fieldCounter);
+            };
+            uint32 counted = 0;
             const auto turns = [&]<bool waitLoops>() {
                 for (int i = 3; i >= 0; --i) {
                     MPE &mpe = nuonEnv.mpe[i];
@@ -385,8 +394,17 @@ template <bool paced> static MachineFieldEnd RunField(const MachineFieldOptions 
 #endif
                         }
                     }
-                    nextCycle = std::min(nextCycle, nextMpeCycle[i]);
+                    counted |= 1u << i;
+                    if (runsNext(i)) nextCycle = std::min(nextCycle, nextMpeCycle[i]);
                 }
+                // One stopped after its place in the round
+                for (int i = 0; i < 4; ++i)
+                    if (((counted >> i) & 1) && !runsNext(i) && nextCycle == nextMpeCycle[i]) {
+                        nextCycle = UINT64_MAX;
+                        for (int j = 0; j < 4; ++j)
+                            if (((counted >> j) & 1) && runsNext(j)) nextCycle = std::min(nextCycle, nextMpeCycle[j]);
+                        break;
+                    }
             };
             // Only a clock check begins a search for wait loops.
             if (waitLoopActive) {

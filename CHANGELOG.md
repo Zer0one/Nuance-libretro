@@ -535,6 +535,13 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Wait loops: an MPE that stopped in its turn (a halt, another MPE's stop,
+  MPE3 waiting for the field) still set the cycle of the next round, a round
+  with no turn in it that existed only where no turn of another MPE came first.
+  A parked MPE has no rounds, so the devices and the clock were looked at a few
+  cycles apart with and without parking, and the system timers drifted apart:
+  with Nuance BIOS the saved state of Tempest 3000 differed from a run that
+  executes every turn from field 1430. Pictures and sound were the same.
 - Nuance BIOS: loading a state while a game plays a film cell (The Next
   Tetris's backgrounds) decoded the cell again from its start, 355 ms after
   25 s of film on Apple M4. With Run-Ahead the film that the load replaces
