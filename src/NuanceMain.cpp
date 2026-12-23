@@ -44,7 +44,7 @@ extern vidTexInfo videoTexInfo;
 //
 
 bool bQuit = false;
-static bool bRun = false;
+bool bRun = false; // the shared machine code reads it
 
 std::string g_ISOPath;   // path to mounted ISO (for reading data files); set by archive::ResolveGameFile
 std::string g_ISOPrefix; // NUON directory name inside ISO (e.g. "NUON"); set by archive::ResolveGameFile

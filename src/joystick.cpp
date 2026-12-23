@@ -22,6 +22,45 @@ bool nuonControllerAnnounceAtBoot = true;
 
 #define NUM_CONTROLLER_ENTRIES (9)
 
+// Quadrature spinner (CTRLR_QUADSPINNER1) on controller 1, as in the official project ([Spinner],
+// the Windows app's mouse X axis). The host adds raw mouse X counts from its input thread; once per
+// video frame SpinnerUpdate() scales them into spinner steps and writes d5.spinner1 as a
+// free-running position that wraps at 8 bits (the value a POLYFACE spinner reports for QUADX).
+// Tempest 3000 turns the claw counter-clockwise when the position grows, so mouse right (a spinner
+// turned clockwise) counts down. It also ignores large jumps (32 per game frame does nothing, 16
+// works), so a single update moves at most SPINNER_MAX_STEP; faster movement is dropped.
+static constexpr int32 SPINNER_MAX_STEP = 8;
+static std::atomic<int32> spinnerCounts{0};
+static float spinnerRemainder = 0.0f;
+static uint8 spinnerPosition = 0;
+
+// What a slot's controller says it has: [Spinner] adds the spinner to controller 1
+static uint32 SlotProperties(uint32 slot)
+{
+  return nuonEnv.bSpinner && slot == NuonGamepadSlot(0) ? (nuonControllerProperties | CTRLR_QUADSPINNER1) : nuonControllerProperties;
+}
+
+void SpinnerAddCounts(const int32 counts)
+{
+  spinnerCounts.fetch_add(counts, std::memory_order_relaxed);
+}
+
+void SpinnerUpdate()
+{
+  const int32 counts = spinnerCounts.exchange(0, std::memory_order_relaxed);
+  if (!controller || !nuonEnv.bSpinner)
+    return;
+
+  spinnerRemainder += (float)counts * nuonEnv.spinnerScale;
+  int32 steps = (int32)spinnerRemainder; // toward zero, the fraction carries over
+  spinnerRemainder -= (float)steps;
+  if (steps > SPINNER_MAX_STEP) steps = SPINNER_MAX_STEP;
+  if (steps < -SPINNER_MAX_STEP) steps = -SPINNER_MAX_STEP;
+
+  spinnerPosition = (uint8)(spinnerPosition + (nuonEnv.bSpinnerInvert ? steps : -steps));
+  controller[NuonGamepadSlot(0)].d5.spinner1 = (int8)spinnerPosition;
+}
+
 static bool GamepadConnected(uint32 slot)
 {
   for (unsigned port = 0; port < NUON_GAMEPAD_PORTS; ++port)
@@ -38,7 +77,7 @@ static void AnnounceGamepad(unsigned port)
   ControllerData &pad = controller[NuonGamepadSlot(port)];
   pad = {};
   pad.config = SwapBytes((uint32)CONTROLLER_CHANGED_BIT |
-    (nuonGamepadConnected[port] ? (uint32)CONTROLLER_STATUS_BIT | nuonControllerProperties : 0u)); // status as at boot
+    (nuonGamepadConnected[port] ? (uint32)CONTROLLER_STATUS_BIT | SlotProperties(NuonGamepadSlot(port)) : 0u)); // status as at boot
 }
 
 static unsigned ConnectGamepads()
@@ -101,13 +140,16 @@ void ControllerInitialize(MPE &mpe)
   //return the last 144 bytes of the BIOS region
   mpe.regs[0] = CONTROLLER_ADDRESS;
   controller = (ControllerData *)(nuonEnv.GetPointerToMemory(mpe.mpeIndex, CONTROLLER_ADDRESS));
+  spinnerCounts.store(0, std::memory_order_relaxed);
+  spinnerRemainder = 0.0f;
+  spinnerPosition = 0;
   for(uint32 i = 0; i < NUM_CONTROLLER_ENTRIES; i++)
   {
     controller[i] = {};
     //a connected controller has status set either way: a program that clears changed itself and
     //then reads status would otherwise see no controller
     if (GamepadConnected(i))
-      controller[i].config = SwapBytes((uint32)(nuonControllerAnnounceAtBoot ? CONTROLLER_CHANGED_BIT : 0) | (uint32)CONTROLLER_STATUS_BIT | nuonControllerProperties);
+      controller[i].config = SwapBytes((uint32)(nuonControllerAnnounceAtBoot ? CONTROLLER_CHANGED_BIT : 0) | (uint32)CONTROLLER_STATUS_BIT | SlotProperties(i));
   }
 }
 
@@ -132,6 +174,6 @@ void DeviceDetect(MPE &mpe)
     mpe.regs[0] = 0; // acknowledge removal
     return;
   }
-  controller[slot].config = SwapBytes((uint32)CONTROLLER_STATUS_BIT | nuonControllerProperties);
+  controller[slot].config = SwapBytes((uint32)CONTROLLER_STATUS_BIT | SlotProperties(slot));
   mpe.regs[0] = 1;
 }

@@ -546,6 +546,9 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   attract mode, 26 to 28 in level 1), so the hack no longer changed anything.
 
 ### Fixed
+- Windows app: it links again. `SpinnerAddCounts` and `SpinnerUpdate`, the
+  official project's spinner on the mouse X axis (`[Spinner]`), are back in
+  `joystick.cpp`, and `bRun` is no longer local to `NuanceMain.cpp`.
 - Wait loops: an MPE that stopped in its turn (a halt, another MPE's stop,
   MPE3 waiting for the field) still set the cycle of the next round, a round
   with no turn in it that existed only where no turn of another MPE came first.
