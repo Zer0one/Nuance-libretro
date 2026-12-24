@@ -10,6 +10,10 @@
 // at which the loop would have been. Nothing depends on a program or an
 // address; the interpreter and the JIT are parked alike.
 //
+// A sender whose comm packet is refused, because the target's receive buffer
+// is full, and that sends it again, waits too: the bus fails each packet in
+// the same way until the target takes one (WaitLoop.cpp, CommSendFails).
+//
 // What may end a wait:
 // - a change of a value that the loop reads, in RAM or in a register that the
 //   hardware writes, or of the MPE's interrupt sources: compared after every

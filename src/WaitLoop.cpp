@@ -2,6 +2,7 @@
 
 #include "WaitLoop.h"
 #include "Bios.h"
+#include "comm.h"
 #include "DmaTiming.h"
 #include "Handlers.h"
 #include "InstructionCache.h"
@@ -18,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 extern NuonEnvironment nuonEnv;
 extern NuonBiosHandler BiosJumpTable[];
@@ -37,8 +39,10 @@ const bool skipping = [] {
 
 constexpr uint32 NO_MPE = 4;          // no MPE's turn: the devices
 constexpr uint32 WOKEN = 1 << 4, LOOKED_AT = 1 << 8; // in waitLoopActive
-constexpr uint32 MAX_TURNS = 64;      // of one iteration
-constexpr uint32 MAX_PACKETS = 2048;  // of one iteration
+// Of one iteration. A send loop ends its turns at each send as well as at the end of a slice, and comes
+// back to the same place in a slice only after many: Jjanggu's MPE3 after 64 sends, in 70 turns.
+constexpr uint32 MAX_TURNS = 512;
+constexpr uint32 MAX_PACKETS = 4096;
 constexpr uint32 MAX_READS = 16;      // words an iteration may read outside local memory
 constexpr uint32 MAX_WRITES = 32;     // words an iteration may write
 constexpr uint32 MIN_TURNS = 8;       // a shorter wait is not worth parking
@@ -65,6 +69,7 @@ struct Turn {
     uint32 written[MAX_WRITES]; // and the local memory that the loop writes
     uint32 packets, cycles, packetsBefore; // before it: in the iteration
     uint32 time;                // from the start of the iteration, in parts of a cycle (MpeClock.h)
+    bool sent;                  // a send loop: the turn ends with the packet sent again
     CacheState data, code;      // before the turn
 };
 
@@ -100,7 +105,11 @@ struct Loop {
     uint32 period = 0;              // of an iteration, in the same parts
     uint64 turnLimit = 0;           // this turn, from the start, must be executed
     uint64 limitCycle = UINT64_MAX; // at this cycle
-    Turn turn[MAX_TURNS];
+    // A sender whose comm packet the target refuses (its receive buffer is full) and that sends it
+    // again: commctl as each failure leaves it, and the target
+    bool comm = false;
+    uint32 commctl = 0, commTarget = 0;
+    std::vector<Turn> turn;         // as many as the longest iteration recorded
     std::unique_ptr<DecodedPacket[]> decoded;
 };
 Loop loops[4];
@@ -173,6 +182,29 @@ uint32 firstValues[MAX_WRITES];            // of the local memory that it writes
 struct { uint32 *word, value; } ram[8];   // what the packet writes in RAM, before it
 uint32 ramCount;
 
+// A send loop (Loop::comm): the iteration is interpreted from the end of the turn that sent the
+// packet, and each send fails at once, as the comm bus fails it after the turn (DoCommBusController).
+bool commMode = false, sending = false;
+uint32 commFailed = 0; // commctl after a failure
+
+constexpr uint32 COMM_XMIT_STATUS = COMM_XMIT_BUFFER_FULL_BIT | COMM_XMIT_FAILED_BIT;
+
+// Will the bus fail the packet that this MPE has just sent, and every one it sends again, until
+// something the loop watches changes? Only its own request is pending, to another MPE whose
+// receive buffer is full and has been for longer than a packet's transfer, without retry or lock.
+bool CommSendFails(const MPE &m)
+{
+    const uint32 ctl = m.commctl, target = ctl & COMM_TARGET_ID_BITS;
+    if (!(ctl & COMM_XMIT_BUFFER_FULL_BIT) || (ctl & (COMM_XMIT_RETRY_BIT | COMM_LOCKED_BIT)) || target >= 4 || target == m.mpeIndex)
+        return false;
+    if (nuonEnv.pendingCommRequests != 1) return false; // no other request, no device reply held
+    for (uint32 i = 0; i < 4; ++i)
+        if (i != m.mpeIndex && (nuonEnv.mpe[i].commctl & COMM_XMIT_BUFFER_FULL_BIT)) return false;
+    if (nuonEnv.mpe[GetCommTransmitter()].commctl & COMM_LOCKED_BIT) return false;
+    if (!(nuonEnv.mpe[target].commctl & COMM_DISABLED_BITS)) return false;
+    return CommRecvReadyCycle(target, MachineCycle()) == MachineCycle();
+}
+
 bool InLocalMemory(const MPE &m, const void *p)
 {
     return static_cast<const uint8 *>(p) >= m.dtrom && static_cast<const uint8 *>(p) < m.dtrom + sizeof(m.dtrom);
@@ -224,7 +256,7 @@ bool ReadControl(Loop &l, MPE &m, uint32 offset)
     const uint32 reg = offset >> 4;
     switch (reg) {
         case 0x7E: return NoteRead(l, &m.comminfo);
-        case 0x7F: return NoteRead(l, &m.commctl);
+        case 0x7F: return commMode || NoteRead(l, &m.commctl); // a send loop: compared apart (WaitLoopCompare)
         case 0x80: return NoteRead(l, &m.commxmit[(offset & 15) >> 2]);
         case 0x81: return (offset & 15) != 12 && NoteRead(l, &m.commrecv[(offset & 15) >> 2]); // commrecv3 takes the packet
         case 0xFF: return true;
@@ -244,9 +276,23 @@ bool ReadControl(Loop &l, MPE &m, uint32 offset)
 // store leaves it as it was, as with RAM (the interrupts that it enables are seen before each packet).
 bool StoreControl(Loop &l, MPE &m, uint32 offset)
 {
-    if (offset >> 4 != 0xF) return false;
-    if (!NoteRead(l, &m.intctl)) return false;
-    ram[ramCount++] = {&m.intctl, m.intctl};
+    const uint32 reg = offset >> 4;
+    if (commMode && reg == 0x7F) { // the target of the packet, as it was
+        ram[ramCount++] = {&m.commctl, m.commctl};
+        return true;
+    }
+    uint32 *const word = reg == 0xF ? &m.intctl : commMode && reg == 0x7E ? &m.comminfo : nullptr;
+    if (!word || !NoteRead(l, word)) return false;
+    ram[ramCount++] = {word, *word};
+    return true;
+}
+
+// A send loop sends its packet again: the same four words.
+bool StoreVectorControl(MPE &m, uint32 offset)
+{
+    if (!commMode || offset != 0x800) return false;
+    for (uint32 i = 0; i < 4; ++i) ram[ramCount++] = {&m.commxmit[i], m.commxmit[i]};
+    sending = true;
     return true;
 }
 
@@ -299,6 +345,8 @@ bool NoteMemory(Loop &l, MPE &m, uint32 handler, const Nuance &n)
             a = address(FIELD_MEM_TO);
             if (control(a)) return StoreControl(l, m, (a & ~3u) - MPE_CTRL_BASE);
             return storable(a) && Write(l, m, at(a & ~3u), 4);
+        case Handler_StoreVectorControlRegisterAbsolute:
+            return StoreVectorControl(m, uint32(n.fields[FIELD_MEM_TO]) - MPE_CTRL_BASE);
         case Handler_StoreScalarControlRegisterAbsolute:
         case Handler_StoreScalarControlRegisterImmediate:
             return StoreControl(l, m, uint32(n.fields[FIELD_MEM_TO]) - MPE_CTRL_BASE);
@@ -339,6 +387,7 @@ const DecodedPacket *Decode(Loop &l, MPE &m, uint32 pc)
 
 bool Interpret(Loop &l, MPE &m, const MpeState &first)
 {
+    bool sent = false; // the last packet sent the packet again
     for (uint32 n = 0; n < l.packets; ++n) {
         // The program goes to the handler, and back to the same state: its work must be done.
         if (!m.ecuSkipCounter && m.InterruptDue()) return false;
@@ -346,8 +395,9 @@ bool Interpret(Loop &l, MPE &m, const MpeState &first)
         if (n && m.pcexec == first.pcexec && SameProgramState(m, first)) {
             bool same = true;
             for (uint32 i = 0; same && i < l.writeCount; ++i) same = *l.writes[i] == firstValues[i];
-            if (same) return true;
+            if (same) return !commMode || sent;
         }
+        sent = false;
         const uint32 pc = m.pcexec & ~1u;
         if (pc >= ROM_BIOS_BASE && !(nuonEnv.executePlayerFlash && pc - ROM_BIOS_BASE < DEFAULT_EEPROM_SIZE)) {
             if (pc >= ROM_PE_BASE || !IsCacheBiosHandler(BiosJumpTable[(pc >> 1) & 0xFF])) return false;
@@ -357,11 +407,18 @@ bool Interpret(Loop &l, MPE &m, const MpeState &first)
             const DecodedPacket *const d = Decode(l, m, pc);
             if (!d || d->memory == NOT_REPEATABLE) return false;
             ramCount = 0;
+            sending = false;
             if (d->memory != NO_MEMORY &&
                 !NoteMemory(l, m, d->entry.handlers[d->memory], reinterpret_cast<const Nuance &>(d->entry.nuances[FIXED_FIELD(d->memory, 0)])))
                 return false;
             m.pcexec = m.pcroute = d->entry.pcroute;
             m.ExecuteNuances(d->entry);
+            if (sending) { // the request, and its failure
+                if (m.commctl != ((commFailed & ~COMM_XMIT_STATUS) | COMM_XMIT_BUFFER_FULL_BIT)) return false;
+                m.commctl = commFailed;
+                --nuonEnv.pendingCommRequests;
+                sent = true;
+            }
             // The other MPEs see RAM: writing it must not change it.
             bool changed = false;
             for (uint32 i = 0; i < ramCount; ++i) {
@@ -372,7 +429,7 @@ bool Interpret(Loop &l, MPE &m, const MpeState &first)
         }
         if (m.ecuSkipCounter && --m.ecuSkipCounter == 0) m.pcexec = m.pcfetchnext;
     }
-    return true;
+    return !commMode || sent;
 }
 
 bool IterationRepeats(Loop &l, MPE &m, const MpeState &first)
@@ -385,7 +442,25 @@ bool IterationRepeats(Loop &l, MPE &m, const MpeState &first)
     Capture(data, m.dataCache);
     Capture(code, m.codeCache);
     const uint32 waits = m.waitCycles;
+    // A send loop, at the end of the turn that sent: the bus fails the packet before the next turn.
+    l.comm = commMode = CommSendFails(m);
+    const uint32 commctl = m.commctl, pending = nuonEnv.pendingCommRequests;
+    if (commMode) {
+        l.commctl = commFailed = (commctl & ~COMM_XMIT_STATUS) | COMM_XMIT_FAILED_BIT;
+        l.commTarget = commctl & COMM_TARGET_ID_BITS;
+        m.commctl = commFailed;
+        --nuonEnv.pendingCommRequests;
+        const uint32 *const read = reinterpret_cast<const uint32 *>(&CommRecvReadCycles()[l.commTarget]);
+        NoteRead(l, &nuonEnv.mpe[l.commTarget].commctl);
+        NoteRead(l, read);
+        NoteRead(l, read + 1);
+    }
     bool repeats = Interpret(l, m, first);
+    if (commMode) {
+        m.commctl = commctl;
+        nuonEnv.pendingCommRequests = pending;
+        commMode = false;
+    }
     if (repeats) {
         m.interpretNextPacket = first.interpretNextPacket; // only tells the JIT how to go on
         repeats = m.pcexec == first.pcexec && SameProgramState(m, first);
@@ -447,6 +522,7 @@ void CaptureTurn(Loop &l, const MPE &m)
 
 void Record(Loop &l, MPE &m)
 {
+    if (l.turn.size() < l.turns) l.turn.resize(l.turns);
     l.phase = Phase::Record;
     l.recorded = 0;
     l.recordSlicePlace = SlicePlace(m.mpeIndex);
@@ -566,6 +642,16 @@ void Unpark(Loop &l, uint32 index)
     }
     for (uint32 i = 0; i < l.writeCount; ++i) *l.writes[i] = t.written[i];
     m.cycleCounter = l.turn[(p.turn ? p.turn : l.turns) - 1].packets;
+    // A send loop woken in the round of a turn that it did not execute, after its place: the packet
+    // of that turn waits for the bus.
+    if (l.comm && turns && waitLoopRunning < index) {
+        const uint32 last = (p.turn ? p.turn : l.turns) - 1;
+        const uint64 before = (p.turn ? p.iterations : p.iterations - 1) * l.period + l.turn[last].time;
+        if (l.turn[last].sent && (l.start + before) / MPE_TIME_PARTS == now) {
+            m.commctl = (m.commctl & ~COMM_XMIT_STATUS) | COMM_XMIT_BUFFER_FULL_BIT;
+            ++nuonEnv.pendingCommRequests;
+        }
+    }
     if (index == 2 && mpegBduInUse && mpegHwBusy) MpegHW_Tick(uint32(cycle - l.start / MPE_TIME_PARTS));
     perf_packets[index] += packets;
     perf_skippedPackets[index] += packets;
@@ -605,6 +691,7 @@ void LookAtTurn(Loop &l, MPE &m, const uint32 packets, const uint32 cycles)
             }
             break;
         case Phase::Record: {
+            l.turn[l.recorded].sent = (m.commctl & COMM_XMIT_BUFFER_FULL_BIT) != 0;
             l.turn[l.recorded].packets = packets;
             l.turn[l.recorded++].cycles = cycles;
             if (l.recorded < l.turns) {
@@ -694,6 +781,11 @@ void WaitLoopCompare()
         const Loop &l = loops[i];
         uint32 changed = 0;
         for (uint32 k = 0; k < l.readCount; ++k) changed |= *l.reads[k] ^ l.values[k];
+        // A send loop: only its own request may be pending, the one that the bus has still to fail
+        if (l.comm) {
+            const uint32 ctl = nuonEnv.mpe[i].commctl;
+            changed |= ((ctl ^ l.commctl) & ~COMM_XMIT_STATUS) | (nuonEnv.pendingCommRequests != ((ctl & COMM_XMIT_BUFFER_FULL_BIT) ? 1u : 0u));
+        }
         if (changed) WaitLoopWake(i);
     }
 }

@@ -154,6 +154,16 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   in an unlimited fast forward, x1.04 to x1.09 (Riddick, Iron Soldier 3,
   Interactive Sampler, Jjangguneun Monmallyeo 3), Space Invaders XL within its
   noise. The x86-64 compiler is not changed.
+- Wait loops: an MPE that sends a comm bus packet that the target refuses,
+  because its receive buffer is full, and sends it again (the Nuance BIOS's
+  `_CommSend`: Jjangguneun Monmallyeo 3's MPE3 tries about 1,900 times for each
+  packet that MPE2 takes) is parked like a wait, and woken by any other request,
+  a change of the target's buffer or of its own comm registers. The loop is
+  recognized by what it does, not by its address. The same pictures, sound and
+  save states as before, field by field. With the previous change, host CPU
+  time on Apple M4 in an unlimited fast forward: Jjangguneun Monmallyeo 3 x1.29
+  with Nuance BIOS and x1.31 with Samsung DVD-N501, Interactive Sampler x1.25
+  with Nuance BIOS, the Riddick DVD x1.08, Iron Soldier 3 x1.07.
 - The Visual Studio project builds the fork's sources: `Nuance.vcxproj` and its
   filters list the scheduler, wait loop, engine log and save state files and the
   shared headers, and every configuration uses C++20, as CMake does. A workflow
