@@ -143,6 +143,17 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with All Code (Game + BIOS), 27 at 100%).
 
 ### Changed
+- Arm64 compiler: less work between two compiled blocks. The loop that runs
+  them (`MPE::RunCompiledCode`) is built once for MPE2 and once for the other
+  MPEs, which have no MPEG hardware; a block goes on to a block in the IRAM
+  while a written part of the IRAM waits to be looked at again, unless the next
+  block begins in it; and MPE2's blocks go on while the MPEG hardware works, as
+  long as the next block cannot reach its next interrupt. The same turns and
+  packets in the same order: the same pictures, sound and save states as
+  before, field by field, with the JIT and the interpreter. On Apple M4
+  in an unlimited fast forward, x1.04 to x1.09 (Riddick, Iron Soldier 3,
+  Interactive Sampler, Jjangguneun Monmallyeo 3), Space Invaders XL within its
+  noise. The x86-64 compiler is not changed.
 - The Visual Studio project builds the fork's sources: `Nuance.vcxproj` and its
   filters list the scheduler, wait loop, engine log and save state files and the
   shared headers, and every configuration uses C++20, as CMake does. A workflow

@@ -416,6 +416,9 @@ public:
   // Packets that the turn may still run, while a block runs that may go on to the next block by itself
   // (NativeCodeCache::A64_LinkTo): each takes its own off. 0 otherwise, and then blocks return
   int32 a64LinkLeft = 0;
+  // MPE2: the cycles from the turn's start to the MPEG hardware's next interrupt, while a block runs that may go
+  // on to the next one; all ones if the hardware is idle (NativeCodeCache::A64_LinkTo)
+  uint32 a64MpegEvent = 0xFFFFFFFFU;
 #endif
 
   // What external memory costs (MemoryWaits.h). Within reach of the same register as a64Banks
@@ -495,6 +498,7 @@ public:
   bool FindPacketCode(InstructionCacheEntry &entry, const uint32 lookup);
 
   unsigned RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 &noBlockLookup);
+  template <bool bMpe2> unsigned RunCompiledCodeOn(uint32 &packetsRun, bool &bEffects, uint32 &noBlockLookup);
   void RunBlock(const NativeCodeCacheEntry &block);
   enum class CompiledTurn { None, Plain, Effects };
   CompiledTurn RunCompiledTurn();

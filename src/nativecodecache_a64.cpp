@@ -1280,6 +1280,21 @@ namespace {
 
 const a64::Gp kLinkPc = a64::w9, kLinkKey = a64::w10, kLinkTemp = a64::w11; // eax, ecx, edx: free at the end of a block
 
+// Leaves for 'no' if the block at kLinkPc, in the IRAM, begins in the part of it that has been written to and
+// waits to be looked at again: MPE::RunCompiledCode ends the turn there, before any block (A64END_IRAM_DIRTY).
+void NotInWrittenIram(a64::Assembler &a, MPE &mpe, const Label &no)
+{
+  const auto Var = [](const void * const p) { return a64::ptr(kVarBase, (int32_t)((intptr_t)p - (intptr_t)&g_mpe->pcfetchnext)); };
+  const Label clean = a.new_label();
+  a.ldr(kLinkTemp, Var(&mpe.invalidateRegionStart));
+  a.cmp(kLinkPc, kLinkTemp);
+  a.b_lo(clean);
+  a.ldr(kLinkTemp, Var(&mpe.invalidateRegionEnd));
+  a.cmp(kLinkPc, kLinkTemp);
+  a.b_ls(no);
+  a.bind(clean);
+}
+
 // x16 (kAddr): the table's entry for kLinkKey. Leaves for 'no' if it is of another address.
 void GoToEntry(a64::Assembler &a, MPE &mpe, const Label &no, const bool bBranchTaken, const uint32 prologueSize)
 {
@@ -1289,6 +1304,21 @@ void GoToEntry(a64::Assembler &a, MPE &mpe, const Label &no, const bool bBranchT
   a.cmp(kT1, kLinkKey);
   a.b_ne(no);
   a.ldr(kT1, a64::ptr(kAddr, offsetof(NativeCodeCacheEntry, numPackets)));
+  if(mpe.mpeIndex == 2)
+  {
+    // Not if the block could reach the MPEG hardware's next interrupt: the cycles of the turn so far and
+    // MpegReach of the block's packets (mpe.cpp), (packets + 2) * (1 + DEAD_CYCLES) + 1, against the cycles to it
+    static_assert(MPE::DEAD_CYCLES == 2, "A64_LinkTo");
+    a.ldr(kT2.x(), Var(&mpe.cycleCounter));
+    a.ldr(kLinkTemp, Var(&mpe.waitCycles));
+    a.add(kLinkTemp, kLinkTemp, kT2);
+    a.add(kLinkTemp.x(), kLinkTemp.x(), kT1.x());
+    a.add(kLinkTemp.x(), kLinkTemp.x(), kT1.x(), a64::lsl(1));
+    a.add(kLinkTemp.x(), kLinkTemp.x(), 7);
+    a.ldr(kImm.w(), Var(&mpe.a64MpegEvent));
+    a.cmp(kLinkTemp.x(), kImm);
+    a.b_hs(no);
+  }
   a.ldr(kImm, a64::ptr(kAddr, offsetof(NativeCodeCacheEntry, entryPoint)));
   a.sub(kT0, kT0, kT1);
   a.str(kT0, Var(&mpe.a64LinkLeft));
@@ -1337,6 +1367,8 @@ void NativeCodeCache::A64_LinkTo(const uint32 target, const bool bBranchTaken)
       LoadImm32(a, kLinkKey, key);
     else
       a.mov(kLinkKey, kLinkPc);
+    if(InIram(pc))
+      NotInWrittenIram(a, mpe, no);
   }
   else
   {
@@ -1353,11 +1385,7 @@ void NativeCodeCache::A64_LinkTo(const uint32 target, const bool bBranchTaken)
     a.sub(kLinkTemp, kLinkPc, kLinkTemp);
     a.cmp(kLinkTemp, iramLength);
     a.b_hs(outside);
-    // A chain is in the IRAM only while no part of it waits to be looked at again (MPE::RunCompiledCode)
-    a.ldr(kLinkTemp, Var(&mpe.invalidateRegionStart));
-    a.ldr(kT1, Var(&mpe.invalidateRegionEnd));
-    a.cmp(kLinkTemp, kT1);
-    a.b_ls(no);
+    NotInWrittenIram(a, mpe, no);
     a.ldr(kLinkTemp, Var(&mpe.overlayMask));
     a.orr(kLinkKey, kLinkKey, kLinkTemp);
     a.b(known);

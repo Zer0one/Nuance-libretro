@@ -2046,46 +2046,69 @@ inline bool MPE::HasPacketCode(InstructionCacheEntry &entry, const uint32 lookup
 // Merlin Racing sends MPE1 a message 25 cycles after MPE1 is ready for it.
 // packetsRun: what the turn has run so far, whole blocks (cycleCounter has only the packets of them that ran).
 // Returns why the turn ends (A64END_*). A branch whose delay slots are over has been resolved.
-inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 &noBlockLookup)
+// The loop is kept short, for it runs between every two blocks or packets of a turn:
+// - One copy for MPE2 and one for the others: only MPE2 has the MPEG hardware, so for the others the cycles
+//   left to its interrupt are a constant and everything that looks at them goes away.
+// - What the turn has run and whether it had effects are kept here and given back at the end; the delay
+//   counter is read once per packet.
+// Every test is made in the same order on the same values: the state is the same to the bit.
+#if defined(_MSC_VER)
+#define A64_ALWAYS_INLINE __forceinline
+#define A64_NOINLINE __declspec(noinline)
+#else
+#define A64_ALWAYS_INLINE inline __attribute__((always_inline))
+#define A64_NOINLINE __attribute__((noinline))
+#endif
+template <bool bMpe2>
+A64_ALWAYS_INLINE unsigned MPE::RunCompiledCodeOn(uint32 &packetsRunOut, bool &bEffectsOut, uint32 &noBlockLookup)
 {
   const uint32 budget = sliceCyclesLeft ? sliceCyclesLeft : a64ChainPackets;
+  const uint32 iramEnd = MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex]; // a constant of the MPE
+  uint32 packetsRun = packetsRunOut;
+  bool bEffects = bEffectsOut;
+#define A64_TURN_END(reason) do { packetsRunOut = packetsRun; bEffectsOut = bEffects; return (reason); } while(0)
   for(;;)
   {
+    uint32 skip = ecuSkipCounter;
     if(packetsRun)
     {
       // Blocks leave one step to resolve a taken branch; a packet on its own leaves its delay slots too
-      if(ecuSkipCounter != 0 && --ecuSkipCounter == 0)
-        pcexec = pcfetchnext;
+      if(skip != 0)
+      {
+        ecuSkipCounter = --skip;
+        if(skip == 0)
+          pcexec = pcfetchnext;
+      }
       if(!(mpectl & MPECTRL_MPEGO) || (excephalten & excepsrc))
-        return A64END_HALTED;
+        A64_TURN_END(A64END_HALTED);
       if(interpretNextPacket)
-        return A64END_BAIL;
+        A64_TURN_END(A64END_BAIL);
       if(bEffects)
-        return A64END_EFFECTS;
+        A64_TURN_END(A64END_EFFECTS);
       if(packetsRun + waitCycles >= budget)
-        return budget ? A64END_BUDGET : A64END_NO_CHAIN;
+        A64_TURN_END(budget ? A64END_BUDGET : A64END_NO_CHAIN);
       if(bCacheShapeChanged)
-        return A64END_ICACHE_INVALIDATE;
+        A64_TURN_END(A64END_ICACHE_INVALIDATE);
       if(MediaDeliveryDue(mpeIndex)) // after one packet, as the interpreter has it
-        return A64END_EFFECTS;
+        A64_TURN_END(A64END_EFFECTS);
     }
     // A mask cleared a packet ago: the top of FetchDecodeExecute lets one more run before it looks
-    if((intctl & INTCTL_HOLD) || (!ecuSkipCounter && InterruptDue()))
-      return A64END_INTERRUPT;
-    const int64 mpegLeft = MpegCyclesLeft(*this); // within reach, the interpreter goes on, a packet at a time
+    if((intctl & INTCTL_HOLD) || (!skip && InterruptDue()))
+      A64_TURN_END(A64END_INTERRUPT);
+    const int64 mpegLeft = bMpe2 ? MpegCyclesLeft(*this) : INT64_MAX; // within reach, the interpreter goes on, a packet at a time
 
     // (pcexec itself is only touched once the code there is known to run, so that
     // stopping here leaves exactly the state that the next turn is to find.)
     const uint32 pc = pcexec & ~0x01U;
     if(breakpointAddress && pc == breakpointAddress)
-      return A64END_BREAKPOINT;
+      A64_TURN_END(A64END_BREAKPOINT);
     uint32 lookup = pc;
-    const bool bInIram = (pc < (MPE_IRAM_BASE + MPE::overlayLengths[mpeIndex])) && (pc >= MPE_IRAM_BASE);
+    const bool bInIram = (pc < iramEnd) && (pc >= MPE_IRAM_BASE);
     if(bInIram)
     {
       // (Only a turn's first packet makes the whole IRAM count as code: UseWholeIramAsCode.)
       if((!packetsRun && pc >= MPE_IRAM_BASE + iramCodeLength) || ((pc <= invalidateRegionEnd) && (pc >= invalidateRegionStart)))
-        return A64END_IRAM_DIRTY;
+        A64_TURN_END(A64END_IRAM_DIRTY);
       lookup |= overlayMask;
     }
     else if(bInvalidateInstructionCaches)
@@ -2093,28 +2116,30 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
       // Code outside IRAM may have been replaced, and the top of FetchDecodeExecute
       // drops the caches only once the MPE runs such code. An MPE that stays in
       // IRAM keeps the request pending, so it must not end every chain there.
-      return A64END_ICACHE_INVALIDATE;
+      A64_TURN_END(A64END_ICACHE_INVALIDATE);
     }
 
-    const NativeCodeCacheEntry * const pBlock = ecuSkipCounter ? 0 : nativeCodeCache.pageMap.FindEntry(lookup);
+    const NativeCodeCacheEntry * const pBlock = skip ? 0 : nativeCodeCache.pageMap.FindEntry(lookup);
     if(pBlock && pBlock->virtualAddress == lookup)
     {
       if(pBlock->compileType != SuperBlockCompileType::SUPERBLOCKCOMPILETYPE_NATIVE_CODE_BLOCK)
       {
         noBlockLookup = lookup;
-        return A64END_NO_BLOCK;
+        A64_TURN_END(A64END_NO_BLOCK);
       }
       if(mpegLeft <= MpegReach(pBlock->numPackets))
-        return A64END_EFFECTS;
+        A64_TURN_END(A64END_EFFECTS);
       pcexec = pc;
       cycleCounter += pBlock->numPackets;
       packetsRun += pBlock->numPackets;
       // The block goes on to the next ones by itself where it can (NativeCodeCache::A64_LinkTo), within the
-      // budget, unless something is there that has to be looked at before each of them: a breakpoint, or in the
-      // IRAM a part that has been written to. MPE3 has such a part for as long as it runs code in main memory.
-      const int64 linkMpegLeft = (mpegLeft - MpegReach(pBlock->numPackets) - MPEG_NEAR_CYCLES) / (1 + MPE::DEAD_CYCLES);
-      const int32 left = (breakpointAddress || A64_COUNTING || (bInIram && invalidateRegionStart <= invalidateRegionEnd) || linkMpegLeft <= 0) ? 0 :
-                         (int32)std::min<int64>((int64)budget - packetsRun - waitCycles, linkMpegLeft);
+      // budget, unless something is there that has to be looked at before each of them: a breakpoint. In the
+      // IRAM a part that has been written to is looked at by the blocks themselves (NotInWrittenIram).
+      // On MPE2 each block looks at the cycles left to the MPEG hardware's interrupt before it goes on, as is
+      // done here before the first (GoToEntry in nativecodecache_a64.cpp)
+      if(bMpe2)
+        a64MpegEvent = (mpegLeft == INT64_MAX) ? 0xFFFFFFFFU : MpegHW_CyclesToEvent();
+      const int32 left = (breakpointAddress || A64_COUNTING) ? 0 : (int32)((int64)budget - packetsRun - waitCycles);
       const uint32 waitedBefore = waitCycles;
       a64LinkLeft = left;
       nextInLine = pBlock->nextVirtualAddress; // a block that it goes on to sets its own
@@ -2132,16 +2157,16 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
 
     noBlockLookup = lookup; // the end of the turn looks at what is there, if NUANCE_PERF is on
     if(bInvalidateInterpreterCache) // the interpreter decodes the packet again (FetchDecodeExecute)
-      return A64END_NO_BLOCK;
+      A64_TURN_END(A64END_NO_BLOCK);
     bool bValid;
     InstructionCacheEntry &entry = *instructionCache->FindInstructionCacheEntry(pc, bValid);
     if(!bValid || entry.pcexec != pc || !entry.a64Packet || entry.a64PacketFlushes != nativeCodeCache.flushes ||
-       !(ecuSkipCounter || (entry.packetInfo & PACKETINFO_NEVERCOMPILE)))
-      return A64END_NO_BLOCK;
+       !(skip || (entry.packetInfo & PACKETINFO_NEVERCOMPILE)))
+      A64_TURN_END(A64END_NO_BLOCK);
     if(packetsRun && entry.a64PacketEffects)
-      return A64END_EFFECTS;
+      A64_TURN_END(A64END_EFFECTS);
     if(mpegLeft <= MpegReach(1))
-      return A64END_EFFECTS;
+      A64_TURN_END(A64END_EFFECTS);
     const uint32 lastInLine = nextInLine, lastRoute = pcroute;
     pcexec = pcroute = nextInLine = entry.pcroute;
     bEffects = entry.a64PacketEffects;
@@ -2152,13 +2177,20 @@ inline unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 
       pcexec = pc;
       nextInLine = lastInLine;
       pcroute = lastRoute;
-      return A64END_BAIL; // the interpreter begins the next turn with it, or this one if nothing has run
+      A64_TURN_END(A64END_BAIL); // the interpreter begins the next turn with it, or this one if nothing has run
     }
     packetsRun++;
-    if(mpeIndex == 2 && mpegBduInUse) // as the interpreter has it after each packet (DecompressPacket)
+    if(bMpe2 && mpegBduInUse) // as the interpreter has it after each packet (DecompressPacket)
       cc = (cc & ~(CC_COPROCESSOR0 | CC_COPROCESSOR1)) | mpegCoprFlags;
     if(A64_COUNTING) A64_NotePcPackets(mpeIndex, pc, 1);
   }
+#undef A64_TURN_END
+}
+
+// For FetchDecodeExecute, after the packet that it has run itself. RunCompiledTurn has the loop in it.
+A64_NOINLINE unsigned MPE::RunCompiledCode(uint32 &packetsRun, bool &bEffects, uint32 &noBlockLookup)
+{
+  return (mpeIndex == 2) ? RunCompiledCodeOn<true>(packetsRun, bEffects, noBlockLookup) : RunCompiledCodeOn<false>(packetsRun, bEffects, noBlockLookup);
 }
 
 inline void MPE::RunBlock(const NativeCodeCacheEntry &block)
@@ -2187,7 +2219,10 @@ MPE::CompiledTurn MPE::RunCompiledTurn()
   a64DebugBlockMpe = mpeIndex;
   cycleCounter = 0;
   waitCycles = 0;
-  RunCompiledCode(packetsRun, bEffects, noBlockLookup);
+  if(mpeIndex == 2)
+    RunCompiledCodeOn<true>(packetsRun, bEffects, noBlockLookup);
+  else
+    RunCompiledCodeOn<false>(packetsRun, bEffects, noBlockLookup);
   if(!packetsRun)
     return CompiledTurn::None;
 
