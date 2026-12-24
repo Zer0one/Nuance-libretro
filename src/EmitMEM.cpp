@@ -3114,7 +3114,7 @@ bool A64HasEffectsOutside(const Nuance &nuance)
   const bool bLoad = (handler == Handler_LoadScalarControlRegisterAbsolute) || (handler == Handler_LoadVectorControlRegisterAbsolute);
   const uint32 offset = (uint32)nuance.fields[bLoad ? FIELD_MEM_FROM : FIELD_MEM_TO] - MPE_CTRL_BASE;
   if(bLoad)
-    return offset >= 0x1000;
+    return offset >= 0x1000 && offset != 0x1100 && offset != 0x1110; // vdmactla, vdmactlb: as in DecodeMEM.cpp
   // excepsrc excepclr excephalten, the registers up to sp, odmactl, mdmactl, comminfo, commctl, commxmit0 to commxmit2
   return !((offset >= 0x10 && offset < 0x2F0) || (offset >> 4) == 0x50 || (offset >> 4) == 0x60 || (offset >> 4) == 0x7E ||
            (offset >> 4) == 0x7F || ((offset >> 4) == 0x80 && (offset & 0x0F) != 0x0C && handler != Handler_StoreVectorControlRegisterAbsolute));

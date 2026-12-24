@@ -143,6 +143,14 @@ Sources of merged and ported code are in [UPSTREAM.md](UPSTREAM.md).
   with All Code (Game + BIOS), 27 at 100%).
 
 ### Changed
+- Arm64 compiler: the loads of the VDMA control registers (`vdmactla`,
+  `vdmactlb`) are compiled into blocks, as those of `mdmactl` and `odmactl`:
+  only MPE2's MPEG hardware changes them, between turns, and a load has no
+  other effect. A wait that polls them runs as one block in place of a
+  scheduler step for each load. The same pictures, sound and save states as
+  before, with the JIT and the interpreter. On Apple M4 in an unlimited fast
+  forward Iron Soldier 3 is x1.21 with Nuance BIOS and x1.09 with Samsung
+  DVD-N501; Space Invaders XL and the Riddick DVD are unchanged.
 - Arm64 compiler: less work between two compiled blocks. The loop that runs
   them (`MPE::RunCompiledCode`) is built once for MPE2 and once for the other
   MPEs, which have no MPEG hardware; a block goes on to a block in the IRAM

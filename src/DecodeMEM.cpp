@@ -1121,6 +1121,12 @@ uint32 MPE::GetControlRegisterInputDependencies(const uint32 address, bool &bExc
       // ReadControlRegister does. Tempest 3000 polls mdmactl around every
       // DMA, and as never-compiled packets those reads cut its blocks short.
       return 0;
+    case (0x1100 >> 4):
+      //vdmactla
+    case (0x1110 >> 4):
+      //vdmactlb
+      // The same: only MPE2's MPEG hardware changes them, between turns. Iron Soldier 3 polls them.
+      return 0;
 #endif
     case (0x7E0 >> 4):
       //comminfo
